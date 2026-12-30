@@ -52,6 +52,7 @@
 - [[codebase/tmux-shutdown-summary-buffer-race]]
 - [[codebase/unix-process-liveness-eperm]]
 - [[codebase/windows-cross-build-needs-os-specific-process-control]]
+- [[codebase/windows-loop-test-portability]]
 - [[codebase/worktree-gotchas]]
 - [[codebase/worktree-create-errors-must-include-git-stderr]]
 - [[codebase/worktree-prune-patch-equivalence]]
