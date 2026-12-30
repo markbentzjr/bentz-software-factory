@@ -109,7 +109,7 @@ mode = "supervised"
 
 [routing.defaults]
 provider = "devin"
-model = "swe-2-1"
+model = "swe-2-1-medium"
 
 [skills]
 paths = [".agents/skills"]

@@ -90,11 +90,10 @@ The scheduler now creates orders with three stages instead of one:
       "id": "todo-1",
       "title": "Add /healthz endpoint",
       "rationale": "Standard health check for the API",
-      "status": "active",
       "stages": [
-        { "skill": "execute", "status": "pending" },
-        { "skill": "test", "status": "pending" },
-        { "skill": "deploy", "status": "pending" }
+        { "do": "execute" },
+        { "do": "test" },
+        { "do": "deploy" }
       ]
     }
   ]
