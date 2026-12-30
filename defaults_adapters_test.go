@@ -28,8 +28,7 @@ func TestDefaultBacklogSyncParsesTodos(t *testing.T) {
 		t.Fatalf("write todos: %v", err)
 	}
 
-	script := filepath.Join("defaults", "adapters", "backlog-sync")
-	cmd := exec.Command(script)
+	cmd := adapterScriptCommand(t, "backlog-sync")
 	cmd.Env = append(os.Environ(), "NOODLE_TODOS_FILE="+todos)
 	out, err := cmd.Output()
 	if err != nil {
@@ -64,8 +63,7 @@ func TestDefaultBacklogAddDoneEditRoundTrip(t *testing.T) {
 
 	run := func(name string, args ...string) {
 		t.Helper()
-		script := filepath.Join("defaults", "adapters", name)
-		cmd := exec.Command(script, args...)
+		cmd := adapterScriptCommand(t, name, args...)
 		cmd.Env = append(os.Environ(), "NOODLE_TODOS_FILE="+todos)
 		if strings.Contains(name, "add") || strings.Contains(name, "edit") {
 			if strings.Contains(name, "add") {
@@ -93,3 +91,14 @@ func TestDefaultBacklogAddDoneEditRoundTrip(t *testing.T) {
 	}
 }
 
+func adapterScriptCommand(t *testing.T, name string, args ...string) *exec.Cmd {
+	t.Helper()
+
+	script, err := filepath.Abs(filepath.Join("defaults", "adapters", name))
+	if err != nil {
+		t.Fatalf("resolve adapter script %s: %v", name, err)
+	}
+
+	scriptArgs := append([]string{filepath.ToSlash(script)}, args...)
+	return exec.Command("sh", scriptArgs...)
+}
