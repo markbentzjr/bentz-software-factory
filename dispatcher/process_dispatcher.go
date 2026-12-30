@@ -90,6 +90,29 @@ func (d *ProcessDispatcher) Dispatch(ctx context.Context, req DispatchRequest) (
 		return nil, err
 	}
 
+	if stringx.Normalize(req.Provider) == "devin" {
+		startup, err := d.startDevinSession(ctx, req, composedPrompt, sessionID, sessionDir, stderrPath)
+		if err != nil {
+			return nil, err
+		}
+		session := newDevinSession(devinSessionConfig{
+			id:            sessionID,
+			process:       startup.process,
+			conn:          startup.conn,
+			controller:    startup.controller,
+			stream:        startup.stream,
+			eventWriter:   eventWriter,
+			canonicalPath: canonicalPath,
+			stampedPath:   stampedPath,
+			prompt:        req.Prompt,
+			warnings:      append(skillBundle.Warnings, startup.warnings...),
+			sink:          d.sink,
+		})
+		startup.permissionRef.Store(session)
+		session.start(ctx)
+		return session, nil
+	}
+
 	controller, process, err := d.startSessionProcess(ctx, req, systemPrompt, composedPrompt, sessionID, sessionDir, stderrPath)
 	if err != nil {
 		return nil, err
@@ -235,6 +258,11 @@ func (d *ProcessDispatcher) buildCmd(req DispatchRequest, systemPrompt string) (
 		args = append(args, extraArgs...)
 		return exec.Command(binary, args...), nil
 
+	case "devin":
+		args := devinBaseArgs(req, false)
+		args = append(args, extraArgs...)
+		return exec.Command(binary, args...), nil
+
 	default: // claude
 		args := claudeBaseArgs(req, systemPrompt)
 		// Replace -p (pipe mode) with --input-format stream-json for
@@ -268,6 +296,13 @@ func (d *ProcessDispatcher) resolveAgentBinary(provider string) string {
 			}
 		}
 		return "codex"
+	case "devin":
+		if path := strings.TrimSpace(d.providerConfigs.Devin.Path); path != "" {
+			if candidate := executableInDir(filex.ExpandHome(path), "devin"); candidate != "" {
+				return candidate
+			}
+		}
+		return "devin"
 	default:
 		if path := strings.TrimSpace(d.providerConfigs.Claude.Path); path != "" {
 			candidate := filepath.Join(filex.ExpandHome(path), "claude")
@@ -279,10 +314,25 @@ func (d *ProcessDispatcher) resolveAgentBinary(provider string) string {
 	}
 }
 
+func executableInDir(dir, name string) string {
+	for _, candidate := range []string{
+		filepath.Join(dir, name),
+		filepath.Join(dir, name+".exe"),
+	} {
+		info, err := os.Stat(candidate)
+		if err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
+}
+
 func (d *ProcessDispatcher) resolveExtraArgs(provider string) []string {
 	switch stringx.Normalize(provider) {
 	case "codex":
 		return d.providerConfigs.Codex.Args
+	case "devin":
+		return d.providerConfigs.Devin.Args
 	default:
 		return d.providerConfigs.Claude.Args
 	}
