@@ -87,6 +87,19 @@ func (s *devinSession) start(ctx context.Context) {
 		}()
 	}
 
+	if s.conn != nil {
+		go func() {
+			select {
+			case <-s.conn.Done():
+				if err := s.conn.Err(); err != nil {
+					s.publish(SessionEvent{Type: "error", Message: "devin acp transport lost: " + err.Error(), Timestamp: nowUTC()})
+				}
+				s.finishAgent()
+			case <-s.done:
+			}
+		}()
+	}
+
 	go func() {
 		defer s.wg.Done()
 		defer s.closeStreamDone()
