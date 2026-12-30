@@ -387,6 +387,43 @@ func TestConnWriteRespectsCallerCancellation(t *testing.T) {
 	waitForConnDone(t, conn)
 }
 
+func TestConnWriteCallerCancellationDoesNotCorruptNextFrame(t *testing.T) {
+	clientNet, serverNet := net.Pipe()
+	defer serverNet.Close()
+	conn := NewConn(clientNet, clientNet, ConnOptions{WriteTimeout: time.Second})
+	defer conn.Close()
+	serverReader := bufio.NewReader(serverNet)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := conn.Notify(ctx, "test/cancelled-write", nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("cancelled Notify error = %v, want %v", err, context.DeadlineExceeded)
+	}
+
+	line, err := serverReader.ReadBytes('\n')
+	if err != nil {
+		t.Fatalf("read cancelled frame after unblocking server: %v", err)
+	}
+	if !strings.Contains(string(line), "test/cancelled-write") {
+		t.Fatalf("first frame = %q", line)
+	}
+
+	writeResult := make(chan error, 1)
+	go func() {
+		writeResult <- conn.Notify(context.Background(), "test/next-write", nil)
+	}()
+	line, err = serverReader.ReadBytes('\n')
+	if err != nil {
+		t.Fatalf("read next frame: %v", err)
+	}
+	if err := <-writeResult; err != nil {
+		t.Fatalf("next Notify after caller cancellation: %v", err)
+	}
+	if !strings.Contains(string(line), "test/next-write") {
+		t.Fatalf("next frame = %q", line)
+	}
+}
+
 func TestConnMatchesStringEchoOfNumericRequestID(t *testing.T) {
 	conn := newPipeConn(t, ConnOptions{}, func(server net.Conn, reader *bufio.Reader) {
 		defer server.Close()
