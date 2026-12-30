@@ -72,10 +72,18 @@ func (s *devinSession) start(ctx context.Context) {
 		s.publish(SessionEvent{Type: "warning", Message: warning, Timestamp: nowUTC()})
 	}
 	s.writeInitialHeartbeat()
-	s.wg.Add(2)
+	watchers := 2
+	if s.terminal != nil {
+		watchers++
+	}
+	if s.conn != nil {
+		watchers++
+	}
+	s.wg.Add(watchers)
 
 	if s.terminal != nil {
 		go func() {
+			defer s.wg.Done()
 			select {
 			case reason := <-s.terminal:
 				if strings.TrimSpace(reason) != "" {
@@ -89,6 +97,7 @@ func (s *devinSession) start(ctx context.Context) {
 
 	if s.conn != nil {
 		go func() {
+			defer s.wg.Done()
 			select {
 			case <-s.conn.Done():
 				if err := s.conn.Err(); err != nil {
