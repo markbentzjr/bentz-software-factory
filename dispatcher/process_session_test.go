@@ -296,6 +296,37 @@ func TestProcessSessionResolveAndMarkDoneActionWithoutCompletionFails(t *testing
 	}
 }
 
+func TestProcessSessionResolveAndMarkDoneCancelledTurn(t *testing.T) {
+	cmd := exec.Command("echo", "noop")
+	process, err := StartProcess(cmd)
+	if err != nil {
+		t.Fatalf("StartProcess: %v", err)
+	}
+	<-process.Done()
+
+	session := newProcessSession(processSessionConfig{
+		id:            "session-a",
+		process:       process,
+		canonicalPath: filepath.Join(t.TempDir(), "canonical.ndjson"),
+		stampedPath:   filepath.Join(t.TempDir(), "raw.ndjson"),
+	})
+
+	session.processHook(parse.CanonicalEvent{Type: parse.EventCancelled, Timestamp: nowUTC()})
+	session.closeStreamDone()
+	session.resolveAndMarkDone(0, false)
+
+	if got := session.Status(); got != "cancelled" {
+		t.Fatalf("status = %q, want cancelled", got)
+	}
+	outcome := session.Outcome()
+	if outcome.Status != StatusCancelled {
+		t.Fatalf("outcome status = %q, want %q", outcome.Status, StatusCancelled)
+	}
+	if outcome.HasDeliverable {
+		t.Fatal("cancelled turn must not count as a deliverable")
+	}
+}
+
 func TestProcessSessionResolveAndMarkDoneSignalExitKilled(t *testing.T) {
 	cmd := exec.Command("echo", "noop")
 	process, err := StartProcess(cmd)

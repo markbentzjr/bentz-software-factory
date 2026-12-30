@@ -50,11 +50,12 @@ type sessionBase struct {
 	promptLogged bool
 	sink         SessionEventSink
 
-	trackerMu   sync.Mutex
-	sawInit     bool
-	sawAction   bool
-	sawResult   bool
-	sawComplete bool
+	trackerMu    sync.Mutex
+	sawInit      bool
+	sawAction    bool
+	sawResult    bool
+	sawComplete  bool
+	sawCancelled bool
 
 	lastHeartbeat time.Time
 }
@@ -176,6 +177,8 @@ func (s *sessionBase) observeCanonicalEvent(ce parse.CanonicalEvent) {
 		s.sawResult = true
 	case parse.EventComplete:
 		s.sawComplete = true
+	case parse.EventCancelled:
+		s.sawCancelled = true
 	}
 	s.trackerMu.Unlock()
 }
@@ -232,6 +235,7 @@ func (s *sessionBase) resolveOutcome(exitCode int, ctxCancelled bool) SessionOut
 	sawResult := s.sawResult
 	sawAction := s.sawAction
 	sawInit := s.sawInit
+	sawCancelled := s.sawCancelled
 	s.trackerMu.Unlock()
 
 	outcome := SessionOutcome{
@@ -243,6 +247,9 @@ func (s *sessionBase) resolveOutcome(exitCode int, ctxCancelled bool) SessionOut
 	case sawComplete || sawResult:
 		outcome.Status = StatusCompleted
 		outcome.Reason = "completion event observed"
+	case sawCancelled:
+		outcome.Status = StatusCancelled
+		outcome.Reason = "turn cancelled before completion"
 	case ctxCancelled:
 		outcome.Status = StatusCancelled
 		outcome.Reason = "context cancelled before completion"
