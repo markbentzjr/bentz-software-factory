@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -116,6 +117,12 @@ func devinCloudTestSession(id string, status devinapi.SessionStatus, detail devi
 		session.StatusDetail = &detail
 	}
 	return session
+}
+
+type failingDevinCloudWriter struct{}
+
+func (failingDevinCloudWriter) Write(p []byte) (int, error) {
+	return 0, fmt.Errorf("stream write failed")
 }
 
 func setupLinkedDevinCloudWorktree(t *testing.T) string {
@@ -431,6 +438,190 @@ func TestDevinCloudResumeReattachesAndCompletes(t *testing.T) {
 	}
 	if !strings.Contains(string(spawnPayload), `"type":"branch"`) {
 		t.Fatalf("spawn metadata missing branch sync result: %s", spawnPayload)
+	}
+}
+
+func TestDevinCloudResumeUsesPersistedBranchSyncResult(t *testing.T) {
+	worktreePath := setupLinkedDevinCloudWorktree(t)
+	runtimeDir := filepath.Join(t.TempDir(), ".noodle")
+	sessionID := "cloud-resume-persisted-branch"
+	sessionDir := filepath.Join(runtimeDir, "sessions", sessionID)
+	req := devinCloudDispatchRequest(worktreePath)
+	req.Name = "cloud-resume-persisted"
+	if err := writeDispatchMetadata(runtimeDir, sessionID, req, time.Now().UTC()); err != nil {
+		t.Fatalf("write spawn metadata: %v", err)
+	}
+	branch := "noodle/" + sessionID
+	if err := writeSyncResult(runtimeDir, sessionID, SyncResult{Type: SyncResultTypeBranch, Branch: branch}); err != nil {
+		t.Fatalf("write branch sync result: %v", err)
+	}
+	if err := writeDevinMetadata(sessionDir, devinMetadata{
+		Cloud:           true,
+		RemoteSessionID: "devin-remote",
+		OrgID:           "org-test",
+		Repository:      "example/project",
+		BaseBranch:      "noodle/base/" + sessionID,
+		SyncBranch:      branch,
+	}); err != nil {
+		t.Fatalf("write devin metadata: %v", err)
+	}
+	prompt := "[order:order-1]\nImplement the cloud change."
+	if err := os.WriteFile(filepath.Join(sessionDir, "prompt.txt"), []byte(prompt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(inputPath(sessionDir), []byte(prompt), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	api := &fakeDevinCloudAPI{getErr: fmt.Errorf("remote session gone")}
+	dispatcher := newDevinCloudTestDispatcher(t, api, runtimeDir)
+	var branchChecks atomic.Int32
+	dispatcher.remoteBranchExists = func(context.Context, string, string) (bool, error) {
+		branchChecks.Add(1)
+		return false, nil
+	}
+	session, err := dispatcher.Resume(context.Background(), sessionID)
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	waitForDevinCloudDone(t, session)
+	if outcome := session.Outcome(); outcome.Status != StatusCompleted {
+		t.Fatalf("outcome = %#v, want completed from persisted branch result", outcome)
+	}
+	if syncResult := readDevinCloudSpawnSyncResult(t, runtimeDir, sessionID); syncResult.Type != SyncResultTypeBranch || syncResult.Branch != branch {
+		t.Fatalf("sync result = %#v, want persisted branch %q", syncResult, branch)
+	}
+	if got := branchChecks.Load(); got != 0 {
+		t.Fatalf("remote branch checks = %d, want 0 for persisted terminal result", got)
+	}
+}
+
+func TestDevinCloudSuspendedTerminalDetailsFinishPolling(t *testing.T) {
+	tests := []struct {
+		name   string
+		detail devinapi.SessionStatusDetail
+		want   SessionStatus
+	}{
+		{name: "finished", detail: devinapi.SessionStatusDetailFinished, want: StatusCompleted},
+		{name: "user request", detail: devinapi.SessionStatusDetailUserRequest, want: StatusCancelled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			remote := devinCloudTestSession("devin-remote", devinapi.SessionStatusSuspended, tt.detail)
+			api := &fakeDevinCloudAPI{
+				createSession: remote,
+				sessionScript: []devinapi.Session{remote},
+			}
+			session, _ := newDevinCloudPollingTestSession(t, api, "cloud-suspended-"+string(tt.detail))
+			session.start(context.Background())
+			waitForDevinCloudDone(t, session)
+			if outcome := session.Outcome(); outcome.Status != tt.want {
+				t.Fatalf("outcome = %#v, want %s", outcome, tt.want)
+			}
+		})
+	}
+}
+
+func TestDevinCloudCompletedStateSurvivesTranscriptPollError(t *testing.T) {
+	worktreePath := setupLinkedDevinCloudWorktree(t)
+	api := &fakeDevinCloudAPI{
+		createSession: devinCloudTestSession("devin-remote", devinapi.SessionStatusNew, ""),
+		sessionScript: []devinapi.Session{
+			devinCloudTestSession("devin-remote", devinapi.SessionStatusExit, devinapi.SessionStatusDetailFinished),
+		},
+		messageErr: fmt.Errorf("transcript unavailable"),
+	}
+	runtimeDir := filepath.Join(t.TempDir(), ".noodle")
+	dispatcher := newDevinCloudTestDispatcher(t, api, runtimeDir)
+
+	session, err := dispatcher.Dispatch(context.Background(), devinCloudDispatchRequest(worktreePath))
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	waitForDevinCloudDone(t, session)
+	if outcome := session.Outcome(); outcome.Status != StatusCompleted {
+		t.Fatalf("outcome = %#v, want completed despite transcript failure", outcome)
+	}
+	if syncResult := readDevinCloudSpawnSyncResult(t, runtimeDir, session.ID()); syncResult.Type != SyncResultTypeBranch {
+		t.Fatalf("sync result = %#v, want branch delivery despite transcript failure", syncResult)
+	}
+}
+
+func TestDevinCloudTerminalDrainsTranscriptPages(t *testing.T) {
+	const pageCount = devinCloudPollPagesPerTick + 2
+	cursors := make([]string, pageCount-1)
+	for i := range cursors {
+		cursors[i] = fmt.Sprintf("cursor-%d", i+1)
+	}
+	pages := map[string]devinapi.MessagePage{}
+	for i := 0; i < pageCount; i++ {
+		after := ""
+		if i > 0 {
+			after = cursors[i-1]
+		}
+		page := devinapi.MessagePage{
+			Items: []devinapi.SessionMessage{{
+				CreatedAt: int64(i + 1),
+				EventID:   fmt.Sprintf("message-%d", i+1),
+				Message:   fmt.Sprintf("cloud message %d", i+1),
+				Source:    devinapi.MessageSourceDevin,
+			}},
+			HasNextPage: i < pageCount-1,
+		}
+		if page.HasNextPage {
+			page.EndCursor = &cursors[i]
+		}
+		pages[after] = page
+	}
+	remote := devinCloudTestSession("devin-remote", devinapi.SessionStatusExit, devinapi.SessionStatusDetailFinished)
+	api := &fakeDevinCloudAPI{
+		createSession: remote,
+		sessionScript: []devinapi.Session{remote},
+		messagePages:  pages,
+	}
+	session, sessionDir := newDevinCloudPollingTestSession(t, api, "cloud-terminal-transcript-drain")
+	session.start(context.Background())
+	waitForDevinCloudDone(t, session)
+
+	api.mu.Lock()
+	afterCalls := append([]string(nil), api.listAfter...)
+	api.mu.Unlock()
+	if len(afterCalls) != pageCount {
+		t.Fatalf("transcript page calls = %d, want %d: %#v", len(afterCalls), pageCount, afterCalls)
+	}
+	canonicalPayload, err := os.ReadFile(filepath.Join(sessionDir, "canonical.ndjson"))
+	if err != nil {
+		t.Fatalf("read canonical events: %v", err)
+	}
+	canonical := string(canonicalPayload)
+	for i := 1; i <= pageCount; i++ {
+		message := fmt.Sprintf("cloud message %d", i)
+		if !strings.Contains(canonical, message) {
+			t.Fatalf("canonical events missing %q:\n%s", message, canonical)
+		}
+	}
+}
+
+func TestDevinCloudTranscriptWriteErrorDoesNotMarkMessageSeen(t *testing.T) {
+	api := &fakeDevinCloudAPI{messagePage: devinapi.MessagePage{Items: []devinapi.SessionMessage{{
+		CreatedAt: 1,
+		EventID:   "message-1",
+		Message:   "cloud message",
+		Source:    devinapi.MessageSourceDevin,
+	}}}}
+	state := &devinCloudTranscriptState{Seen: map[string]bool{}}
+	session := &devinCloudSession{api: api, remoteID: "devin-remote"}
+	stream := &devinCloudEventStream{writer: failingDevinCloudWriter{}, sessionID: "devin-remote"}
+
+	changed, err := session.pollMessages(context.Background(), stream, state, false)
+	if err == nil {
+		t.Fatal("pollMessages should return the stream write error")
+	}
+	if changed {
+		t.Fatal("pollMessages should not report a consumed message after the write error")
+	}
+	if state.Seen["message-1"] {
+		t.Fatal("message was marked seen before a successful stream write")
 	}
 }
 

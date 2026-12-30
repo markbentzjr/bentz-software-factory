@@ -5,12 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	sprites "github.com/superfly/sprites-go"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	sprites "github.com/superfly/sprites-go"
 
 	"github.com/markbentzjr/noodle/event"
 	"github.com/markbentzjr/noodle/internal/filex"
@@ -401,6 +401,9 @@ func pushChangesFromSprite(ctx context.Context, sprite spriteHandle, sessionID s
 
 // writeSyncResult updates spawn.json with the sync result after session completion.
 func writeSyncResult(runtimeDir, sessionID string, result SyncResult) error {
+	syncResultWriteMu.Lock()
+	defer syncResultWriteMu.Unlock()
+
 	path := filepath.Join(runtimeDir, "sessions", sessionID, "spawn.json")
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -411,6 +414,14 @@ func writeSyncResult(runtimeDir, sessionID string, result SyncResult) error {
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return fmt.Errorf("parse spawn metadata: %w", err)
+	}
+	if result.Type == SyncResultTypeNone {
+		var existing SyncResult
+		if syncPayload, ok := payload["sync"]; ok && json.Unmarshal(syncPayload, &existing) == nil {
+			if strings.EqualFold(strings.TrimSpace(existing.Type), SyncResultTypeBranch) && strings.TrimSpace(existing.Branch) != "" {
+				return nil
+			}
+		}
 	}
 	syncData, err := json.Marshal(result)
 	if err != nil {

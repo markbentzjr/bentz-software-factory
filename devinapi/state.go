@@ -14,13 +14,14 @@ const (
 	StateSuspended          State = "suspended"
 	StateCompleted          State = "completed"
 	StateFailed             State = "failed"
+	StateCancelled          State = "cancelled"
 )
 
 // IsTerminal reports whether the state is a final outcome for the requested
 // work. Suspended is not terminal because the session can be resumed.
 func (s State) IsTerminal() bool {
 	switch s {
-	case StateCompleted, StateFailed:
+	case StateCompleted, StateFailed, StateCancelled:
 		return true
 	default:
 		return false
@@ -32,9 +33,9 @@ func (s Session) State() State {
 	return MapState(s.Status, s.StatusDetail)
 }
 
-// MapState maps a Devin status pair to a backend-neutral state. Suspensions
-// remain suspended rather than failed, except when the API explicitly reports
-// an error as the suspension cause.
+// MapState maps a Devin status pair to a backend-neutral state. Suspension
+// details that describe completion, termination, or an error are terminal;
+// resumable suspension causes remain suspended.
 func MapState(status SessionStatus, detail *SessionStatusDetail) State {
 	switch status {
 	case SessionStatusNew, SessionStatusClaimed, SessionStatusResuming:
@@ -60,10 +61,19 @@ func MapState(status SessionStatus, detail *SessionStatusDetail) State {
 	case SessionStatusError:
 		return StateFailed
 	case SessionStatusSuspended:
-		if detail != nil && *detail == SessionStatusDetailError {
-			return StateFailed
+		if detail == nil {
+			return StateSuspended
 		}
-		return StateSuspended
+		switch *detail {
+		case SessionStatusDetailFinished:
+			return StateCompleted
+		case SessionStatusDetailUserRequest:
+			return StateCancelled
+		case SessionStatusDetailError:
+			return StateFailed
+		default:
+			return StateSuspended
+		}
 	default:
 		return StateUnknown
 	}

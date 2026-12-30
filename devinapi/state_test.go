@@ -21,6 +21,8 @@ func TestMapState(t *testing.T) {
 		{name: "error is failed", status: SessionStatusError, want: StateFailed},
 		{name: "suspended inactivity", status: SessionStatusSuspended, detail: ptr(SessionStatusDetailInactivity), want: StateSuspended},
 		{name: "suspended quota", status: SessionStatusSuspended, detail: ptr(SessionStatusDetailOutOfCredits), want: StateSuspended},
+		{name: "suspended finished", status: SessionStatusSuspended, detail: ptr(SessionStatusDetailFinished), want: StateCompleted},
+		{name: "suspended user request", status: SessionStatusSuspended, detail: ptr(SessionStatusDetailUserRequest), want: StateCancelled},
 		{name: "suspended error", status: SessionStatusSuspended, detail: ptr(SessionStatusDetailError), want: StateFailed},
 		{name: "unknown", status: SessionStatus("unexpected"), want: StateUnknown},
 	}
@@ -35,7 +37,7 @@ func TestMapState(t *testing.T) {
 }
 
 func TestStateIsTerminal(t *testing.T) {
-	for _, state := range []State{StateCompleted, StateFailed} {
+	for _, state := range []State{StateCompleted, StateFailed, StateCancelled} {
 		if !state.IsTerminal() {
 			t.Errorf("%s.IsTerminal() = false, want true", state)
 		}

@@ -11,17 +11,18 @@ import (
 )
 
 type dispatchMetadata struct {
-	SessionID       string    `json:"session_id"`
-	Provider        string    `json:"provider"`
-	Model           string    `json:"model"`
-	Runtime         string    `json:"runtime,omitempty"`
-	Skill           string    `json:"skill,omitempty"`
-	WorktreePath    string    `json:"worktree_path,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
-	DispatchWarning string    `json:"dispatch_warning,omitempty"`
-	DisplayName     string    `json:"display_name,omitempty"`
-	Title           string    `json:"title,omitempty"`
-	RetryCount      int       `json:"retry_count,omitempty"`
+	SessionID       string      `json:"session_id"`
+	Provider        string      `json:"provider"`
+	Model           string      `json:"model"`
+	Runtime         string      `json:"runtime,omitempty"`
+	Skill           string      `json:"skill,omitempty"`
+	WorktreePath    string      `json:"worktree_path,omitempty"`
+	CreatedAt       time.Time   `json:"created_at"`
+	DispatchWarning string      `json:"dispatch_warning,omitempty"`
+	DisplayName     string      `json:"display_name,omitempty"`
+	Title           string      `json:"title,omitempty"`
+	RetryCount      int         `json:"retry_count,omitempty"`
+	Sync            *SyncResult `json:"sync,omitempty"`
 }
 
 func writeDispatchMetadata(

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -149,6 +150,65 @@ func TestDevinCloudCreateFailureCleanupErrorIsWarningOnly(t *testing.T) {
 	}
 	if deleteCalls != 1 {
 		t.Fatalf("base branch delete calls = %d, want 1", deleteCalls)
+	}
+}
+
+func TestWriteSyncResultDoesNotDowngradeBranchToNone(t *testing.T) {
+	runtimeDir := t.TempDir()
+	sessionID := "cloud-sync-persistence"
+	sessionDir := filepath.Join(runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	spawnPath := filepath.Join(sessionDir, "spawn.json")
+	if err := os.WriteFile(spawnPath, []byte(`{"session_id":"cloud-sync-persistence","sync":{"type":"branch","branch":"noodle/cloud-sync-persistence"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := writeSyncResult(runtimeDir, sessionID, SyncResult{Type: SyncResultTypeNone}); err != nil {
+		t.Fatalf("write none sync result: %v", err)
+	}
+	syncResult := readDevinCloudSpawnSyncResult(t, runtimeDir, sessionID)
+	if syncResult.Type != SyncResultTypeBranch || syncResult.Branch != "noodle/cloud-sync-persistence" {
+		t.Fatalf("sync result = %#v, want branch result preserved", syncResult)
+	}
+}
+
+func TestWriteSyncResultConcurrentNoneCannotDowngradeBranch(t *testing.T) {
+	runtimeDir := t.TempDir()
+	sessionID := "cloud-sync-concurrent"
+	sessionDir := filepath.Join(runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionDir, "spawn.json"), []byte(`{"session_id":"cloud-sync-concurrent"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	const writers = 24
+	errs := make(chan error, writers)
+	var wg sync.WaitGroup
+	for i := 0; i < writers; i++ {
+		result := SyncResult{Type: SyncResultTypeNone}
+		if i == writers/2 {
+			result = SyncResult{Type: SyncResultTypeBranch, Branch: "noodle/cloud-sync-concurrent"}
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs <- writeSyncResult(runtimeDir, sessionID, result)
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("write sync result: %v", err)
+		}
+	}
+	syncResult := readDevinCloudSpawnSyncResult(t, runtimeDir, sessionID)
+	if syncResult.Type != SyncResultTypeBranch || syncResult.Branch != "noodle/cloud-sync-concurrent" {
+		t.Fatalf("sync result = %#v, want concurrent branch result preserved", syncResult)
 	}
 }
 

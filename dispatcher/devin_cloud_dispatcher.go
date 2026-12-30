@@ -261,6 +261,10 @@ func (d *DevinCloudDispatcher) Resume(ctx context.Context, sessionID string) (Se
 	if err := json.Unmarshal(spawnPayload, &spawn); err != nil {
 		return nil, fmt.Errorf("parse spawn metadata: %w", err)
 	}
+	persistedSyncBranch := ""
+	if spawn.Sync != nil && stringx.Normalize(spawn.Sync.Type) == SyncResultTypeBranch {
+		persistedSyncBranch = strings.TrimSpace(spawn.Sync.Branch)
+	}
 
 	promptBytes, _ := os.ReadFile(promptPath)
 	prompt := strings.TrimSpace(string(promptBytes))
@@ -275,22 +279,23 @@ func (d *DevinCloudDispatcher) Resume(ctx context.Context, sessionID string) (Se
 	}
 
 	session := newDevinCloudSession(devinCloudSessionConfig{
-		id:                 sessionID,
-		remoteID:           metadata.RemoteSessionID,
-		api:                d.api,
-		eventWriter:        eventWriter,
-		stampedPath:        stampedPath,
-		canonicalPath:      canonicalPath,
-		prompt:             prompt,
-		cloudPrompt:        cloudPrompt,
-		sink:               d.sink,
-		pollInterval:       d.pollInterval,
-		runtimeDir:         d.runtimeDir,
-		worktreePath:       strings.TrimSpace(spawn.WorktreePath),
-		baseBranch:         strings.TrimSpace(metadata.BaseBranch),
-		syncBranch:         metadata.SyncBranch,
-		remoteBranchExists: d.remoteBranchExists,
-		deleteRemoteBranch: d.deleteBranch,
+		id:                  sessionID,
+		remoteID:            metadata.RemoteSessionID,
+		api:                 d.api,
+		eventWriter:         eventWriter,
+		stampedPath:         stampedPath,
+		canonicalPath:       canonicalPath,
+		prompt:              prompt,
+		cloudPrompt:         cloudPrompt,
+		sink:                d.sink,
+		pollInterval:        d.pollInterval,
+		runtimeDir:          d.runtimeDir,
+		worktreePath:        strings.TrimSpace(spawn.WorktreePath),
+		baseBranch:          strings.TrimSpace(metadata.BaseBranch),
+		syncBranch:          metadata.SyncBranch,
+		persistedSyncBranch: persistedSyncBranch,
+		remoteBranchExists:  d.remoteBranchExists,
+		deleteRemoteBranch:  d.deleteBranch,
 	})
 	session.start(ctx)
 	return session, nil

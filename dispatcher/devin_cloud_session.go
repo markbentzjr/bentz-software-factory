@@ -22,23 +22,24 @@ import (
 const devinCloudPollPagesPerTick = 5
 
 type devinCloudSessionConfig struct {
-	id                 string
-	remoteID           string
-	api                devinCloudAPI
-	eventWriter        *event.EventWriter
-	stampedPath        string
-	canonicalPath      string
-	prompt             string
-	cloudPrompt        string
-	warnings           []string
-	sink               SessionEventSink
-	pollInterval       time.Duration
-	runtimeDir         string
-	worktreePath       string
-	baseBranch         string
-	syncBranch         string
-	remoteBranchExists func(context.Context, string, string) (bool, error)
-	deleteRemoteBranch func(context.Context, string, string) error
+	id                  string
+	remoteID            string
+	api                 devinCloudAPI
+	eventWriter         *event.EventWriter
+	stampedPath         string
+	canonicalPath       string
+	prompt              string
+	cloudPrompt         string
+	warnings            []string
+	sink                SessionEventSink
+	pollInterval        time.Duration
+	runtimeDir          string
+	worktreePath        string
+	baseBranch          string
+	syncBranch          string
+	persistedSyncBranch string
+	remoteBranchExists  func(context.Context, string, string) (bool, error)
+	deleteRemoteBranch  func(context.Context, string, string) error
 }
 
 type devinCloudTerminal struct {
@@ -51,16 +52,17 @@ type devinCloudTerminal struct {
 // polling so the shared stamp and canonical event pipeline remains unchanged.
 type devinCloudSession struct {
 	sessionBase
-	api                devinCloudAPI
-	remoteID           string
-	cloudPrompt        string
-	pollInterval       time.Duration
-	runtimeDir         string
-	worktreePath       string
-	baseBranch         string
-	syncBranch         string
-	remoteBranchExists func(context.Context, string, string) (bool, error)
-	deleteRemoteBranch func(context.Context, string, string) error
+	api                 devinCloudAPI
+	remoteID            string
+	cloudPrompt         string
+	pollInterval        time.Duration
+	runtimeDir          string
+	worktreePath        string
+	baseBranch          string
+	syncBranch          string
+	persistedSyncBranch string
+	remoteBranchExists  func(context.Context, string, string) (bool, error)
+	deleteRemoteBranch  func(context.Context, string, string) error
 
 	terminal          chan devinCloudTerminal
 	terminalRequested atomic.Int32
@@ -81,18 +83,19 @@ func newDevinCloudSession(cfg devinCloudSessionConfig) *devinCloudSession {
 			prompt:        cfg.prompt,
 			sink:          cfg.sink,
 		}),
-		api:                cfg.api,
-		remoteID:           strings.TrimSpace(cfg.remoteID),
-		cloudPrompt:        cfg.cloudPrompt,
-		pollInterval:       pollInterval,
-		runtimeDir:         strings.TrimSpace(cfg.runtimeDir),
-		worktreePath:       strings.TrimSpace(cfg.worktreePath),
-		baseBranch:         strings.TrimSpace(cfg.baseBranch),
-		syncBranch:         strings.TrimSpace(cfg.syncBranch),
-		remoteBranchExists: cfg.remoteBranchExists,
-		deleteRemoteBranch: cfg.deleteRemoteBranch,
-		terminal:           make(chan devinCloudTerminal, 1),
-		startWarn:          append([]string(nil), cfg.warnings...),
+		api:                 cfg.api,
+		remoteID:            strings.TrimSpace(cfg.remoteID),
+		cloudPrompt:         cfg.cloudPrompt,
+		pollInterval:        pollInterval,
+		runtimeDir:          strings.TrimSpace(cfg.runtimeDir),
+		worktreePath:        strings.TrimSpace(cfg.worktreePath),
+		baseBranch:          strings.TrimSpace(cfg.baseBranch),
+		syncBranch:          strings.TrimSpace(cfg.syncBranch),
+		persistedSyncBranch: strings.TrimSpace(cfg.persistedSyncBranch),
+		remoteBranchExists:  cfg.remoteBranchExists,
+		deleteRemoteBranch:  cfg.deleteRemoteBranch,
+		terminal:            make(chan devinCloudTerminal, 1),
+		startWarn:           append([]string(nil), cfg.warnings...),
 	}
 }
 
@@ -170,18 +173,23 @@ func (s *devinCloudSession) pollLoop(ctx context.Context, rawWriter *io.PipeWrit
 	nextWait := time.Duration(0)
 
 	pollOnce := func() (devinCloudTerminal, bool) {
-		if terminal, ok := s.requestedTerminal(); ok {
+		if terminal, ok := s.requestedTerminal(); ok && s.persistedSyncBranch == "" {
 			return terminal, true
 		}
 		select {
 		case terminal := <-s.terminal:
-			return terminal, true
+			if s.persistedSyncBranch == "" {
+				return terminal, true
+			}
 		default:
 		}
 
 		s.writeHeartbeat(nowUTC())
 		remote, err := s.api.GetSession(ctx, s.remoteID)
 		if err != nil {
+			if s.persistedSyncBranch != "" {
+				return devinCloudTerminal{kind: "completed"}, true
+			}
 			if terminal, ok := s.requestedTerminal(); ok {
 				return terminal, true
 			}
@@ -201,7 +209,9 @@ func (s *devinCloudSession) pollLoop(ctx context.Context, rawWriter *io.PipeWrit
 		}
 
 		nextWait = 0
-		transcriptChanged, messageErr := s.pollMessages(ctx, stream, transcript)
+		state := remote.State()
+		terminalKnown := state.IsTerminal() || s.persistedSyncBranch != ""
+		transcriptChanged, messageErr := s.pollMessages(ctx, stream, transcript, terminalKnown)
 		if transcriptChanged {
 			if err := s.saveTranscriptState(transcript); err != nil {
 				s.publish(SessionEvent{
@@ -212,24 +222,34 @@ func (s *devinCloudSession) pollLoop(ctx context.Context, rawWriter *io.PipeWrit
 			}
 		}
 		if err := messageErr; err != nil {
-			if terminal, ok := s.requestedTerminal(); ok {
-				return terminal, true
+			if terminalKnown {
+				s.publish(SessionEvent{
+					Type:      "warning",
+					Message:   "devin cloud transcript poll failed: " + err.Error(),
+					Timestamp: nowUTC(),
+				})
+			} else {
+				if terminal, ok := s.requestedTerminal(); ok {
+					return terminal, true
+				}
+				if ctx.Err() != nil {
+					return devinCloudTerminal{kind: "cancelled", detail: "context cancelled"}, true
+				}
+				if !devinapi.IsRetryable(err) {
+					return devinCloudTerminal{kind: "failed", detail: "devin cloud transcript poll failed: " + err.Error()}, true
+				}
+				nextWait = devinCloudRetryAfter(err, s.pollInterval)
+				s.publish(SessionEvent{
+					Type:      "warning",
+					Message:   "devin cloud transcript poll failed: " + err.Error(),
+					Timestamp: nowUTC(),
+				})
 			}
-			if ctx.Err() != nil {
-				return devinCloudTerminal{kind: "cancelled", detail: "context cancelled"}, true
-			}
-			if !devinapi.IsRetryable(err) {
-				return devinCloudTerminal{kind: "failed", detail: "devin cloud transcript poll failed: " + err.Error()}, true
-			}
-			nextWait = devinCloudRetryAfter(err, s.pollInterval)
-			s.publish(SessionEvent{
-				Type:      "warning",
-				Message:   "devin cloud transcript poll failed: " + err.Error(),
-				Timestamp: nowUTC(),
-			})
 		}
 
-		state := remote.State()
+		if s.persistedSyncBranch != "" {
+			return devinCloudTerminal{kind: "completed"}, true
+		}
 		switch state {
 		case devinapi.StateCompleted:
 			return devinCloudTerminal{kind: "completed"}, true
@@ -238,6 +258,11 @@ func (s *devinCloudSession) pollLoop(ctx context.Context, rawWriter *io.PipeWrit
 				return terminal, true
 			}
 			return devinCloudTerminal{kind: "failed", detail: devinCloudFailureDetail(remote)}, true
+		case devinapi.StateCancelled:
+			if terminal, ok := s.requestedTerminal(); ok {
+				return terminal, true
+			}
+			return devinCloudTerminal{kind: "cancelled", detail: devinCloudCancellationDetail(remote)}, true
 		case devinapi.StateWaitingForUser, devinapi.StateWaitingForApproval, devinapi.StateSuspended:
 			if !statusNotices[state] {
 				statusNotices[state] = true
@@ -292,10 +317,10 @@ func (s *devinCloudSession) pollLoop(ctx context.Context, rawWriter *io.PipeWrit
 	}
 }
 
-func (s *devinCloudSession) pollMessages(ctx context.Context, stream *devinCloudEventStream, state *devinCloudTranscriptState) (bool, error) {
+func (s *devinCloudSession) pollMessages(ctx context.Context, stream *devinCloudEventStream, state *devinCloudTranscriptState, drain bool) (bool, error) {
 	changed := false
 	after := strings.TrimSpace(state.Cursor)
-	for pageIndex := 0; pageIndex < devinCloudPollPagesPerTick; pageIndex++ {
+	for pageIndex := 0; drain || pageIndex < devinCloudPollPagesPerTick; pageIndex++ {
 		page, err := s.api.ListMessages(ctx, s.remoteID, devinapi.ListMessagesParams{After: after, First: 100})
 		if err != nil {
 			return changed, err
@@ -308,25 +333,22 @@ func (s *devinCloudSession) pollMessages(ctx context.Context, stream *devinCloud
 			if state.Seen[key] {
 				continue
 			}
-			state.Seen[key] = true
-			changed = true
 			text := strings.TrimSpace(message.Message)
-			if text == "" {
-				continue
-			}
-			if message.Source == devinapi.MessageSourceUser {
-				if strings.TrimSpace(message.Message) == strings.TrimSpace(s.cloudPrompt) {
-					continue
-				}
-				if err := stream.userMessage(key, text); err != nil {
+			if text != "" {
+				if message.Source == devinapi.MessageSourceUser {
+					if text != strings.TrimSpace(s.cloudPrompt) {
+						if err := stream.userMessage(key, text); err != nil {
+							return changed, err
+						}
+					}
+				} else if err := stream.agentMessage(key, text); err != nil {
 					return changed, err
 				}
-				continue
 			}
-			if err := stream.agentMessage(key, text); err != nil {
-				return changed, err
-			}
+			state.Seen[key] = true
+			changed = true
 		}
+		previousAfter := after
 		if page.EndCursor != nil && strings.TrimSpace(*page.EndCursor) != "" {
 			after = strings.TrimSpace(*page.EndCursor)
 			if state.Cursor != after {
@@ -338,6 +360,9 @@ func (s *devinCloudSession) pollMessages(ctx context.Context, stream *devinCloud
 		}
 		if !page.HasNextPage {
 			return changed, nil
+		}
+		if after == previousAfter {
+			return changed, fmt.Errorf("devin cloud transcript pagination cursor did not advance")
 		}
 	}
 	return changed, nil
@@ -411,6 +436,9 @@ func (s *devinCloudSession) finishTerminal(stream *devinCloudEventStream, termin
 }
 
 func (s *devinCloudSession) syncCompletedBranch() error {
+	if s.persistedBranchResult() != "" {
+		return nil
+	}
 	if s.remoteBranchExists == nil || s.worktreePath == "" || s.syncBranch == "" {
 		s.writeCloudSyncResult(SyncResult{Type: SyncResultTypeNone})
 		return nil
@@ -432,6 +460,23 @@ func (s *devinCloudSession) syncCompletedBranch() error {
 	}
 	s.writeCloudSyncResult(result)
 	return nil
+}
+
+func (s *devinCloudSession) persistedBranchResult() string {
+	if s.persistedSyncBranch != "" {
+		return s.persistedSyncBranch
+	}
+	if s.runtimeDir == "" || s.id == "" {
+		return ""
+	}
+	result, ok, err := readSyncResult(s.runtimeDir, s.id)
+	if err != nil || !ok {
+		return ""
+	}
+	if strings.EqualFold(result.Type, SyncResultTypeBranch) {
+		return result.Branch
+	}
+	return ""
 }
 
 func (s *devinCloudSession) writeNoneSyncResult() {
@@ -479,6 +524,13 @@ func devinCloudFailureDetail(remote *devinapi.Session) string {
 		return "devin cloud session failed: " + string(*remote.StatusDetail)
 	}
 	return "devin cloud session failed"
+}
+
+func devinCloudCancellationDetail(remote *devinapi.Session) string {
+	if remote != nil && remote.StatusDetail != nil {
+		return "devin cloud session cancelled: " + string(*remote.StatusDetail)
+	}
+	return "devin cloud session cancelled"
 }
 
 func (s *devinCloudSession) requestedTerminal() (devinCloudTerminal, bool) {
