@@ -363,13 +363,7 @@ func (a *ACPAdapter) acpStateUpdate(update map[string]json.RawMessage, ts time.T
 		if !a.foregroundActive {
 			return nil
 		}
-		events := a.acpCompletionEvents("error", update, ts)
-		for i := range events {
-			if events[i].Type == EventError {
-				events[i].Terminal = true
-			}
-		}
-		return events
+		return a.acpCompletionEvents("error", update, ts)
 	default:
 		return nil
 	}
@@ -395,6 +389,7 @@ func (a *ACPAdapter) acpCompletionEvents(stopReason string, source map[string]js
 			Type:      EventError,
 			Message:   acpTurnErrorMessage(stopReason, source),
 			Timestamp: ts,
+			Terminal:  true,
 		}}
 	default:
 		cost, tokensIn, tokensOut := a.acpUsageDiff()

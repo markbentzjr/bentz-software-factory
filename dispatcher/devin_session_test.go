@@ -53,9 +53,9 @@ func newTestACPPipe(t *testing.T) (*acp.Conn, *bufio.Reader, io.WriteCloser) {
 	}
 	conn := acp.NewConn(clientIn, clientOut, acp.ConnOptions{})
 	t.Cleanup(func() {
-		_ = conn.Close()
-		_ = serverIn.Close()
 		_ = serverOut.Close()
+		_ = serverIn.Close()
+		_ = conn.Close()
 	})
 	return conn, bufio.NewReader(serverIn), serverOut
 }
@@ -259,6 +259,69 @@ func TestDevinControllerInterruptSendsCancelNotification(t *testing.T) {
 	}
 }
 
+func TestDevinControllerTerminalErrorClearsQueuedPrompts(t *testing.T) {
+	conn, reader, _ := newTestACPPipe(t)
+	controller := newDevinController(conn, "acp-session", 1)
+
+	if err := controller.startInitialPrompt("first prompt"); err != nil {
+		t.Fatalf("start initial prompt: %v", err)
+	}
+	_ = readTestRPCFrame(t, reader)
+
+	sendResult := make(chan error, 1)
+	go func() {
+		sendResult <- controller.SendMessage(context.Background(), "second prompt")
+	}()
+	waitForCondition(t, time.Second, func() bool {
+		controller.mu.Lock()
+		defer controller.mu.Unlock()
+		return len(controller.queue) == 1
+	})
+
+	if !controller.NotifyEvent("terminal_error") {
+		t.Fatal("terminal error did not close the controller")
+	}
+	select {
+	case err := <-sendResult:
+		if err == nil || !strings.Contains(err.Error(), "turn failed") {
+			t.Fatalf("queued SendMessage error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("terminal error did not release queued SendMessage")
+	}
+	controller.mu.Lock()
+	defer controller.mu.Unlock()
+	if len(controller.queue) != 0 {
+		t.Fatalf("queue length = %d, want 0", len(controller.queue))
+	}
+	if !controller.closing {
+		t.Fatal("controller not marked closing")
+	}
+}
+
+func TestDevinControllerPromptRPCErrorSignalsTerminal(t *testing.T) {
+	conn, reader, serverWriter := newTestACPPipe(t)
+	terminalReasons := make(chan string, 1)
+	controller := newDevinControllerWithTerminal(conn, "acp-session", 1, func(reason string) {
+		terminalReasons <- reason
+	})
+
+	if err := controller.startInitialPrompt("first prompt"); err != nil {
+		t.Fatalf("start initial prompt: %v", err)
+	}
+	first := readTestRPCFrame(t, reader)
+	writeTestRPCFrame(t, serverWriter, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"backend unavailable"}}`, first.ID))
+
+	select {
+	case reason := <-terminalReasons:
+		if !strings.Contains(reason, "backend unavailable") {
+			t.Fatalf("terminal reason = %q", reason)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("prompt RPC error did not signal terminal shutdown")
+	}
+}
+
 func TestConfigureDevinSessionSetsBypassMode(t *testing.T) {
 	conn, reader, serverWriter := newTestACPPipe(t)
 
@@ -365,7 +428,6 @@ func TestDevinPermissionAuditorBuffersUntilSessionAttached(t *testing.T) {
 
 func TestDevinControllerNormalCompletionClosesSession(t *testing.T) {
 	conn, reader, _ := newTestACPPipe(t)
-	defer conn.Close()
 	controller := newDevinController(conn, "acp-session", 1)
 
 	if err := controller.startInitialPrompt("first prompt"); err != nil {
@@ -382,7 +444,6 @@ func TestDevinControllerNormalCompletionClosesSession(t *testing.T) {
 
 func TestDevinControllerInterruptedTurnAcceptsReplacementPrompt(t *testing.T) {
 	conn, reader, _ := newTestACPPipe(t)
-	defer conn.Close()
 	controller := newDevinController(conn, "acp-session", 1)
 
 	if err := controller.startInitialPrompt("first prompt"); err != nil {

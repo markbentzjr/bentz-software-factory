@@ -61,6 +61,7 @@ func (c *devinController) SendMessage(ctx context.Context, prompt string) error 
 		c.mu.Unlock()
 		err := c.deliverPrompt(queued, sequence)
 		if err != nil {
+			c.signalTerminal("write devin prompt: " + err.Error())
 			c.finishTurn(sequence)
 		}
 		return err
@@ -121,6 +122,8 @@ func (c *devinController) NotifyEvent(eventType string) bool {
 	switch eventType {
 	case "result", "complete":
 		return c.finishTurn(0)
+	case "terminal_error":
+		return c.failTurn()
 	default:
 		return false
 	}
@@ -178,46 +181,63 @@ func (c *devinController) signalTerminal(reason string) {
 	}
 }
 
-func (c *devinController) finishTurn(sequence uint64) bool {
-	for {
-		c.mu.Lock()
-		if sequence != 0 && sequence != c.turnSequence {
-			c.mu.Unlock()
-			return false
-		}
-		if c.state != turnActive && c.state != turnInterrupting {
-			closing := c.closing
-			c.mu.Unlock()
-			return closing
-		}
-
-		wasInterrupting := c.state == turnInterrupting
-		close(c.turnDone)
-		if len(c.queue) == 0 {
-			if wasInterrupting {
-				c.state = turnInterrupted
-				c.mu.Unlock()
-				return false
-			}
-			c.state = turnIdle
-			c.closing = true
-			c.mu.Unlock()
-			return true
-		}
-
-		queued := c.queue[0]
-		c.queue = c.queue[1:]
-		c.state = turnActive
-		c.turnDone = make(chan struct{})
-		c.turnSequence++
-		nextSequence := c.turnSequence
-		c.mu.Unlock()
-
-		if err := c.deliverPrompt(queued, nextSequence); err == nil {
-			return false
-		}
-		sequence = nextSequence
+func (c *devinController) failTurn() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state != turnActive && c.state != turnInterrupting {
+		return c.closing
 	}
+	close(c.turnDone)
+	for _, queued := range c.queue {
+		queued.delivered <- fmt.Errorf("devin turn failed")
+	}
+	c.queue = nil
+	c.state = turnIdle
+	c.closing = true
+	return true
+}
+
+func (c *devinController) finishTurn(sequence uint64) bool {
+	c.mu.Lock()
+	if sequence != 0 && sequence != c.turnSequence {
+		c.mu.Unlock()
+		return false
+	}
+	if c.state != turnActive && c.state != turnInterrupting {
+		closing := c.closing
+		c.mu.Unlock()
+		return closing
+	}
+
+	wasInterrupting := c.state == turnInterrupting
+	close(c.turnDone)
+	if len(c.queue) == 0 {
+		if wasInterrupting {
+			c.state = turnInterrupted
+			c.mu.Unlock()
+			return false
+		}
+		c.state = turnIdle
+		c.closing = true
+		c.mu.Unlock()
+		return true
+	}
+
+	queued := c.queue[0]
+	c.queue = c.queue[1:]
+	c.state = turnActive
+	c.turnDone = make(chan struct{})
+	c.turnSequence++
+	nextSequence := c.turnSequence
+	c.mu.Unlock()
+
+	go func() {
+		if err := c.deliverPrompt(queued, nextSequence); err != nil {
+			c.signalTerminal("write devin prompt: " + err.Error())
+			c.finishTurn(nextSequence)
+		}
+	}()
+	return false
 }
 
 func (c *devinController) removeQueuedPrompt(target queuedDevinPrompt) {

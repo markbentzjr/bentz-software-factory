@@ -76,7 +76,10 @@ func (s *devinSession) start(ctx context.Context) {
 	if s.terminal != nil {
 		go func() {
 			select {
-			case <-s.terminal:
+			case reason := <-s.terminal:
+				if strings.TrimSpace(reason) != "" {
+					s.publish(SessionEvent{Type: "error", Message: reason, Timestamp: nowUTC()})
+				}
 				s.finishAgent()
 			case <-s.done:
 			}
@@ -104,7 +107,11 @@ func (s *devinSession) start(ctx context.Context) {
 
 func (s *devinSession) processHook(ce parse.CanonicalEvent) {
 	s.observeCanonicalEvent(ce)
-	if s.controller != nil && s.controller.NotifyEvent(string(ce.Type)) {
+	eventType := string(ce.Type)
+	if ce.Type == parse.EventError && ce.Terminal {
+		eventType = "terminal_error"
+	}
+	if s.controller != nil && s.controller.NotifyEvent(eventType) {
 		go s.finishAgent()
 	}
 }

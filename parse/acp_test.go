@@ -233,7 +233,7 @@ func TestACPAdapterSessionStateErrorMarksTerminalEvent(t *testing.T) {
 	}
 }
 
-func TestACPAdapterTurnErrorIsNotTerminal(t *testing.T) {
+func TestACPAdapterTurnErrorMarksTerminalEvent(t *testing.T) {
 	adapter := NewACPAdapter()
 	parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","id":1,"result":{"messageId":"message-1"}}`)
 	events := parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"state_update","state":"idle","stopReason":"error","error":{"message":"provider exploded"}}}}`)
@@ -241,8 +241,8 @@ func TestACPAdapterTurnErrorIsNotTerminal(t *testing.T) {
 		t.Fatalf("turn error event count = %d, want init plus error: %#v", len(events), events)
 	}
 	assertACPTypeMessage(t, events, 1, EventError, "provider exploded")
-	if events[1].Terminal {
-		t.Fatal("turn-level stopReason error unexpectedly carried terminal=true")
+	if !events[1].Terminal {
+		t.Fatal("turn-level stopReason error did not carry terminal=true")
 	}
 }
 
