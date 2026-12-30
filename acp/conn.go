@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -177,7 +178,7 @@ func (c *Conn) StartCall(ctx context.Context, method string, params any) (*Pendi
 		return nil, ErrClosed
 	}
 	id := c.nextID.Add(1)
-	key := strconv.FormatInt(id, 10)
+	key := normalizeRequestID(json.RawMessage(strconv.FormatInt(id, 10)))
 	call := &PendingCall{conn: c, key: key, done: make(chan struct{})}
 	c.pendingMu.Lock()
 	c.pending[key] = call
@@ -349,13 +350,34 @@ func (c *Conn) handleLine(line []byte) {
 	}
 }
 
+func normalizeRequestID(raw json.RawMessage) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return ""
+	}
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err == nil {
+		if integer, err := number.Int64(); err == nil {
+			return "n:" + strconv.FormatInt(integer, 10)
+		}
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		if integer, err := strconv.ParseInt(text, 10, 64); err == nil {
+			return "n:" + strconv.FormatInt(integer, 10)
+		}
+		return "s:" + text
+	}
+	return "raw:" + trimmed
+}
+
 func isRequestID(raw json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(raw)
 	return len(trimmed) != 0 && !bytes.Equal(trimmed, []byte("null"))
 }
 
 func (c *Conn) handleResponse(message wireMessage) {
-	key := string(bytes.TrimSpace(message.ID))
+	key := normalizeRequestID(message.ID)
 	c.pendingMu.Lock()
 	call, ok := c.pending[key]
 	if ok {
@@ -377,7 +399,7 @@ func (c *Conn) handleNotification(message wireMessage) {
 	if !ok || handler == nil {
 		return
 	}
-	handler(message.Method, message.Params)
+	go handler(message.Method, message.Params)
 }
 
 func (c *Conn) handleRequest(message wireMessage) {

@@ -106,9 +106,10 @@ func (d *ProcessDispatcher) Dispatch(ctx context.Context, req DispatchRequest) (
 			stampedPath:   stampedPath,
 			prompt:        req.Prompt,
 			warnings:      append(skillBundle.Warnings, startup.warnings...),
+			terminal:      startup.terminal,
 			sink:          d.sink,
 		})
-		startup.permissionRef.Store(session)
+		startup.auditor.attach(session)
 		session.start(ctx)
 		return session, nil
 	}

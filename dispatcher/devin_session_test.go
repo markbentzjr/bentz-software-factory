@@ -160,10 +160,11 @@ func TestDevinControllerQueuesPromptUntilV1TurnCompletes(t *testing.T) {
 	waitForCondition(t, time.Second, func() bool {
 		controller.mu.Lock()
 		defer controller.mu.Unlock()
-		return controller.pendingPrompt == "second prompt"
+		return len(controller.queue) == 1 && controller.queue[0].text == "second prompt"
 	})
 
 	writeTestRPCFrame(t, serverWriter, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`, first.ID))
+	controller.NotifyEvent("result")
 	second := readTestRPCFrame(t, reader)
 	if second.Method != "session/prompt" || !strings.Contains(string(second.Params), "second prompt") {
 		t.Fatalf("second frame = %#v params %s", second, second.Params)
@@ -177,6 +178,51 @@ func TestDevinControllerQueuesPromptUntilV1TurnCompletes(t *testing.T) {
 		t.Fatal("SendMessage did not return")
 	}
 	writeTestRPCFrame(t, serverWriter, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`, second.ID))
+}
+
+func TestDevinControllerPreservesMultipleQueuedPrompts(t *testing.T) {
+	conn, reader, serverWriter := newTestACPPipe(t)
+	controller := newDevinController(conn, "acp-session", 1)
+
+	if err := controller.startInitialPrompt("first prompt"); err != nil {
+		t.Fatalf("start initial prompt: %v", err)
+	}
+	first := readTestRPCFrame(t, reader)
+
+	results := make(chan error, 2)
+	go func() { results <- controller.SendMessage(context.Background(), "second prompt") }()
+	go func() { results <- controller.SendMessage(context.Background(), "third prompt") }()
+	waitForCondition(t, time.Second, func() bool {
+		controller.mu.Lock()
+		defer controller.mu.Unlock()
+		return len(controller.queue) == 2
+	})
+
+	writeTestRPCFrame(t, serverWriter, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`, first.ID))
+	controller.NotifyEvent("result")
+	second := readTestRPCFrame(t, reader)
+	if !strings.Contains(string(second.Params), "second prompt") {
+		t.Fatalf("second queued params = %s", second.Params)
+	}
+
+	writeTestRPCFrame(t, serverWriter, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`, second.ID))
+	controller.NotifyEvent("result")
+	third := readTestRPCFrame(t, reader)
+	if !strings.Contains(string(third.Params), "third prompt") {
+		t.Fatalf("third queued params = %s", third.Params)
+	}
+
+	for i := 0; i < 2; i++ {
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Fatalf("queued SendMessage: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("queued SendMessage did not return")
+		}
+	}
+	writeTestRPCFrame(t, serverWriter, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`, third.ID))
 }
 
 func TestDevinControllerInterruptSendsCancelNotification(t *testing.T) {
@@ -243,4 +289,71 @@ func waitForCondition(t *testing.T, timeout time.Duration, condition func() bool
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("condition was not met before timeout")
+}
+
+func TestTerminalReasonFromACPNotification(t *testing.T) {
+	tests := []struct {
+		name   string
+		params string
+		want   string
+	}{
+		{
+			name:   "idle end turn",
+			params: `{"update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}}`,
+			want:   "end_turn",
+		},
+		{
+			name:   "idle cancelled",
+			params: `{"update":{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}}`,
+			want:   "cancelled",
+		},
+		{
+			name:   "error state without reason",
+			params: `{"update":{"sessionUpdate":"state_update","state":"error"}}`,
+			want:   "error",
+		},
+		{
+			name:   "idle without stop reason ignored",
+			params: `{"update":{"sessionUpdate":"state_update","state":"idle"}}`,
+			want:   "",
+		},
+		{
+			name:   "running ignored",
+			params: `{"update":{"sessionUpdate":"state_update","state":"running"}}`,
+			want:   "",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := terminalReasonFromACPNotification("session/update", json.RawMessage(tt.params))
+			if got != tt.want {
+				t.Fatalf("terminal reason = %q, want %q", got, tt.want)
+			}
+		})
+	}
+	if got := terminalReasonFromACPNotification("other/method", json.RawMessage(`{}`)); got != "" {
+		t.Fatalf("non-session update terminal reason = %q", got)
+	}
+}
+
+func TestDevinPermissionAuditorBuffersUntilSessionAttached(t *testing.T) {
+	auditor := &devinPermissionAuditor{}
+	auditor.audit("early audit")
+	auditor.mu.Lock()
+	pending := len(auditor.pending)
+	auditor.mu.Unlock()
+	if pending != 1 {
+		t.Fatalf("pending audits = %d", pending)
+	}
+
+	session := &devinSession{sessionBase: newSessionBase(sessionBaseConfig{id: "test"})}
+	auditor.attach(session)
+	select {
+	case event := <-session.Events():
+		if event.Message != "early audit" {
+			t.Fatalf("event message = %q", event.Message)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("buffered audit was not published")
+	}
 }

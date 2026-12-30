@@ -9,22 +9,34 @@ import (
 	"github.com/poteto/noodle/acp"
 )
 
+type queuedDevinPrompt struct {
+	text      string
+	delivered chan error
+}
+
 type devinController struct {
 	conn            *acp.Conn
 	sessionID       string
 	protocolVersion int
+	terminal        func(reason string)
 
-	mu            sync.Mutex
-	state         turnState
-	turnDone      chan struct{}
-	pendingPrompt string
+	mu           sync.Mutex
+	state        turnState
+	turnDone     chan struct{}
+	queue        []queuedDevinPrompt
+	turnSequence uint64
 }
 
 func newDevinController(conn *acp.Conn, sessionID string, protocolVersion int) *devinController {
+	return newDevinControllerWithTerminal(conn, sessionID, protocolVersion, nil)
+}
+
+func newDevinControllerWithTerminal(conn *acp.Conn, sessionID string, protocolVersion int, terminal func(reason string)) *devinController {
 	return &devinController{
 		conn:            conn,
 		sessionID:       sessionID,
 		protocolVersion: protocolVersion,
+		terminal:        terminal,
 		state:           turnIdle,
 		turnDone:        make(chan struct{}),
 	}
@@ -33,129 +45,178 @@ func newDevinController(conn *acp.Conn, sessionID string, protocolVersion int) *
 func (c *devinController) Steerable() bool { return true }
 
 func (c *devinController) SendMessage(ctx context.Context, prompt string) error {
+	queued := queuedDevinPrompt{text: prompt, delivered: make(chan error, 1)}
+
 	c.mu.Lock()
-
-	switch c.state {
-	case turnIdle:
-		err := c.startPromptLocked(prompt)
+	if c.state == turnIdle {
+		c.state = turnActive
+		c.turnDone = make(chan struct{})
+		c.turnSequence++
+		sequence := c.turnSequence
 		c.mu.Unlock()
-		return err
-
-	case turnActive, turnInterrupting:
-		c.pendingPrompt = prompt
-		done := c.turnDone
-		c.mu.Unlock()
-
-		select {
-		case <-done:
-		case <-ctx.Done():
-			return ctx.Err()
+		err := c.deliverPrompt(queued, sequence)
+		if err != nil {
+			c.finishTurn(sequence)
 		}
-
-		c.mu.Lock()
-		if c.pendingPrompt != prompt {
-			c.mu.Unlock()
-			return nil
-		}
-		c.pendingPrompt = ""
-		err := c.startPromptLocked(prompt)
-		c.mu.Unlock()
 		return err
+	}
+	c.queue = append(c.queue, queued)
+	c.mu.Unlock()
 
-	default:
-		c.mu.Unlock()
-		return fmt.Errorf("unknown turn state")
+	select {
+	case err := <-queued.delivered:
+		return err
+	case <-ctx.Done():
+		c.removeQueuedPrompt(queued)
+		return ctx.Err()
+	case <-c.conn.Done():
+		c.removeQueuedPrompt(queued)
+		return acp.ErrClosed
 	}
 }
 
 func (c *devinController) Interrupt(ctx context.Context) error {
 	c.mu.Lock()
-
 	if c.state == turnIdle {
 		c.mu.Unlock()
 		return nil
 	}
 
 	done := c.turnDone
-	if c.state == turnActive {
+	shouldCancel := c.state == turnActive
+	if shouldCancel {
 		c.state = turnInterrupting
+	}
+	c.mu.Unlock()
+
+	if shouldCancel {
 		if err := c.conn.Notify(ctx, "session/cancel", map[string]string{"sessionId": c.sessionID}); err != nil {
-			c.state = turnActive
+			c.mu.Lock()
+			if c.state == turnInterrupting {
+				c.state = turnActive
+			}
 			c.mu.Unlock()
 			return fmt.Errorf("write devin cancel: %w", err)
 		}
 	}
-	c.mu.Unlock()
 
 	select {
 	case <-done:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-c.conn.Done():
+		return acp.ErrClosed
 	case <-time.After(claudeInterruptTimeout):
 		return fmt.Errorf("interrupt timed out after %s", claudeInterruptTimeout)
 	}
 }
 
 func (c *devinController) NotifyEvent(eventType string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	switch eventType {
 	case "result", "complete":
-		if c.state == turnActive || c.state == turnInterrupting {
-			c.state = turnIdle
-			close(c.turnDone)
-			c.drainPendingLocked()
-		}
+		c.finishTurn(0)
 	}
 }
 
 func (c *devinController) startInitialPrompt(prompt string) error {
+	queued := queuedDevinPrompt{text: prompt, delivered: make(chan error, 1)}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.startPromptLocked(prompt)
+	if c.state != turnIdle {
+		c.mu.Unlock()
+		return fmt.Errorf("devin session already has an active turn")
+	}
+	c.state = turnActive
+	c.turnDone = make(chan struct{})
+	c.turnSequence++
+	sequence := c.turnSequence
+	c.mu.Unlock()
+	err := c.deliverPrompt(queued, sequence)
+	if err != nil {
+		c.finishTurn(sequence)
+	}
+	return err
 }
 
-func (c *devinController) startPromptLocked(prompt string) error {
+func (c *devinController) deliverPrompt(queued queuedDevinPrompt, sequence uint64) error {
 	params := map[string]any{
 		"sessionId": c.sessionID,
 		"prompt": []map[string]string{{
 			"type": "text",
-			"text": prompt,
+			"text": queued.text,
 		}},
 	}
 	call, err := c.conn.StartCall(context.Background(), "session/prompt", params)
+	queued.delivered <- err
 	if err != nil {
 		return fmt.Errorf("write devin prompt: %w", err)
 	}
-	c.state = turnActive
-	c.turnDone = make(chan struct{})
-	go c.observePromptCall(call)
+	go c.observePromptCall(call, sequence)
 	return nil
 }
 
-func (c *devinController) observePromptCall(call *acp.PendingCall) {
-	_, err := call.Await(context.Background())
-	if err == nil && c.protocolVersion != 1 {
+func (c *devinController) observePromptCall(call *acp.PendingCall, sequence uint64) {
+	result, err := call.Await(context.Background())
+	if err != nil {
+		c.signalTerminal("prompt rpc error: " + err.Error())
+		c.finishTurn(sequence)
 		return
 	}
-	c.mu.Lock()
-	if c.state == turnActive || c.state == turnInterrupting {
-		c.state = turnIdle
-		close(c.turnDone)
-		c.drainPendingLocked()
+	if c.protocolVersion == 1 {
+		c.signalTerminal("turn complete")
 	}
-	c.mu.Unlock()
+	_ = result
 }
 
-func (c *devinController) drainPendingLocked() {
-	if c.pendingPrompt == "" {
-		return
+func (c *devinController) signalTerminal(reason string) {
+	if c.terminal != nil {
+		c.terminal(reason)
 	}
-	prompt := c.pendingPrompt
-	c.pendingPrompt = ""
-	_ = c.startPromptLocked(prompt)
+}
+
+func (c *devinController) finishTurn(sequence uint64) {
+	for {
+		c.mu.Lock()
+		if sequence != 0 && sequence != c.turnSequence {
+			c.mu.Unlock()
+			return
+		}
+		if c.state == turnIdle {
+			c.mu.Unlock()
+			return
+		}
+
+		close(c.turnDone)
+		if len(c.queue) == 0 {
+			c.state = turnIdle
+			c.mu.Unlock()
+			return
+		}
+
+		queued := c.queue[0]
+		c.queue = c.queue[1:]
+		c.state = turnActive
+		c.turnDone = make(chan struct{})
+		c.turnSequence++
+		nextSequence := c.turnSequence
+		c.mu.Unlock()
+
+		if err := c.deliverPrompt(queued, nextSequence); err == nil {
+			return
+		}
+		sequence = nextSequence
+	}
+}
+
+func (c *devinController) removeQueuedPrompt(target queuedDevinPrompt) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i, queued := range c.queue {
+		if queued.text == target.text && queued.delivered == target.delivered {
+			c.queue = append(c.queue[:i], c.queue[i+1:]...)
+			return
+		}
+	}
 }
 
 var _ AgentController = (*devinController)(nil)

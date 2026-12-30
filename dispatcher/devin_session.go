@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/poteto/noodle/acp"
@@ -28,6 +27,7 @@ type devinSession struct {
 	controller *devinController
 	stream     *acpStreamMirror
 	warnings   []string
+	terminal   <-chan string
 
 	shutdownOnce sync.Once
 }
@@ -43,6 +43,7 @@ type devinSessionConfig struct {
 	stampedPath   string
 	prompt        string
 	warnings      []string
+	terminal      <-chan string
 	sink          SessionEventSink
 }
 
@@ -61,12 +62,26 @@ func newDevinSession(cfg devinSessionConfig) *devinSession {
 		controller: cfg.controller,
 		stream:     cfg.stream,
 		warnings:   append([]string(nil), cfg.warnings...),
+		terminal:   cfg.terminal,
 	}
 }
 
 func (s *devinSession) start(ctx context.Context) {
+	for _, warning := range s.warnings {
+		s.publish(SessionEvent{Type: "warning", Message: warning, Timestamp: nowUTC()})
+	}
 	s.writeInitialHeartbeat()
 	s.wg.Add(2)
+
+	if s.terminal != nil {
+		go func() {
+			select {
+			case <-s.terminal:
+				s.finishAgent()
+			case <-s.done:
+			}
+		}()
+	}
 
 	go func() {
 		defer s.wg.Done()
@@ -84,9 +99,6 @@ func (s *devinSession) start(ctx context.Context) {
 
 	go s.closeEventsWhenDone()
 
-	for _, warning := range s.warnings {
-		s.publish(SessionEvent{Type: "warning", Message: warning, Timestamp: nowUTC()})
-	}
 }
 
 func (s *devinSession) processHook(ce parse.CanonicalEvent) {
@@ -95,7 +107,7 @@ func (s *devinSession) processHook(ce parse.CanonicalEvent) {
 		s.controller.NotifyEvent(string(ce.Type))
 	}
 	switch ce.Type {
-	case parse.EventResult, parse.EventComplete, parse.EventError:
+	case parse.EventResult, parse.EventComplete:
 		go s.finishAgent()
 	}
 }
@@ -117,14 +129,17 @@ func (s *devinSession) finishAgent() {
 	s.shutdownOnce.Do(func() {
 		if s.conn != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_, _ = s.conn.Call(ctx, "session/close", map[string]string{"sessionId": s.controller.sessionID})
+			_, _ = s.conn.Call(ctx, "session/close", map[string]string{"sessionId": devinSessionID(s.controller)})
 			cancel()
-			_ = s.conn.Close()
+			_ = s.process.Stdin().Close()
 		}
 		go func() {
 			select {
 			case <-s.process.Done():
 			case <-time.After(2 * time.Second):
+				if s.conn != nil {
+					_ = s.conn.Close()
+				}
 				_ = s.process.Terminate()
 				select {
 				case <-s.process.Done():
@@ -139,7 +154,7 @@ func (s *devinSession) finishAgent() {
 func (s *devinSession) Terminate() error {
 	if s.conn != nil && s.controller != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = s.conn.Notify(ctx, "session/cancel", map[string]string{"sessionId": s.controller.sessionID})
+		_ = s.conn.Notify(ctx, "session/cancel", map[string]string{"sessionId": devinSessionID(s.controller)})
 		cancel()
 	}
 	go s.finishAgent()
@@ -165,13 +180,50 @@ func (s *devinSession) Controller() AgentController {
 	return noopController{}
 }
 
+type devinPermissionAuditor struct {
+	mu      sync.Mutex
+	session *devinSession
+	pending []string
+}
+
+func (a *devinPermissionAuditor) audit(message string) {
+	a.mu.Lock()
+	session := a.session
+	if session == nil {
+		a.pending = append(a.pending, message)
+		a.mu.Unlock()
+		return
+	}
+	a.mu.Unlock()
+	session.publish(SessionEvent{Type: "action", Message: message, Timestamp: nowUTC()})
+}
+
+func (a *devinPermissionAuditor) attach(session *devinSession) {
+	a.mu.Lock()
+	a.session = session
+	pending := append([]string(nil), a.pending...)
+	a.pending = nil
+	a.mu.Unlock()
+	for _, message := range pending {
+		session.publish(SessionEvent{Type: "action", Message: message, Timestamp: nowUTC()})
+	}
+}
+
+func devinSessionID(controller *devinController) string {
+	if controller == nil {
+		return ""
+	}
+	return controller.sessionID
+}
+
 type devinStartup struct {
-	process       *ProcessHandle
-	conn          *acp.Conn
-	controller    *devinController
-	stream        *acpStreamMirror
-	warnings      []string
-	permissionRef *atomic.Pointer[devinSession]
+	process    *ProcessHandle
+	conn       *acp.Conn
+	controller *devinController
+	stream     *acpStreamMirror
+	warnings   []string
+	terminal   <-chan string
+	auditor    *devinPermissionAuditor
 }
 
 type devinMetadata struct {
@@ -202,14 +254,24 @@ func (d *ProcessDispatcher) startDevinSession(
 	go drainToFile(process.Stderr(), stderrPath)
 
 	tap, stream := newACPStdoutTap(process.Stdout())
-	var sessionRef atomic.Pointer[devinSession]
-	conn := acp.NewConn(tap, process.Stdin(), acp.ConnOptions{RequestHandlers: map[string]acp.RequestHandler{
-		"session/request_permission": newDevinPermissionHandler(func(message string) {
-			if session := sessionRef.Load(); session != nil {
-				session.publish(SessionEvent{Type: "action", Message: message, Timestamp: nowUTC()})
+	auditor := &devinPermissionAuditor{}
+	terminal := make(chan string, 1)
+	signalTerminal := func(reason string) {
+		select {
+		case terminal <- reason:
+		default:
+		}
+	}
+	conn := acp.NewConn(tap, process.Stdin(), acp.ConnOptions{
+		RequestHandlers: map[string]acp.RequestHandler{
+			"session/request_permission": newDevinPermissionHandler(auditor.audit),
+		},
+		NotificationHandler: func(method string, params json.RawMessage) {
+			if reason := terminalReasonFromACPNotification(method, params); reason != "" {
+				signalTerminal(reason)
 			}
-		}),
-	}})
+		},
+	})
 
 	cleanup := func() {
 		_ = conn.Close()
@@ -253,7 +315,7 @@ func (d *ProcessDispatcher) startDevinSession(
 		return nil, fmt.Errorf("devin acp session id missing")
 	}
 
-	controller := newDevinController(conn, acpSessionID, initialize.ProtocolVersion)
+	controller := newDevinControllerWithTerminal(conn, acpSessionID, initialize.ProtocolVersion, signalTerminal)
 	warnings := configureDevinSession(setupCtx, conn, acpSessionID, req)
 	if err := controller.startInitialPrompt(composedPrompt); err != nil {
 		cleanup()
@@ -279,12 +341,13 @@ func (d *ProcessDispatcher) startDevinSession(
 	}
 
 	startup := &devinStartup{
-		process:       process,
-		conn:          conn,
-		controller:    controller,
-		stream:        stream,
-		warnings:      warnings,
-		permissionRef: &sessionRef,
+		process:    process,
+		conn:       conn,
+		controller: controller,
+		stream:     stream,
+		warnings:   warnings,
+		terminal:   terminal,
+		auditor:    auditor,
 	}
 	return startup, nil
 }
@@ -373,6 +436,60 @@ func newDevinPermissionHandler(audit func(string)) acp.RequestHandler {
 	}
 }
 
+func terminalReasonFromACPNotification(method string, params json.RawMessage) string {
+	if method != "session/update" {
+		return ""
+	}
+	envelope, ok := acpJSONObject(params)
+	if !ok {
+		return ""
+	}
+	updateRaw, ok := envelope["update"]
+	if !ok {
+		updateRaw = params
+	}
+	update, ok := acpJSONObject(updateRaw)
+	if !ok {
+		return ""
+	}
+	kind := stringx.Normalize(acpJSONString(update, "sessionUpdate", "session_update", "type"))
+	if kind != "state_update" {
+		return ""
+	}
+	state := stringx.Normalize(acpJSONString(update, "state", "sessionState", "session_state"))
+	reason := acpJSONString(update, "stopReason", "stop_reason", "reason")
+	switch state {
+	case "idle":
+		return reason
+	case "error", "failed", "failure":
+		return stringx.FirstNonEmpty(reason, state)
+	default:
+		return ""
+	}
+}
+
+func acpJSONObject(raw json.RawMessage) (map[string]json.RawMessage, bool) {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil || object == nil {
+		return nil, false
+	}
+	return object, true
+}
+
+func acpJSONString(object map[string]json.RawMessage, keys ...string) string {
+	for _, key := range keys {
+		raw, ok := object[key]
+		if !ok {
+			continue
+		}
+		var value string
+		if err := json.Unmarshal(raw, &value); err == nil && strings.TrimSpace(value) != "" {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
+}
+
 func permissionOptionSuffix(optionName string) string {
 	if strings.TrimSpace(optionName) == "" {
 		return ""
@@ -417,15 +534,17 @@ func (r *acpStdoutTap) closeMirror(err error) {
 }
 
 type acpStreamMirror struct {
-	mu     sync.Mutex
-	cond   *sync.Cond
-	chunks [][]byte
-	err    error
-	closed bool
+	mu       sync.Mutex
+	cond     *sync.Cond
+	chunks   [][]byte
+	bytes    int
+	maxBytes int
+	err      error
+	closed   bool
 }
 
 func newACPStreamMirror() *acpStreamMirror {
-	mirror := &acpStreamMirror{}
+	mirror := &acpStreamMirror{maxBytes: 8 << 20}
 	mirror.cond = sync.NewCond(&mirror.mu)
 	return mirror
 }
@@ -436,8 +555,12 @@ func (m *acpStreamMirror) Write(chunk []byte) {
 	}
 	copyChunk := append([]byte(nil), chunk...)
 	m.mu.Lock()
+	for !m.closed && m.bytes+len(copyChunk) > m.maxBytes {
+		m.cond.Wait()
+	}
 	if !m.closed {
 		m.chunks = append(m.chunks, copyChunk)
+		m.bytes += len(copyChunk)
 		m.cond.Broadcast()
 	}
 	m.mu.Unlock()
@@ -478,6 +601,8 @@ func (m *acpStreamMirror) Read(p []byte) (int, error) {
 	} else {
 		m.chunks[0] = chunk[n:]
 	}
+	m.bytes -= n
+	m.cond.Broadcast()
 	return n, nil
 }
 

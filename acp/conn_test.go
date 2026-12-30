@@ -304,3 +304,43 @@ func TestConcurrentCallsCompleteIndependently(t *testing.T) {
 		}
 	}
 }
+
+func TestConnNotificationHandlerDoesNotBlockReadLoop(t *testing.T) {
+	handlerStarted := make(chan struct{})
+	releaseHandler := make(chan struct{})
+	conn := newPipeConn(t, ConnOptions{NotificationHandler: func(method string, params json.RawMessage) {
+		close(handlerStarted)
+		<-releaseHandler
+	}}, func(server net.Conn, reader *bufio.Reader) {
+		defer server.Close()
+		writeRawFrame(t, server, `{"jsonrpc":"2.0","method":"session/update","params":{}}`)
+		message := readWireMessage(t, reader)
+		writeRawFrame(t, server, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"ok":true}}`, message.ID))
+	})
+
+	<-handlerStarted
+	result, err := conn.Call(context.Background(), "test/after-notification", nil)
+	close(releaseHandler)
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	if !strings.Contains(string(result), `"ok":true`) {
+		t.Fatalf("result = %s", result)
+	}
+}
+
+func TestConnMatchesStringEchoOfNumericRequestID(t *testing.T) {
+	conn := newPipeConn(t, ConnOptions{}, func(server net.Conn, reader *bufio.Reader) {
+		defer server.Close()
+		message := readWireMessage(t, reader)
+		writeRawFrame(t, server, `{"jsonrpc":"2.0","id":"`+string(message.ID)+`","result":{"ok":true}}`)
+	})
+
+	result, err := conn.Call(context.Background(), "test/string-id", nil)
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	if !strings.Contains(string(result), `"ok":true`) {
+		t.Fatalf("result = %s", result)
+	}
+}
