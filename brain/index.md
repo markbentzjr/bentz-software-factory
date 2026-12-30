@@ -24,6 +24,9 @@
 - [[principles/subtract-before-you-add]]
 - [[principles/prove-it-works]]
 
+## Preferences
+- [[workflow-preferences]]
+
 ## Codebase
 - [[codebase/adopted-session-reconciliation]]
 - [[codebase/backlog-sync-parse-errors-are-recoverable-warnings]]
