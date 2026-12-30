@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/markbentzjr/noodle/event"
@@ -244,12 +245,15 @@ func (d *ProcessDispatcher) configureStdin(
 // buildCmd constructs an exec.Cmd for the provider. The stamp processor runs
 // in-process via processSession.processStream, so no shell pipeline is needed.
 func (d *ProcessDispatcher) buildCmd(req DispatchRequest, systemPrompt string) (*exec.Cmd, error) {
+	provider := stringx.Normalize(req.Provider)
 	runtimeCmd := strings.TrimSpace(d.runtimeDefault)
 	if runtimeCmd != "" {
+		if provider == "devin" {
+			return nil, fmt.Errorf("custom runtime command templates are incompatible with the devin ACP provider")
+		}
 		return d.buildCustomRuntimeCmd(req, runtimeCmd)
 	}
 
-	provider := stringx.Normalize(req.Provider)
 	binary := d.resolveAgentBinary(provider)
 	extraArgs := d.resolveExtraArgs(provider)
 
@@ -291,8 +295,7 @@ func (d *ProcessDispatcher) resolveAgentBinary(provider string) string {
 	switch stringx.Normalize(provider) {
 	case "codex":
 		if path := strings.TrimSpace(d.providerConfigs.Codex.Path); path != "" {
-			candidate := filepath.Join(filex.ExpandHome(path), "codex")
-			if _, err := os.Stat(candidate); err == nil {
+			if candidate := executableInDir(filex.ExpandHome(path), "codex"); candidate != "" {
 				return candidate
 			}
 		}
@@ -306,8 +309,7 @@ func (d *ProcessDispatcher) resolveAgentBinary(provider string) string {
 		return "devin"
 	default:
 		if path := strings.TrimSpace(d.providerConfigs.Claude.Path); path != "" {
-			candidate := filepath.Join(filex.ExpandHome(path), "claude")
-			if _, err := os.Stat(candidate); err == nil {
+			if candidate := executableInDir(filex.ExpandHome(path), "claude"); candidate != "" {
 				return candidate
 			}
 		}
@@ -316,10 +318,17 @@ func (d *ProcessDispatcher) resolveAgentBinary(provider string) string {
 }
 
 func executableInDir(dir, name string) string {
-	for _, candidate := range []string{
+	candidates := []string{
 		filepath.Join(dir, name),
 		filepath.Join(dir, name+".exe"),
-	} {
+	}
+	if runtime.GOOS == "windows" {
+		candidates = append(candidates,
+			filepath.Join(dir, name+".cmd"),
+			filepath.Join(dir, name+".bat"),
+		)
+	}
+	for _, candidate := range candidates {
 		info, err := os.Stat(candidate)
 		if err == nil && !info.IsDir() {
 			return candidate

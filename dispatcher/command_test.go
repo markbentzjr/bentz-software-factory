@@ -1,6 +1,9 @@
 package dispatcher
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -51,5 +54,30 @@ func TestDevinBaseArgsCloudOmitsLocalOnlyFlags(t *testing.T) {
 	want := []string{"acp", "--cloud"}
 	if strings.Join(args, "\x00") != strings.Join(want, "\x00") {
 		t.Fatalf("args = %#v, want %#v", args, want)
+	}
+}
+
+func TestExecutableInDirFindsWindowsCommandShim(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows command shim resolution")
+	}
+	dir := t.TempDir()
+	shim := filepath.Join(dir, "devin.cmd")
+	if err := os.WriteFile(shim, []byte("@echo off"), 0o644); err != nil {
+		t.Fatalf("write shim: %v", err)
+	}
+	if got := executableInDir(dir, "devin"); got != shim {
+		t.Fatalf("executableInDir = %q, want %q", got, shim)
+	}
+}
+
+func TestBuildCmdRejectsCustomRuntimeTemplateForDevin(t *testing.T) {
+	d := &ProcessDispatcher{runtimeDefault: "echo {prompt}"}
+	_, err := d.buildCmd(DispatchRequest{Provider: "devin", Name: "session-1"}, "")
+	if err == nil {
+		t.Fatal("expected custom runtime template rejection for devin")
+	}
+	if !strings.Contains(err.Error(), "incompatible") {
+		t.Fatalf("error = %v", err)
 	}
 }
