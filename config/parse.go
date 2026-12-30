@@ -14,7 +14,7 @@ import (
 const (
 	defaultRoutingProvider   = "claude"
 	defaultRoutingModel      = "claude-opus-4-6"
-	defaultDevinRoutingModel = "swe-2-1"
+	defaultDevinRoutingModel = "swe-2-1-medium"
 	defaultMode              = string(state.RunModeSupervised)
 	defaultMaxConcurrency    = 4
 	defaultRuntimeName       = "process"
