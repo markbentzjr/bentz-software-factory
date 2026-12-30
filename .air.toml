@@ -5,7 +5,7 @@ tmp_dir = "/tmp/air-noodle"
 
 [build]
 # Rebuild the noodle CLI into ./bin on source changes.
-cmd = "go build -o ./bin/noodle ."
+cmd = "node ./scripts/build-binary.mjs"
 bin = "./bin/noodle"
 
 # Run noodle start so the Go API server is live for Vite's proxy.

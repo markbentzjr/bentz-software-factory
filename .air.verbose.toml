@@ -5,7 +5,7 @@ tmp_dir = "/tmp/air-noodle"
 
 [build]
 # Rebuild the noodle CLI into ./bin on source changes.
-cmd = "go build -o ./bin/noodle ."
+cmd = "node ./scripts/build-binary.mjs"
 bin = "./bin/noodle"
 
 # Default entrypoint keeps watch mode healthy (exits 0 after build) while
