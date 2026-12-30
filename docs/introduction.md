@@ -2,6 +2,10 @@
 
 This page walks through the ideas behind Noodle. If you want to jump straight to installing, head to [Getting Started](/getting-started).
 
+::: info About this edition
+**Noodle (markbentzjr edition)** is a fork of [poteto/noodle](https://github.com/poteto/noodle) by Lauren Tan. It adds Devin CLI/Desktop as an agent provider and Devin Cloud as a runtime. Everything described on this page is unchanged from upstream.
+:::
+
 ---
 
 ## What if a skill could run itself?

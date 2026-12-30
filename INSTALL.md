@@ -1,5 +1,7 @@
 # Install Noodle
 
+> This is the install guide for **Noodle (markbentzjr edition)**, a fork of [poteto/noodle](https://github.com/poteto/noodle) with Devin CLI/Desktop and Devin Cloud support.
+
 Noodle is a skill-based agent orchestration framework. You write skills (markdown files describing what an agent should do) and Noodle's loop schedules and runs them. Think kitchen brigade: a head chef (the scheduler) reads the backlog, writes orders, and dispatches line cooks (agents) to do the work in isolated worktrees.
 
 ## How the loop works
@@ -28,10 +30,16 @@ Work through these steps in order. Each has a skip condition. If the check passe
 
 **Skip if:** `noodle --version` succeeds.
 
-Detect the platform and install:
+This fork publishes no prebuilt binaries. Build from source (requires Go and pnpm):
 
-- **macOS:** `brew install poteto/tap/noodle`
-- **Linux/Windows:** Download the binary for your platform from `https://github.com/poteto/noodle/releases/latest` and place it on PATH.
+```sh
+git clone https://github.com/markbentzjr/noodle.git
+cd noodle
+pnpm install
+pnpm build
+```
+
+This produces `./bin/noodle`. Place it on PATH (or note its absolute path for the steps below).
 
 Verify: `noodle --version` prints a version string.
 
@@ -46,9 +54,9 @@ The noodle skill teaches agents how to use the CLI and write skills. Copy this o
 Fetch these files from GitHub:
 
 ```
-https://raw.githubusercontent.com/poteto/noodle/main/.agents/skills/noodle/SKILL.md
-https://raw.githubusercontent.com/poteto/noodle/main/.agents/skills/noodle/references/skill-authoring.md
-https://raw.githubusercontent.com/poteto/noodle/main/.agents/skills/noodle/references/configuration.md
+https://raw.githubusercontent.com/markbentzjr/noodle/main/.agents/skills/noodle/SKILL.md
+https://raw.githubusercontent.com/markbentzjr/noodle/main/.agents/skills/noodle/references/skill-authoring.md
+https://raw.githubusercontent.com/markbentzjr/noodle/main/.agents/skills/noodle/references/configuration.md
 ```
 
 Write them to the same paths under the project root (`.agents/skills/noodle/...`). Create directories as needed.
@@ -57,7 +65,7 @@ Write them to the same paths under the project root (`.agents/skills/noodle/...`
 
 **Skip if:** `.noodle.toml` exists at the project root.
 
-Ask the user which provider they use: **Claude** or **Codex**. Then generate `.noodle.toml`:
+Ask the user which provider they use: **Claude**, **Codex**, or **Devin**. Then generate `.noodle.toml`:
 
 For **Claude**:
 ```toml
@@ -95,18 +103,38 @@ done = "adapters/backlog-done"
 edit = "adapters/backlog-edit"
 ```
 
+For **Devin** (requires the [Devin CLI](https://devin.ai) installed and signed in):
+```toml
+mode = "supervised"
+
+[routing.defaults]
+provider = "devin"
+model = "swe-2-1"
+
+[skills]
+paths = [".agents/skills"]
+
+[adapters.backlog.scripts]
+sync = "adapters/backlog-sync"
+add = "adapters/backlog-add"
+done = "adapters/backlog-done"
+edit = "adapters/backlog-edit"
+```
+
+The Devin provider runs the local Devin CLI/Desktop agent. This fork also ships a Devin Cloud runtime (run sessions in Devin Cloud instead of locally) — see the [runtimes guide](https://markbentzjr.github.io/noodle/concepts/runtimes) for setup. Note: the Devin Cloud runtime is implemented but requires a valid Devin API token, org ID, and repository; it has not been verified end-to-end against a live Devin Cloud org.
+
 Then fetch the default adapter scripts from GitHub and write them to `adapters/`:
 
 ```
-https://raw.githubusercontent.com/poteto/noodle/main/defaults/adapters/backlog-sync
-https://raw.githubusercontent.com/poteto/noodle/main/defaults/adapters/backlog-add
-https://raw.githubusercontent.com/poteto/noodle/main/defaults/adapters/backlog-done
-https://raw.githubusercontent.com/poteto/noodle/main/defaults/adapters/backlog-edit
+https://raw.githubusercontent.com/markbentzjr/noodle/main/defaults/adapters/backlog-sync
+https://raw.githubusercontent.com/markbentzjr/noodle/main/defaults/adapters/backlog-add
+https://raw.githubusercontent.com/markbentzjr/noodle/main/defaults/adapters/backlog-done
+https://raw.githubusercontent.com/markbentzjr/noodle/main/defaults/adapters/backlog-edit
 ```
 
 Create `adapters/` and write each file there. Make them executable (`chmod +x`).
 
-Minimal config. The user can expand it later. See [the configuration reference](https://poteto.github.io/noodle/reference/configuration) for all options.
+Minimal config. The user can expand it later. See [the configuration reference](https://markbentzjr.github.io/noodle/reference/configuration) for all options.
 
 ### 4. Add .noodle/ to .gitignore
 
@@ -125,7 +153,7 @@ Grep `.gitignore` for `.noodle/`. If absent (or `.gitignore` doesn't exist), app
 
 Start by understanding how your human works. Read the conversation history in `~/.claude/` and `~/.codex/` for this project. Look at what commands they run, how they test, how they review code, what they ask agents to do repeatedly. This is the ground truth for what the skills should encode. Existing code, CI config, and test commands fill in the rest.
 
-Then browse `https://github.com/poteto/noodle/tree/main/.agents/skills/` for patterns. Use Noodle's own schedule and execute skills as starting points, but adapt them to this project. Don't copy. The noodle skill's reference docs (from step 2) cover the orders schema and CLI details.
+Then browse `https://github.com/markbentzjr/noodle/tree/main/.agents/skills/` for patterns. Use Noodle's own schedule and execute skills as starting points, but adapt them to this project. Don't copy. The noodle skill's reference docs (from step 2) cover the orders schema and CLI details.
 
 Skills describe process, not individual tasks. The order tells the agent *what* to do. The skill tells it *how*. Everything in the skill should be reusable across every backlog item. Don't bake current task details into the skill, and don't use the current backlog item in examples. Use generic placeholders instead.
 

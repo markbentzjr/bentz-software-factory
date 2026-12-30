@@ -100,7 +100,7 @@ Cloud runtime using Cursor background agents.
 
 ### `[runtime.devin]`
 
-Cloud runtime using Devin Cloud sessions. Select it with `runtime.default = "devin"` or a stage runtime override. The normal `provider = "devin"` process path uses the local Devin CLI and does not require these cloud fields.
+Cloud runtime using Devin Cloud sessions. Select it with `runtime.default = "devin"` or a stage runtime override. It is implemented but has not been verified end-to-end against a live Devin Cloud organization. The normal `provider = "devin"` process path uses the local Devin CLI and does not require these cloud fields.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|

@@ -86,7 +86,7 @@ max_concurrent = 2             # default
 # max_acu_limit = 10           # optional per-session ACU cap
 ```
 
-Devin Cloud use requires a valid Devin API token, org ID, repository, and network access. Cloud sessions are instructed to push a noodle/<session-id> delivery branch back to the repository so Noodle can merge the result.
+Devin Cloud use requires a valid Devin API token, org ID, repository, and network access. The runtime is implemented but has not been verified end-to-end against a live Devin Cloud organization. Cloud sessions are instructed to push a noodle/<session-id> delivery branch back to the repository so Noodle can merge the result.
 
 ## CLI
 

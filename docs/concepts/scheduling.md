@@ -69,7 +69,7 @@ A stage is a single step within an order.
 | `prompt`       | Instructions for the agent                      |
 | `with`         | Agent provider for this stage                   |
 | `model`        | Model to use                                    |
-| `runtime`      | Where to run: `process` or `sprites`             |
+| `runtime`      | Where to run: `process`, `sprites`, or `devin`   |
 | `group`        | Parallel execution group number                 |
 | `extra_prompt` | Supplemental instructions for the cook          |
 

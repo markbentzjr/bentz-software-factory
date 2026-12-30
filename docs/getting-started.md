@@ -2,41 +2,37 @@
 
 Noodle orchestrates AI coding agents using skills. You write skills, Noodle schedules and runs them. Read the [Introduction](/introduction) first if you haven't. This page gets you from zero to a running noodle loop.
 
+::: info About this edition
+This is the documentation for **Noodle (markbentzjr edition)**, a fork of [poteto/noodle](https://github.com/poteto/noodle) by Lauren Tan. It adds Devin CLI/Desktop as an agent provider and Devin Cloud as a runtime. The binary, configuration, and environment variable contracts are unchanged from upstream.
+:::
+
 ## Install
 
-Give this prompt to your coding agent ([Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex CLI](https://github.com/openai/codex), etc.):
+Give this prompt to your coding agent ([Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex CLI](https://github.com/openai/codex), [Devin CLI](https://devin.ai), etc.):
 
 ```md
 Install Noodle and set up this project. Follow the instructions at
-https://raw.githubusercontent.com/poteto/noodle/main/INSTALL.md
+https://raw.githubusercontent.com/markbentzjr/noodle/main/INSTALL.md
 ```
 
 The agent installs the binary, creates a config, writes schedule and execute skills tailored to your project, seeds a backlog, and gets the loop running.
 
 ::: details Manual install
 
-::: code-group
+This fork publishes no prebuilt binaries. Build from source (requires Go and pnpm):
 
-```sh [Mac]
-brew install poteto/tap/noodle
+```sh
+git clone https://github.com/markbentzjr/noodle.git
+cd noodle
+pnpm install
+pnpm build
 ```
 
-```sh [Linux]
-curl -Lo noodle https://github.com/poteto/noodle/releases/latest/download/noodle-linux-amd64
-chmod +x noodle
-sudo mv noodle /usr/local/bin/
-```
-
-```powershell [Windows]
-Invoke-WebRequest -Uri https://github.com/poteto/noodle/releases/latest/download/noodle-windows-amd64.exe -OutFile noodle.exe
-Move-Item noodle.exe "$env:USERPROFILE\AppData\Local\Microsoft\WindowsApps\"
-```
-
-:::
+This produces `./bin/noodle`. Place it on PATH.
 
 Verify: `noodle --version`
 
-You also need **Git** and at least one agent CLI. Then follow the steps in [INSTALL.md](https://github.com/poteto/noodle/blob/main/INSTALL.md) manually.
+You also need **Git** and at least one agent CLI. Then follow the steps in [INSTALL.md](https://github.com/markbentzjr/noodle/blob/main/INSTALL.md) manually.
 
 :::
 

@@ -14,9 +14,9 @@ export default defineConfig({
     },
   },
   base: "/noodle/",
-  title: "Noodle",
+  title: "Noodle (markbentzjr edition)",
   description:
-    "Noodle is an open-source AI coding framework that orchestrates agents using skills — reusable, self-scheduling units of work. Built with Go, it uses LLM-powered scheduling and a kitchen brigade model to automate code review, testing, planning, and more.",
+    "Noodle (markbentzjr edition) is a fork of poteto/noodle — an open-source AI coding framework that orchestrates agents using skills — with Devin CLI/Desktop and Devin Cloud support. Built with Go, it uses LLM-powered scheduling and a kitchen brigade model to automate code review, testing, planning, and more.",
 
   markdown: {
     theme: "min-dark",
@@ -38,14 +38,14 @@ export default defineConfig({
       return [
         ["meta", { property: "og:title", content: siteData.title }],
         ["meta", { property: "og:description", content: siteData.description }],
-        ["meta", { property: "og:url", content: "https://poteto.github.io/noodle/" }],
+        ["meta", { property: "og:url", content: "https://markbentzjr.github.io/noodle/" }],
         ["meta", { property: "og:site_name", content: siteData.title }],
         ["meta", { property: "og:type", content: "website" }],
-        ["meta", { property: "og:image", content: "https://poteto.github.io/noodle/og-introduction.png" }],
+        ["meta", { property: "og:image", content: "https://markbentzjr.github.io/noodle/og-introduction.png" }],
         ["meta", { property: "og:image:width", content: "1200" }],
         ["meta", { property: "og:image:height", content: "630" }],
         ["meta", { name: "twitter:card", content: "summary_large_image" }],
-        ["meta", { name: "twitter:image", content: "https://poteto.github.io/noodle/og-introduction.png" }],
+        ["meta", { name: "twitter:image", content: "https://markbentzjr.github.io/noodle/og-introduction.png" }],
       ];
     }
   },
@@ -53,7 +53,7 @@ export default defineConfig({
   appearance: false,
 
   buildEnd: buildEndGenerateOpenGraphImages({
-    baseUrl: "https://poteto.github.io/noodle",
+    baseUrl: "https://markbentzjr.github.io/noodle",
     category: {
       byCustomGetter: (page) => {
         const dir = page.sourceFilePath.split("/")[1];
@@ -69,8 +69,8 @@ export default defineConfig({
 
   themeConfig: {
     nav: [
-      { text: NOODLE_VERSION, link: `https://github.com/poteto/noodle/releases/tag/${NOODLE_VERSION}` },
-      { text: "GitHub", link: "https://github.com/poteto/noodle" },
+      { text: NOODLE_VERSION, link: "https://github.com/markbentzjr/noodle" },
+      { text: "GitHub", link: "https://github.com/markbentzjr/noodle" },
     ],
 
     sidebar: [
@@ -126,12 +126,12 @@ export default defineConfig({
         text: "Community",
         items: [
           {
-            text: "Discord",
-            link: "https://discord.gg/RmJqTgkMz9",
+            text: "File an Issue",
+            link: "https://github.com/markbentzjr/noodle/issues",
           },
           {
-            text: "File an Issue",
-            link: "https://github.com/poteto/noodle/issues",
+            text: "Upstream (poteto/noodle)",
+            link: "https://github.com/poteto/noodle",
           },
         ],
       },

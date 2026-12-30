@@ -7,7 +7,7 @@ declare const __NOODLE_VERSION__: string;
 const version = __NOODLE_VERSION__;
 const copied = ref(false);
 const promptText =
-  "Install Noodle and set up this project. Follow\nhttps://raw.githubusercontent.com/poteto/noodle/main/INSTALL.md";
+  "Install Noodle and set up this project. Follow\nhttps://raw.githubusercontent.com/markbentzjr/noodle/main/INSTALL.md";
 
 function copyPrompt() {
   navigator.clipboard.writeText(promptText).then(() => {
@@ -36,7 +36,7 @@ function copyPrompt() {
         <div class="header-right">
           <div class="divider-v"></div>
           <a
-            href="https://github.com/poteto/noodle"
+            href="https://github.com/markbentzjr/noodle"
             class="github-link"
             target="_blank"
             rel="noopener"
@@ -78,7 +78,9 @@ function copyPrompt() {
           </h2>
 
           <p class="hero-sub hero-desc">
-            Orchestrate agents using skills. Noodle handles the rest.
+            Orchestrate agents using skills. Noodle handles the rest. The
+            markbentzjr edition adds Devin CLI/Desktop and Devin Cloud support
+            to the original Noodle by Lauren Tan.
           </p>
 
           <div class="hero-cta cta-row">
@@ -99,7 +101,7 @@ function copyPrompt() {
               </svg>
             </a>
             <a
-              href="https://github.com/poteto/noodle"
+              href="https://github.com/markbentzjr/noodle"
               class="btn-secondary"
               target="_blank"
               rel="noopener"
@@ -130,7 +132,7 @@ function copyPrompt() {
               <pre
                 class="quickstart-pre"
               ><code>Install Noodle and set up this project. Follow
-<a href="https://raw.githubusercontent.com/poteto/noodle/main/INSTALL.md" target="_blank" rel="noopener" class="quickstart-url">https://raw.githubusercontent.com/poteto/noodle/main/INSTALL.md</a></code></pre>
+<a href="https://raw.githubusercontent.com/markbentzjr/noodle/main/INSTALL.md" target="_blank" rel="noopener" class="quickstart-url">https://raw.githubusercontent.com/markbentzjr/noodle/main/INSTALL.md</a></code></pre>
               <button class="quickstart-copy" @click="copyPrompt">
                 {{ copied ? "Copied!" : "Copy" }}
               </button>
@@ -333,7 +335,7 @@ function copyPrompt() {
     <!-- Footer -->
     <footer class="footer">
       <div class="footer-inner">
-        <span class="footer-text">LAUREN TAN © 2026</span>
+        <span class="footer-text">MARKBENTZJR EDITION — FORK OF NOODLE BY LAUREN TAN © 2026</span>
         <span class="footer-text">MIT License</span>
       </div>
     </footer>
