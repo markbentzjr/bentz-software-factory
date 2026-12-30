@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/internal/ingest"
-	"github.com/poteto/noodle/internal/state"
+	"github.com/markbentzjr/noodle/internal/ingest"
+	"github.com/markbentzjr/noodle/internal/state"
 )
 
 func TestPlanDispatches(t *testing.T) {

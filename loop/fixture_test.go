@@ -14,12 +14,12 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"github.com/poteto/noodle/adapter"
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/internal/testutil/fixturedir"
-	"github.com/poteto/noodle/mise"
-	loopruntime "github.com/poteto/noodle/runtime"
-	"github.com/poteto/noodle/worktree"
+	"github.com/markbentzjr/noodle/adapter"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/internal/testutil/fixturedir"
+	"github.com/markbentzjr/noodle/mise"
+	loopruntime "github.com/markbentzjr/noodle/runtime"
+	"github.com/markbentzjr/noodle/worktree"
 )
 
 type loopFixtureSetup struct {

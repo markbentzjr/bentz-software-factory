@@ -1,6 +1,6 @@
 package loop
 
-import "github.com/poteto/noodle/event"
+import "github.com/markbentzjr/noodle/event"
 
 // Re-export loop event types for in-package use.
 const (

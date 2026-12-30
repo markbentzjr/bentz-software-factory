@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/event"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/event"
 )
 
 func TestBuilderBuildWritesMiseJSON(t *testing.T) {

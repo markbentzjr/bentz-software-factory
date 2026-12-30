@@ -32,7 +32,7 @@ const sessionResponseJSON = `{
 	"is_archived": false,
 	"acus_consumed": 2.5,
 	"on_demand_usage": 1.25,
-	"pull_requests": [{"pr_url": "https://github.com/poteto/noodle/pull/1", "pr_state": "open"}],
+	"pull_requests": [{"pr_url": "https://github.com/markbentzjr/noodle/pull/1", "pr_state": "open"}],
 	"structured_output": {"result": "ok"},
 	"parent_session_id": "devin-parent",
 	"child_session_ids": ["devin-child"],
@@ -40,7 +40,7 @@ const sessionResponseJSON = `{
 	"devin_mode": "normal",
 	"origin": "api",
 	"security_profile": {"selection": "inherit", "profile_id": null},
-	"skills": [{"repo_origin": "github.com/poteto/noodle", "skill_name": "execute", "skill_rel_path": "skills/execute/SKILL.md"}]
+	"skills": [{"repo_origin": "github.com/markbentzjr/noodle", "skill_name": "execute", "skill_rel_path": "skills/execute/SKILL.md"}]
 }`
 
 func newTestClient(t *testing.T, handler http.Handler) (*Client, *httptest.Server) {
@@ -172,7 +172,7 @@ func TestCreateSession(t *testing.T) {
 		want := map[string]any{
 			"prompt":                     "implement the thing",
 			"title":                      "noodle task",
-			"repos":                      []any{"poteto/noodle"},
+			"repos":                      []any{"markbentzjr/noodle"},
 			"tags":                       []any{"noodle", "cloud"},
 			"playbook_id":                "playbook-1",
 			"knowledge_ids":              []any{"knowledge-1"},
@@ -196,7 +196,7 @@ func TestCreateSession(t *testing.T) {
 	session, err := client.CreateSession(context.Background(), CreateSessionRequest{
 		Prompt:                   "implement the thing",
 		Title:                    "noodle task",
-		Repos:                    []string{"poteto/noodle"},
+		Repos:                    []string{"markbentzjr/noodle"},
 		Tags:                     []string{"noodle", "cloud"},
 		PlaybookID:               "playbook-1",
 		KnowledgeIDs:             []string{"knowledge-1"},
@@ -302,11 +302,11 @@ func TestListSessionsPaginationAndQueryEncoding(t *testing.T) {
 		wantLists := map[string][]string{
 			"session_ids":      {"devin-1", "devin-2"},
 			"tags":             {"noodle", "cloud"},
-			"skills":           {"github.com/poteto/noodle|skills/execute/SKILL.md"},
+			"skills":           {"github.com/markbentzjr/noodle|skills/execute/SKILL.md"},
 			"origins":          {"api", "cli"},
 			"user_ids":         {"user-1"},
 			"service_user_ids": {"service-user-1"},
-			"repo_names":       {"poteto/noodle"},
+			"repo_names":       {"markbentzjr/noodle"},
 			"automation_ids":   {"automation-1"},
 		}
 		for key, want := range wantLists {
@@ -334,12 +334,12 @@ func TestListSessionsPaginationAndQueryEncoding(t *testing.T) {
 		UpdatedBefore:   &updatedBefore,
 		Tags:            []string{"noodle", "cloud"},
 		PlaybookID:      "playbook-1",
-		Skills:          []string{"github.com/poteto/noodle|skills/execute/SKILL.md"},
+		Skills:          []string{"github.com/markbentzjr/noodle|skills/execute/SKILL.md"},
 		Origins:         []SessionOrigin{SessionOriginAPI, SessionOriginCLI},
 		ScheduleID:      "schedule-1",
 		UserIDs:         []string{"user-1"},
 		ServiceUserIDs:  []string{"service-user-1"},
-		RepoNames:       []string{"poteto/noodle"},
+		RepoNames:       []string{"markbentzjr/noodle"},
 		Category:        "feature_development",
 		IsArchived:      &isArchived,
 		AutomationIDs:   []string{"automation-1"},

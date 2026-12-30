@@ -1,8 +1,8 @@
 package loop
 
 import (
-	"github.com/poteto/noodle/internal/taskreg"
-	"github.com/poteto/noodle/mise"
+	"github.com/markbentzjr/noodle/internal/taskreg"
+	"github.com/markbentzjr/noodle/mise"
 )
 
 // TaskType is the canonical registry entry for a Noodle task/session type.

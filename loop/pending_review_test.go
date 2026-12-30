@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/mise"
-	loopruntime "github.com/poteto/noodle/runtime"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/mise"
+	loopruntime "github.com/markbentzjr/noodle/runtime"
 )
 
 func TestParkPendingReviewWritesFile(t *testing.T) {

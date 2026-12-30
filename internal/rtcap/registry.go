@@ -3,7 +3,7 @@ package rtcap
 import (
 	"sync"
 
-	"github.com/poteto/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/internal/stringx"
 )
 
 // Default capability profiles for known runtimes.

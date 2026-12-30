@@ -24,11 +24,11 @@ brews:
   - skip_upload: auto
     directory: Formula
     repository:
-      owner: poteto
+      owner: markbentzjr
       name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
     name: noodle
-    homepage: https://github.com/poteto/noodle
+    homepage: https://github.com/markbentzjr/noodle
     description: AI agent orchestration powered by skills
     install: |
       bin.install "noodle"

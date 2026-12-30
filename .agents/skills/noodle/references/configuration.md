@@ -25,7 +25,7 @@ mode = "supervised"
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `provider` | string | `"claude"` | Agent provider (`"claude"`, `"codex"`) |
+| `provider` | string | `"claude"` | Agent provider (`"claude"`, `"codex"`, `"devin"`) |
 | `model` | string | `"claude-opus-4-6"` | Model identifier |
 
 ## `[skills]`
@@ -54,11 +54,18 @@ mode = "supervised"
 | `path` | string | `""` | Path to Codex CLI binary |
 | `args` | string[] | `[]` | Extra CLI arguments for every invocation |
 
+## `[agents.devin]`
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `path` | string | `""` | Path to Devin CLI binary directory |
+| `args` | string[] | `[]` | Extra CLI arguments for every invocation |
+
 ## `[runtime]`
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `default` | string | `"process"` | Default runtime: `"process"`, `"sprites"`, or `"cursor"` |
+| `default` | string | `"process"` | Default runtime: `"process"`, `"sprites"`, `"cursor"`, or `"devin"` |
 
 ### `[runtime.process]`
 
@@ -91,6 +98,33 @@ Cloud runtime using Cursor background agents.
 | `repository` | string | `""` | Repository identifier |
 | `max_concurrent` | int | `10` | Maximum concurrent Cursor sessions |
 
+### `[runtime.devin]`
+
+Cloud runtime using Devin Cloud sessions. Select it with `runtime.default = "devin"` or a stage runtime override. The normal `provider = "devin"` process path uses the local Devin CLI and does not require these cloud fields.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `org_id` | string | `""` | Devin Cloud organization ID (required for cloud runtime) |
+| `repository` | string | `""` | GitHub repository as `owner/repo` (required for cloud runtime) |
+| `token_env` | string | `"DEVIN_API_TOKEN"` | Env var for Devin API token |
+| `base_url` | string | `""` | Custom Devin API base URL |
+| `platform` | string | `""` | Cloud execution platform: `linux`, `macos`, or `windows` |
+| `devin_version` | string | `""` | Requested Devin version; currently not applied by the REST API |
+| `max_concurrent` | int | `2` | Maximum concurrent Devin Cloud sessions |
+| `max_acu_limit` | int | `0` | Optional per-session ACU limit; 0 means no explicit limit |
+
+```toml
+[runtime]
+default = "devin"
+
+[runtime.devin]
+org_id = "your-org-id"
+repository = "owner/repo"
+token_env = "DEVIN_API_TOKEN"
+```
+
+Cloud sessions push results to a `noodle/<session-id>` branch for Noodle to merge. Use requires a valid token, org, repository, and network access.
+
 ## `[server]`
 
 | Field | Type | Default | Description |
@@ -100,7 +134,7 @@ Cloud runtime using Cursor background agents.
 
 ## `[adapters.<name>]`
 
-Adapters bridge external systems into the backlog. See https://poteto.github.io/noodle/concepts/adapters for the full guide.
+Adapters bridge external systems into the backlog. See https://markbentzjr.github.io/noodle/concepts/adapters for the full guide.
 
 | Field | Type | Description |
 |-------|------|-------------|

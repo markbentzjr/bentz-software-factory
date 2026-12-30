@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/poteto/noodle/dispatcher"
-	"github.com/poteto/noodle/skill"
+	"github.com/markbentzjr/noodle/dispatcher"
+	"github.com/markbentzjr/noodle/skill"
 )
 
 func (a *App) ProjectDir() (string, error) {

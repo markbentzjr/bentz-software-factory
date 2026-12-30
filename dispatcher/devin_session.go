@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/poteto/noodle/acp"
-	"github.com/poteto/noodle/event"
-	"github.com/poteto/noodle/internal/stringx"
-	"github.com/poteto/noodle/parse"
+	"github.com/markbentzjr/noodle/acp"
+	"github.com/markbentzjr/noodle/event"
+	"github.com/markbentzjr/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/parse"
 )
 
 const devinSetupTimeout = 90 * time.Second

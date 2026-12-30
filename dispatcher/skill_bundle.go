@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/poteto/noodle/skill"
+	"github.com/markbentzjr/noodle/skill"
 )
 
 type loadedSkill struct {

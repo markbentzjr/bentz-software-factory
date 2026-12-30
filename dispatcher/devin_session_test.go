@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/acp"
+	"github.com/markbentzjr/noodle/acp"
 )
 
 type testRPCFrame struct {

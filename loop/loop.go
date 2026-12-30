@@ -12,16 +12,16 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/event"
-	"github.com/poteto/noodle/internal/ingest"
-	"github.com/poteto/noodle/internal/reducer"
-	"github.com/poteto/noodle/internal/state"
-	"github.com/poteto/noodle/internal/taskreg"
-	"github.com/poteto/noodle/mise"
-	"github.com/poteto/noodle/monitor"
-	loopruntime "github.com/poteto/noodle/runtime"
-	"github.com/poteto/noodle/skill"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/event"
+	"github.com/markbentzjr/noodle/internal/ingest"
+	"github.com/markbentzjr/noodle/internal/reducer"
+	"github.com/markbentzjr/noodle/internal/state"
+	"github.com/markbentzjr/noodle/internal/taskreg"
+	"github.com/markbentzjr/noodle/mise"
+	"github.com/markbentzjr/noodle/monitor"
+	loopruntime "github.com/markbentzjr/noodle/runtime"
+	"github.com/markbentzjr/noodle/skill"
 )
 
 const (

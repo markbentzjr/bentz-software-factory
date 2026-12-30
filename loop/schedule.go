@@ -7,16 +7,16 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/internal/ingest"
-	"github.com/poteto/noodle/internal/schemadoc"
-	loopruntime "github.com/poteto/noodle/runtime"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/internal/ingest"
+	"github.com/markbentzjr/noodle/internal/schemadoc"
+	loopruntime "github.com/markbentzjr/noodle/runtime"
 )
 
 const scheduleOrderID = "schedule"
 const scheduleBootstrapOrderID = "oops-bootstrap-schedule"
-const scheduleSkillExamplePath = "https://github.com/poteto/noodle/tree/main/.agents/skills/schedule/"
-const scheduleSkillExampleHint = "github.com/poteto/noodle/.agents/skills/schedule/"
+const scheduleSkillExamplePath = "https://github.com/markbentzjr/noodle/tree/main/.agents/skills/schedule/"
+const scheduleSkillExampleHint = "github.com/markbentzjr/noodle/.agents/skills/schedule/"
 
 func isScheduleStage(stage Stage) bool {
 	return strings.EqualFold(strings.TrimSpace(stage.TaskKey), scheduleOrderID)

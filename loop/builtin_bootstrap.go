@@ -3,7 +3,7 @@ package loop
 import (
 	"strings"
 
-	"github.com/poteto/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/internal/stringx"
 )
 
 const bootstrapSessionPrefix = "bootstrap-"

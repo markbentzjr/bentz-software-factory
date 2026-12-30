@@ -5,8 +5,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/poteto/noodle/cmdmeta"
-	"github.com/poteto/noodle/internal/schemadoc"
+	"github.com/markbentzjr/noodle/cmdmeta"
+	"github.com/markbentzjr/noodle/internal/schemadoc"
 	"github.com/spf13/cobra"
 )
 

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/event"
-	"github.com/poteto/noodle/internal/testutil/fixturedir"
+	"github.com/markbentzjr/noodle/event"
+	"github.com/markbentzjr/noodle/internal/testutil/fixturedir"
 )
 
 type monitorRunOnceFixtureInput struct {

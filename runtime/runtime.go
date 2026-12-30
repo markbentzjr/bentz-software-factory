@@ -5,7 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 
-	"github.com/poteto/noodle/dispatcher"
+	"github.com/markbentzjr/noodle/dispatcher"
 )
 
 // DispatchRequest is shared with the existing dispatcher boundary.

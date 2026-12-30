@@ -11,13 +11,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/internal/dispatch"
-	"github.com/poteto/noodle/internal/ingest"
-	"github.com/poteto/noodle/internal/mode"
-	"github.com/poteto/noodle/internal/projection"
-	"github.com/poteto/noodle/internal/reducer"
-	"github.com/poteto/noodle/internal/state"
-	"github.com/poteto/noodle/internal/statever"
+	"github.com/markbentzjr/noodle/internal/dispatch"
+	"github.com/markbentzjr/noodle/internal/ingest"
+	"github.com/markbentzjr/noodle/internal/mode"
+	"github.com/markbentzjr/noodle/internal/projection"
+	"github.com/markbentzjr/noodle/internal/reducer"
+	"github.com/markbentzjr/noodle/internal/state"
+	"github.com/markbentzjr/noodle/internal/statever"
 )
 
 func TestResilienceVerification(t *testing.T) {

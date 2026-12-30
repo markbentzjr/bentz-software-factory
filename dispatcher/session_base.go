@@ -12,9 +12,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/poteto/noodle/event"
-	"github.com/poteto/noodle/parse"
-	"github.com/poteto/noodle/stamp"
+	"github.com/markbentzjr/noodle/event"
+	"github.com/markbentzjr/noodle/parse"
+	"github.com/markbentzjr/noodle/stamp"
 )
 
 const (

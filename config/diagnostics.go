@@ -5,8 +5,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/poteto/noodle/internal/filex"
-	"github.com/poteto/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/internal/filex"
+	"github.com/markbentzjr/noodle/internal/stringx"
 )
 
 var statPath = os.Stat

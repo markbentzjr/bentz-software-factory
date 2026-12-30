@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/poteto/noodle/event"
-	"github.com/poteto/noodle/internal/filex"
-	"github.com/poteto/noodle/internal/stringx"
-	"github.com/poteto/noodle/skill"
-	wt "github.com/poteto/noodle/worktree"
+	"github.com/markbentzjr/noodle/event"
+	"github.com/markbentzjr/noodle/internal/filex"
+	"github.com/markbentzjr/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/skill"
+	wt "github.com/markbentzjr/noodle/worktree"
 )
 
 // ProcessDispatcherConfig configures a process dispatcher.

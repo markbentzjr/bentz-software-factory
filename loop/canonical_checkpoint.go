@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poteto/noodle/internal/ingest"
-	"github.com/poteto/noodle/internal/orderx"
-	"github.com/poteto/noodle/internal/reducer"
-	"github.com/poteto/noodle/internal/state"
-	"github.com/poteto/noodle/internal/statever"
+	"github.com/markbentzjr/noodle/internal/ingest"
+	"github.com/markbentzjr/noodle/internal/orderx"
+	"github.com/markbentzjr/noodle/internal/reducer"
+	"github.com/markbentzjr/noodle/internal/state"
+	"github.com/markbentzjr/noodle/internal/statever"
 )
 
 func (l *Loop) canonicalSnapshotPath() string {

@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/poteto/noodle/internal/ingest"
-	"github.com/poteto/noodle/internal/state"
-	"github.com/poteto/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/internal/ingest"
+	"github.com/markbentzjr/noodle/internal/state"
+	"github.com/markbentzjr/noodle/internal/stringx"
 )
 
 type reduceHandler func(state.State, ingest.StateEvent) (state.State, []Effect, error)

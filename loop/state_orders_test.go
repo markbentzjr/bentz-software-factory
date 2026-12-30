@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/internal/statever"
+	"github.com/markbentzjr/noodle/internal/statever"
 )
 
 func TestMutateOrdersStateSkipsWriteWhenUnchanged(t *testing.T) {

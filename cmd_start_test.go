@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/internal/failure"
-	"github.com/poteto/noodle/internal/statever"
-	"github.com/poteto/noodle/loop"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/internal/failure"
+	"github.com/markbentzjr/noodle/internal/statever"
+	"github.com/markbentzjr/noodle/loop"
 )
 
 type fakeStartLoop struct {

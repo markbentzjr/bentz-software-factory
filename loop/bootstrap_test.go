@@ -8,12 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/adapter"
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/internal/taskreg"
-	"github.com/poteto/noodle/mise"
-	loopruntime "github.com/poteto/noodle/runtime"
-	"github.com/poteto/noodle/skill"
+	"github.com/markbentzjr/noodle/adapter"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/internal/taskreg"
+	"github.com/markbentzjr/noodle/mise"
+	loopruntime "github.com/markbentzjr/noodle/runtime"
+	"github.com/markbentzjr/noodle/skill"
 )
 
 // testRegistryWithoutSchedule returns a registry that has execute but no

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poteto/noodle/dispatcher"
-	"github.com/poteto/noodle/internal/filex"
-	"github.com/poteto/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/dispatcher"
+	"github.com/markbentzjr/noodle/internal/filex"
+	"github.com/markbentzjr/noodle/internal/stringx"
 )
 
 var recoverySuffixRegexp = regexp.MustCompile(`-recover-(\d+)$`)

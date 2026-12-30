@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/poteto/noodle/internal/ingest"
-	"github.com/poteto/noodle/worktree"
+	"github.com/markbentzjr/noodle/internal/ingest"
+	"github.com/markbentzjr/noodle/worktree"
 )
 
 func (l *Loop) controlMerge(orderID string) error {

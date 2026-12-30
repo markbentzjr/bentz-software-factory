@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/internal/orderx"
-	"github.com/poteto/noodle/internal/taskreg"
-	"github.com/poteto/noodle/skill"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/internal/orderx"
+	"github.com/markbentzjr/noodle/internal/taskreg"
+	"github.com/markbentzjr/noodle/skill"
 )
 
 // writeCompactOrders writes a CompactOrdersFile as JSON to path.

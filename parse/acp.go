@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poteto/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/internal/stringx"
 )
 
 // ACPAdapter parses Devin's newline-delimited ACP JSON-RPC stream. ACP tool

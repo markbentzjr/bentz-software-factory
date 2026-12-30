@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/poteto/noodle/cmdmeta"
+	"github.com/markbentzjr/noodle/cmdmeta"
 	"github.com/spf13/cobra"
 )
 

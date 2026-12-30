@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/internal/statusfile"
-	loopruntime "github.com/poteto/noodle/runtime"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/internal/statusfile"
+	loopruntime "github.com/markbentzjr/noodle/runtime"
 )
 
 func TestStampStatusWarningChangeTriggersWrite(t *testing.T) {

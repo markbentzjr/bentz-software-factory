@@ -7,14 +7,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/adapter"
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/internal/ingest"
-	"github.com/poteto/noodle/internal/reducer"
-	"github.com/poteto/noodle/internal/state"
-	"github.com/poteto/noodle/internal/statever"
-	"github.com/poteto/noodle/mise"
-	loopruntime "github.com/poteto/noodle/runtime"
+	"github.com/markbentzjr/noodle/adapter"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/internal/ingest"
+	"github.com/markbentzjr/noodle/internal/reducer"
+	"github.com/markbentzjr/noodle/internal/state"
+	"github.com/markbentzjr/noodle/internal/statever"
+	"github.com/markbentzjr/noodle/mise"
+	loopruntime "github.com/markbentzjr/noodle/runtime"
 )
 
 func TestLoadOrBootstrapCanonicalFromLegacyState(t *testing.T) {

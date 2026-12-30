@@ -13,12 +13,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/internal/snapshot"
-	"github.com/poteto/noodle/internal/stringx"
-	"github.com/poteto/noodle/loop"
-	"github.com/poteto/noodle/skill"
-	"github.com/poteto/noodle/worktree"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/internal/snapshot"
+	"github.com/markbentzjr/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/loop"
+	"github.com/markbentzjr/noodle/skill"
+	"github.com/markbentzjr/noodle/worktree"
 )
 
 //go:embed placeholder.html

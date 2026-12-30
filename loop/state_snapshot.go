@@ -5,11 +5,11 @@ import (
 	"sort"
 	"time"
 
-	"github.com/poteto/noodle/internal/mode"
-	"github.com/poteto/noodle/internal/projection"
-	"github.com/poteto/noodle/internal/stringx"
-	"github.com/poteto/noodle/mise"
-	loopruntime "github.com/poteto/noodle/runtime"
+	"github.com/markbentzjr/noodle/internal/mode"
+	"github.com/markbentzjr/noodle/internal/projection"
+	"github.com/markbentzjr/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/mise"
+	loopruntime "github.com/markbentzjr/noodle/runtime"
 )
 
 type CookSummary struct {

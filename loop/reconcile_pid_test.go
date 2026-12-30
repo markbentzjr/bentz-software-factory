@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/config"
-	loopruntime "github.com/poteto/noodle/runtime"
+	"github.com/markbentzjr/noodle/config"
+	loopruntime "github.com/markbentzjr/noodle/runtime"
 )
 
 func TestRefreshAdoptedTargetsPrunesDeadPIDs(t *testing.T) {

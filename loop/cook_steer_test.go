@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/event"
-	loopruntime "github.com/poteto/noodle/runtime"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/event"
+	loopruntime "github.com/markbentzjr/noodle/runtime"
 )
 
 type testSessionEventSink struct {

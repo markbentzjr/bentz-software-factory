@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/poteto/noodle/event"
-	"github.com/poteto/noodle/internal/snapshot"
-	"github.com/poteto/noodle/loop"
+	"github.com/markbentzjr/noodle/event"
+	"github.com/markbentzjr/noodle/internal/snapshot"
+	"github.com/markbentzjr/noodle/loop"
 )
 
 type staticProvider struct {

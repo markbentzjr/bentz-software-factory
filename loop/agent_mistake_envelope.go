@@ -3,7 +3,7 @@ package loop
 import (
 	"strings"
 
-	"github.com/poteto/noodle/internal/failure"
+	"github.com/markbentzjr/noodle/internal/failure"
 )
 
 // SchedulerMistakeReason identifies scheduler-agent owned mistakes.

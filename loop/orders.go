@@ -8,10 +8,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/internal/orderx"
-	"github.com/poteto/noodle/internal/taskreg"
-	"github.com/poteto/noodle/mise"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/internal/orderx"
+	"github.com/markbentzjr/noodle/internal/taskreg"
+	"github.com/markbentzjr/noodle/mise"
 )
 
 func activeTicketTargetSet(brief mise.Brief) map[string]struct{} {

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/event"
-	"github.com/poteto/noodle/parse"
+	"github.com/markbentzjr/noodle/event"
+	"github.com/markbentzjr/noodle/parse"
 )
 
 func TestProcessSessionClosesEventsAfterDone(t *testing.T) {

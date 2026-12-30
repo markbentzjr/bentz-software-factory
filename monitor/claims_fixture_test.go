@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/poteto/noodle/internal/testutil/fixturedir"
+	"github.com/markbentzjr/noodle/internal/testutil/fixturedir"
 )
 
 func TestClaimsDirectoryFixtures(t *testing.T) {

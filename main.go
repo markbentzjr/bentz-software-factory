@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/dispatcher"
-	"github.com/poteto/noodle/internal/failure"
-	"github.com/poteto/noodle/loop"
-	"github.com/poteto/noodle/worktree"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/dispatcher"
+	"github.com/markbentzjr/noodle/internal/failure"
+	"github.com/markbentzjr/noodle/loop"
+	"github.com/markbentzjr/noodle/worktree"
 )
 
 type repairLaunchResult struct {

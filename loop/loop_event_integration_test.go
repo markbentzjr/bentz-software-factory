@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/event"
-	"github.com/poteto/noodle/mise"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/event"
+	"github.com/markbentzjr/noodle/mise"
 )
 
 // readNDJSON reads loop-events.ndjson and returns parsed events.

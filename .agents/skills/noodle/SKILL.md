@@ -4,13 +4,13 @@ description: >-
   Operate the Noodle CLI — explain commands, find flags, create/edit .noodle.toml config.
   Also covers writing skills for Noodle: the orders pipeline, task-type schedule fields,
   stage composition, and the orders-next.json schema. Use when running noodle commands,
-  editing .noodle.toml, writing or updating a skill's schedule field, authoring new
-  task-type skills, or asking "how to run noodle", "noodle help", "configure noodle".
+  editing .noodle.toml, writing or updating a skill's schedule field, or authoring new
+  task-type skills.
 ---
 
-# Noodle
+# Noodle (markbentzjr edition)
 
-Skills that run themselves. Write skills with a `schedule:` field describing when they should run. Noodle's scheduler agent reads those descriptions, writes orders, and the loop spawns agents in isolated worktrees to do the work.
+Skills that run themselves. This fork adds first-class Devin CLI/Desktop and Devin Cloud execution while preserving the noodle binary, .noodle state, and NOODLE_* environment contracts. Write skills with a `schedule:` field describing when they should run. Noodle's scheduler agent reads those descriptions, writes orders, and the loop spawns agents in isolated worktrees to do the work.
 
 ## How the Loop Works
 
@@ -48,14 +48,45 @@ Noodle reads `.noodle.toml` at project root. Scaffolded on first `noodle start`.
 mode = "supervised"  # auto | supervised | manual
 
 [routing.defaults]
-provider = "claude"
+provider = "claude"  # claude | codex | devin
 model = "claude-opus-4-6"
 
 [skills]
 paths = [".agents/skills"]
 ```
 
-Full config reference: [references/configuration.md](references/configuration.md)
+Full config reference: https://markbentzjr.github.io/noodle/reference/configuration
+
+## Devin Provider and Cloud Runtime
+
+Use the local Devin CLI/Desktop integration through the normal process runtime:
+
+```toml
+[routing.defaults]
+provider = "devin"
+model = "swe-2-1-medium"
+
+[agents.devin]
+path = ""       # optional directory containing the devin binary
+args = []       # optional extra devin CLI arguments
+```
+
+Use Devin Cloud by selecting the devin runtime and configuring the Devin Cloud API:
+
+```toml
+[runtime]
+default = "devin"
+
+[runtime.devin]
+org_id = "your-org-id"
+repository = "owner/repo"
+token_env = "DEVIN_API_TOKEN"  # default
+max_concurrent = 2             # default
+# platform = "linux"           # optional: linux, macos, windows
+# max_acu_limit = 10           # optional per-session ACU cap
+```
+
+Devin Cloud use requires a valid Devin API token, org ID, repository, and network access. Cloud sessions are instructed to push a noodle/<session-id> delivery branch back to the repository so Noodle can merge the result.
 
 ## CLI
 
@@ -102,7 +133,7 @@ All commands accept `--project-dir` (default: current directory, env: `NOODLE_PR
 | `noodle event emit <type> --payload <json>` | Emit with a JSON payload |
 | `noodle event emit <type> --session <id>` | Emit to a specific session's event log |
 
-Full CLI reference: https://poteto.github.io/noodle/reference/cli
+Full CLI reference: https://markbentzjr.github.io/noodle/reference/cli
 
 ## Troubleshooting
 
@@ -114,7 +145,7 @@ Full CLI reference: https://poteto.github.io/noodle/reference/cli
 
 - [references/skill-authoring.md](references/skill-authoring.md) — writing skills: pipeline, orders schema, schedule fields, stage composition, full examples
 - [references/configuration.md](references/configuration.md) — full .noodle.toml config reference
-- https://poteto.github.io/noodle/concepts/adapters — adapter setup, script contracts, provider examples
-- https://poteto.github.io/noodle/concepts/scheduling — how the loop schedules and dispatches work
-- https://poteto.github.io/noodle/concepts/skills — skill discovery, composition, scheduled vs general
-- https://poteto.github.io/noodle/concepts/runtimes — process, sprites, and runtime routing
+- https://markbentzjr.github.io/noodle/concepts/adapters — adapter setup, script contracts, provider examples
+- https://markbentzjr.github.io/noodle/concepts/scheduling — how the loop schedules and dispatches work
+- https://markbentzjr.github.io/noodle/concepts/skills — skill discovery, composition, scheduled vs general
+- https://markbentzjr.github.io/noodle/concepts/runtimes — process, sprites, cursor, Devin Cloud, and runtime routing

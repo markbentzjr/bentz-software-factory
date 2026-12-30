@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/poteto/noodle/devinapi"
+	"github.com/markbentzjr/noodle/devinapi"
 )
 
 func TestDevinCloudCreateSessionErrorSkipsRemoteTerminate(t *testing.T) {

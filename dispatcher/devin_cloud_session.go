@@ -14,9 +14,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/poteto/noodle/devinapi"
-	"github.com/poteto/noodle/event"
-	"github.com/poteto/noodle/internal/filex"
+	"github.com/markbentzjr/noodle/devinapi"
+	"github.com/markbentzjr/noodle/event"
+	"github.com/markbentzjr/noodle/internal/filex"
 )
 
 const devinCloudPollPagesPerTick = 5

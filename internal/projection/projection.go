@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poteto/noodle/internal/filex"
-	"github.com/poteto/noodle/internal/mode"
-	"github.com/poteto/noodle/internal/orderx"
-	"github.com/poteto/noodle/internal/state"
-	"github.com/poteto/noodle/internal/statever"
+	"github.com/markbentzjr/noodle/internal/filex"
+	"github.com/markbentzjr/noodle/internal/mode"
+	"github.com/markbentzjr/noodle/internal/orderx"
+	"github.com/markbentzjr/noodle/internal/state"
+	"github.com/markbentzjr/noodle/internal/statever"
 )
 
 type hashPayload struct {

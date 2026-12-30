@@ -7,8 +7,8 @@ import (
 	"os/exec"
 	"strings"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/internal/shellx"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/internal/shellx"
 )
 
 type RunOptions struct {

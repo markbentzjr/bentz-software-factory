@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/poteto/noodle/cmdmeta"
-	"github.com/poteto/noodle/skill"
+	"github.com/markbentzjr/noodle/cmdmeta"
+	"github.com/markbentzjr/noodle/skill"
 	"github.com/spf13/cobra"
 )
 

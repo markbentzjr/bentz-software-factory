@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/poteto/noodle/cmdmeta"
-	"github.com/poteto/noodle/event"
+	"github.com/markbentzjr/noodle/cmdmeta"
+	"github.com/markbentzjr/noodle/event"
 	"github.com/spf13/cobra"
 )
 

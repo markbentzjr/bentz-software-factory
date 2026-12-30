@@ -8,7 +8,7 @@ import (
 
 	sprites "github.com/superfly/sprites-go"
 
-	"github.com/poteto/noodle/event"
+	"github.com/markbentzjr/noodle/event"
 )
 
 type spritesSessionConfig struct {

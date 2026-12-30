@@ -10,15 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/adapter"
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/internal/mode"
-	"github.com/poteto/noodle/internal/projection"
-	"github.com/poteto/noodle/internal/state"
-	"github.com/poteto/noodle/internal/statever"
-	"github.com/poteto/noodle/mise"
-	loopruntime "github.com/poteto/noodle/runtime"
-	"github.com/poteto/noodle/worktree"
+	"github.com/markbentzjr/noodle/adapter"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/internal/mode"
+	"github.com/markbentzjr/noodle/internal/projection"
+	"github.com/markbentzjr/noodle/internal/state"
+	"github.com/markbentzjr/noodle/internal/statever"
+	"github.com/markbentzjr/noodle/mise"
+	loopruntime "github.com/markbentzjr/noodle/runtime"
+	"github.com/markbentzjr/noodle/worktree"
 )
 
 // Integration tests verify multi-cycle state continuity across disk I/O boundaries.

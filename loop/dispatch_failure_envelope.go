@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/poteto/noodle/internal/failure"
-	"github.com/poteto/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/internal/failure"
+	"github.com/markbentzjr/noodle/internal/stringx"
 )
 
 // AgentStartFailureClass classifies session start attempts by retry behavior.

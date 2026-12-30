@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/event"
+	"github.com/markbentzjr/noodle/event"
 )
 
 type mockSubscriber struct {

@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/poteto/noodle/config"
+	"github.com/markbentzjr/noodle/config"
 )
 
 func TestDefaultDependenciesRegistersDevinRuntime(t *testing.T) {

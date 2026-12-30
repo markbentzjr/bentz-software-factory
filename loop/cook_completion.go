@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poteto/noodle/adapter"
-	"github.com/poteto/noodle/event"
-	"github.com/poteto/noodle/internal/ingest"
-	"github.com/poteto/noodle/internal/mode"
-	"github.com/poteto/noodle/internal/state"
-	"github.com/poteto/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/adapter"
+	"github.com/markbentzjr/noodle/event"
+	"github.com/markbentzjr/noodle/internal/ingest"
+	"github.com/markbentzjr/noodle/internal/mode"
+	"github.com/markbentzjr/noodle/internal/state"
+	"github.com/markbentzjr/noodle/internal/stringx"
 )
 
 func (l *Loop) drainCompletions(ctx context.Context) error {

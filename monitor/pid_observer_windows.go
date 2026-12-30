@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/poteto/noodle/internal/procx"
+	"github.com/markbentzjr/noodle/internal/procx"
 )
 
 func terminateSessionByPID(runtimeDir, sessionID string) {

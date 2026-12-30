@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/internal/failure"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/internal/failure"
 )
 
 func TestReportConfigDiagnosticsWarnsForReadOnlyCommands(t *testing.T) {

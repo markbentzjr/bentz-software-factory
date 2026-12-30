@@ -6,8 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/poteto/noodle/cmdmeta"
-	"github.com/poteto/noodle/internal/lockfile"
+	"github.com/markbentzjr/noodle/cmdmeta"
+	"github.com/markbentzjr/noodle/internal/lockfile"
 	"github.com/spf13/cobra"
 )
 

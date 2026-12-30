@@ -6,9 +6,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/poteto/noodle/internal/orderx"
-	"github.com/poteto/noodle/internal/statusfile"
-	"github.com/poteto/noodle/mise"
+	"github.com/markbentzjr/noodle/internal/orderx"
+	"github.com/markbentzjr/noodle/internal/statusfile"
+	"github.com/markbentzjr/noodle/mise"
 )
 
 // FieldDoc is the canonical schema metadata for one leaf field.

@@ -6,16 +6,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poteto/noodle/adapter"
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/devinapi"
-	"github.com/poteto/noodle/dispatcher"
-	"github.com/poteto/noodle/internal/stringx"
-	"github.com/poteto/noodle/mise"
-	"github.com/poteto/noodle/monitor"
-	loopruntime "github.com/poteto/noodle/runtime"
-	"github.com/poteto/noodle/skill"
-	"github.com/poteto/noodle/worktree"
+	"github.com/markbentzjr/noodle/adapter"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/devinapi"
+	"github.com/markbentzjr/noodle/dispatcher"
+	"github.com/markbentzjr/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/mise"
+	"github.com/markbentzjr/noodle/monitor"
+	loopruntime "github.com/markbentzjr/noodle/runtime"
+	"github.com/markbentzjr/noodle/skill"
+	"github.com/markbentzjr/noodle/worktree"
 )
 
 type noOpWorktree struct{}

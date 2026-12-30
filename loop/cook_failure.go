@@ -3,7 +3,7 @@ package loop
 import (
 	"strings"
 
-	"github.com/poteto/noodle/worktree"
+	"github.com/markbentzjr/noodle/worktree"
 )
 
 // recordStageFailure performs the state transition for a stage failure:

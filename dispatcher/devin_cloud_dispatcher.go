@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poteto/noodle/devinapi"
-	"github.com/poteto/noodle/event"
-	"github.com/poteto/noodle/internal/stringx"
-	"github.com/poteto/noodle/skill"
-	wt "github.com/poteto/noodle/worktree"
+	"github.com/markbentzjr/noodle/devinapi"
+	"github.com/markbentzjr/noodle/event"
+	"github.com/markbentzjr/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/skill"
+	wt "github.com/markbentzjr/noodle/worktree"
 )
 
 const defaultDevinCloudPollInterval = 5 * time.Second

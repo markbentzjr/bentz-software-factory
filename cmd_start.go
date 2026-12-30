@@ -17,12 +17,12 @@ import (
 	"time"
 
 	charmlog "github.com/charmbracelet/log"
-	"github.com/poteto/noodle/cmdmeta"
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/internal/lockfile"
-	"github.com/poteto/noodle/internal/statever"
-	"github.com/poteto/noodle/loop"
-	"github.com/poteto/noodle/server"
+	"github.com/markbentzjr/noodle/cmdmeta"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/internal/lockfile"
+	"github.com/markbentzjr/noodle/internal/statever"
+	"github.com/markbentzjr/noodle/loop"
+	"github.com/markbentzjr/noodle/server"
 	"github.com/spf13/cobra"
 )
 

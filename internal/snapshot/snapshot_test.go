@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/event"
-	"github.com/poteto/noodle/internal/projection"
-	"github.com/poteto/noodle/loop"
-	"github.com/poteto/noodle/mise"
+	"github.com/markbentzjr/noodle/event"
+	"github.com/markbentzjr/noodle/internal/projection"
+	"github.com/markbentzjr/noodle/loop"
+	"github.com/markbentzjr/noodle/mise"
 )
 
 func TestMapEventLinesPromptAction(t *testing.T) {

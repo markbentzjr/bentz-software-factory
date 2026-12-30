@@ -5,10 +5,10 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/dispatcher"
-	"github.com/poteto/noodle/internal/failure"
-	loopruntime "github.com/poteto/noodle/runtime"
+	"github.com/markbentzjr/noodle/config"
+	"github.com/markbentzjr/noodle/dispatcher"
+	"github.com/markbentzjr/noodle/internal/failure"
+	loopruntime "github.com/markbentzjr/noodle/runtime"
 )
 
 func TestDispatchSessionFallsBackToProcess(t *testing.T) {

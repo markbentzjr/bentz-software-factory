@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	loopruntime "github.com/poteto/noodle/runtime"
+	loopruntime "github.com/markbentzjr/noodle/runtime"
 )
 
 type shutdownTestSession struct {

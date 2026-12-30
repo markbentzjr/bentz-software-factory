@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/poteto/noodle/dispatcher"
+	"github.com/markbentzjr/noodle/dispatcher"
 )
 
 // devinCloudRuntime adds API-backed remote session recovery to the base

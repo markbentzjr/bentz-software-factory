@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/poteto/noodle/skill"
+	"github.com/markbentzjr/noodle/skill"
 )
 
 func TestLoadSkillBundleCodexTruncatesReferences(t *testing.T) {

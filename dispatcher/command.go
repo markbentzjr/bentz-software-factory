@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poteto/noodle/internal/shellx"
-	"github.com/poteto/noodle/internal/stringx"
+	"github.com/markbentzjr/noodle/internal/shellx"
+	"github.com/markbentzjr/noodle/internal/stringx"
 )
 
 const codexSkillRefsLimitBytes = 50 * 1024

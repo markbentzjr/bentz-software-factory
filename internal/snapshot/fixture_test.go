@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/internal/orderx"
-	"github.com/poteto/noodle/internal/projection"
-	"github.com/poteto/noodle/internal/testutil/fixturedir"
-	"github.com/poteto/noodle/loop"
-	"github.com/poteto/noodle/mise"
+	"github.com/markbentzjr/noodle/internal/orderx"
+	"github.com/markbentzjr/noodle/internal/projection"
+	"github.com/markbentzjr/noodle/internal/testutil/fixturedir"
+	"github.com/markbentzjr/noodle/loop"
+	"github.com/markbentzjr/noodle/mise"
 )
 
 type snapshotFixtureInput struct {

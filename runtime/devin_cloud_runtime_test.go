@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/poteto/noodle/devinapi"
-	"github.com/poteto/noodle/dispatcher"
-	"github.com/poteto/noodle/parse"
+	"github.com/markbentzjr/noodle/devinapi"
+	"github.com/markbentzjr/noodle/dispatcher"
+	"github.com/markbentzjr/noodle/parse"
 )
 
 type devinCloudRuntimeFakeAPI struct {

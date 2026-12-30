@@ -12,10 +12,10 @@ import (
 	"strings"
 	sprites "github.com/superfly/sprites-go"
 
-	"github.com/poteto/noodle/event"
-	"github.com/poteto/noodle/internal/filex"
-	"github.com/poteto/noodle/internal/shellx"
-	"github.com/poteto/noodle/skill"
+	"github.com/markbentzjr/noodle/event"
+	"github.com/markbentzjr/noodle/internal/filex"
+	"github.com/markbentzjr/noodle/internal/shellx"
+	"github.com/markbentzjr/noodle/skill"
 )
 
 const spriteWorkDir = "/work/repo"
