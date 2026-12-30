@@ -2,17 +2,31 @@
 
 package lockfile
 
-import "golang.org/x/sys/windows"
+import (
+	"math"
+
+	"golang.org/x/sys/windows"
+)
+
+// lockOffset is the single byte every acquirer locks. Windows byte-range
+// locks deny reads through other handles, so locking file content would make
+// the diagnostic PID unreadable. Lock one byte far beyond the end of any
+// lock file instead; LockFileEx permits ranges beyond EOF without extending
+// the file.
+const lockOffset uint64 = math.MaxInt64 - 1
 
 // tryFlock attempts a non-blocking exclusive lock. Returns true if acquired.
 func tryFlock(fd uintptr) (bool, error) {
-	var overlapped windows.Overlapped
+	overlapped := windows.Overlapped{
+		Offset:     uint32(lockOffset & math.MaxUint32),
+		OffsetHigh: uint32(lockOffset >> 32),
+	}
 	err := windows.LockFileEx(
 		windows.Handle(fd),
 		windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY,
 		0,
-		^uint32(0),
-		^uint32(0),
+		1,
+		0,
 		&overlapped,
 	)
 	if err == nil {
