@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -65,6 +66,9 @@ func TestResolveMissingSkillReturnsErrNotFound(t *testing.T) {
 }
 
 func TestResolveStatErrorIsNotErrNotFound(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not enforce POSIX directory permission bits")
+	}
 	// Make the search path directory itself non-readable so that os.Stat on
 	// candidates returns a permission error (not ErrNotExist).
 	dir := t.TempDir()
