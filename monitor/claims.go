@@ -89,6 +89,10 @@ func (r *CanonicalClaimsReader) ReadSession(sessionID string) (SessionClaims, er
 			claims.Completed = true
 		case parse.EventComplete:
 			claims.Completed = true
+		case parse.EventError:
+			if event.Terminal {
+				claims.Failed = true
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {

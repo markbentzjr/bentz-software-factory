@@ -357,7 +357,13 @@ func (a *ACPAdapter) acpStateUpdate(update map[string]json.RawMessage, ts time.T
 		if !a.foregroundActive {
 			return nil
 		}
-		return a.acpCompletionEvents("error", update, ts)
+		events := a.acpCompletionEvents("error", update, ts)
+		for i := range events {
+			if events[i].Type == EventError {
+				events[i].Terminal = true
+			}
+		}
+		return events
 	default:
 		return nil
 	}

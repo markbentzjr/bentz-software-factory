@@ -23,4 +23,5 @@ type CanonicalEvent struct {
 	CostUSD   float64   `json:"cost_usd,omitempty"`
 	TokensIn  int       `json:"tokens_in,omitempty"`
 	TokensOut int       `json:"tokens_out,omitempty"`
+	Terminal  bool      `json:"terminal,omitempty"`
 }

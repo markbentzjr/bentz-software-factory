@@ -161,6 +161,36 @@ func TestReadSessionResultMarksCompleted(t *testing.T) {
 	}
 }
 
+func TestReadSessionTerminalErrorMarksFailed(t *testing.T) {
+	runtimeDir := t.TempDir()
+	sessionID := "cook-terminal-error"
+	sessionPath := filepath.Join(runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionPath, 0o755); err != nil {
+		t.Fatalf("mkdir session path: %v", err)
+	}
+
+	canonical := strings.Join([]string{
+		`{"provider":"devin","type":"init","message":"started","timestamp":"2026-02-22T15:00:00Z"}`,
+		`{"provider":"devin","type":"error","message":"remote failed","timestamp":"2026-02-22T15:00:01Z","terminal":true}`,
+		"",
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(sessionPath, "canonical.ndjson"), []byte(canonical), 0o644); err != nil {
+		t.Fatalf("write canonical events: %v", err)
+	}
+
+	reader := NewCanonicalClaimsReader(runtimeDir)
+	claims, err := reader.ReadSession(sessionID)
+	if err != nil {
+		t.Fatalf("read session claims: %v", err)
+	}
+	if !claims.Failed {
+		t.Fatal("terminal error should mark session failed")
+	}
+	if claims.Completed {
+		t.Fatal("terminal error should not mark session completed")
+	}
+}
+
 func TestReadSessionErrorDoesNotMarkFailed(t *testing.T) {
 	runtimeDir := t.TempDir()
 	sessionID := "cook-a"
