@@ -50,6 +50,44 @@ func Validate(config Config) ValidationResult {
 		}
 	}
 
+	if config.Runtime.devinDefined || stringx.Normalize(config.Runtime.Default) == "devin" {
+		devin := config.Runtime.Devin
+		if strings.TrimSpace(devin.OrgID) == "" {
+			result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
+				FieldPath: "runtime.devin.org_id",
+				Message:   "devin org_id is not configured",
+				Severity:  DiagnosticSeverityFatal,
+				Fix:       "Set runtime.devin.org_id in .noodle.toml.",
+				Code:      DiagnosticCodeRuntimeDevinOrgIDMissing,
+			})
+		}
+		if strings.TrimSpace(devin.Repository) == "" {
+			result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
+				FieldPath: "runtime.devin.repository",
+				Message:   "devin repository is not configured",
+				Severity:  DiagnosticSeverityFatal,
+				Fix:       "Set runtime.devin.repository in .noodle.toml.",
+				Code:      DiagnosticCodeRuntimeDevinRepositoryMissing,
+			})
+		}
+		if devin.Token() == "" {
+			tokenEnv := strings.TrimSpace(devin.TokenEnv)
+			if tokenEnv == "" {
+				tokenEnv = "DEVIN_API_TOKEN"
+			}
+			result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
+				FieldPath: "runtime.devin.token_env",
+				Message:   fmt.Sprintf("devin api token environment variable %s is not set", tokenEnv),
+				Severity:  DiagnosticSeverityFatal,
+				Fix:       fmt.Sprintf("Set %s or configure runtime.devin.token_env to an environment variable containing a Devin API token.", tokenEnv),
+				Code:      DiagnosticCodeRuntimeDevinTokenMissing,
+				Meta: map[string]string{
+					"env": tokenEnv,
+				},
+			})
+		}
+	}
+
 	if platform := stringx.Normalize(config.Runtime.Devin.Platform); platform != "" {
 		switch platform {
 		case "linux", "macos", "windows":

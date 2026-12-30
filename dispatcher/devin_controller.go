@@ -25,6 +25,7 @@ type devinController struct {
 	turnDone     chan struct{}
 	queue        []queuedDevinPrompt
 	turnSequence uint64
+	closing      bool
 }
 
 func newDevinController(conn *acp.Conn, sessionID string, protocolVersion int) *devinController {
@@ -48,7 +49,11 @@ func (c *devinController) SendMessage(ctx context.Context, prompt string) error 
 	queued := queuedDevinPrompt{text: prompt, delivered: make(chan error, 1)}
 
 	c.mu.Lock()
-	if c.state == turnIdle {
+	if c.closing {
+		c.mu.Unlock()
+		return acp.ErrClosed
+	}
+	if c.state == turnIdle || c.state == turnInterrupted {
 		c.state = turnActive
 		c.turnDone = make(chan struct{})
 		c.turnSequence++
@@ -77,7 +82,7 @@ func (c *devinController) SendMessage(ctx context.Context, prompt string) error 
 
 func (c *devinController) Interrupt(ctx context.Context) error {
 	c.mu.Lock()
-	if c.state == turnIdle {
+	if c.state == turnIdle || c.state == turnInterrupted {
 		c.mu.Unlock()
 		return nil
 	}
@@ -112,10 +117,12 @@ func (c *devinController) Interrupt(ctx context.Context) error {
 	}
 }
 
-func (c *devinController) NotifyEvent(eventType string) {
+func (c *devinController) NotifyEvent(eventType string) bool {
 	switch eventType {
 	case "result", "complete":
-		c.finishTurn(0)
+		return c.finishTurn(0)
+	default:
+		return false
 	}
 }
 
@@ -162,9 +169,6 @@ func (c *devinController) observePromptCall(call *acp.PendingCall, sequence uint
 		c.finishTurn(sequence)
 		return
 	}
-	if c.protocolVersion == 1 {
-		c.signalTerminal("turn complete")
-	}
 	_ = result
 }
 
@@ -174,23 +178,31 @@ func (c *devinController) signalTerminal(reason string) {
 	}
 }
 
-func (c *devinController) finishTurn(sequence uint64) {
+func (c *devinController) finishTurn(sequence uint64) bool {
 	for {
 		c.mu.Lock()
 		if sequence != 0 && sequence != c.turnSequence {
 			c.mu.Unlock()
-			return
+			return false
 		}
-		if c.state == turnIdle {
+		if c.state != turnActive && c.state != turnInterrupting {
+			closing := c.closing
 			c.mu.Unlock()
-			return
+			return closing
 		}
 
+		wasInterrupting := c.state == turnInterrupting
 		close(c.turnDone)
 		if len(c.queue) == 0 {
+			if wasInterrupting {
+				c.state = turnInterrupted
+				c.mu.Unlock()
+				return false
+			}
 			c.state = turnIdle
+			c.closing = true
 			c.mu.Unlock()
-			return
+			return true
 		}
 
 		queued := c.queue[0]
@@ -202,7 +214,7 @@ func (c *devinController) finishTurn(sequence uint64) {
 		c.mu.Unlock()
 
 		if err := c.deliverPrompt(queued, nextSequence); err == nil {
-			return
+			return false
 		}
 		sequence = nextSequence
 	}

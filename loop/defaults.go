@@ -8,6 +8,7 @@ import (
 
 	"github.com/poteto/noodle/adapter"
 	"github.com/poteto/noodle/config"
+	"github.com/poteto/noodle/devinapi"
 	"github.com/poteto/noodle/dispatcher"
 	"github.com/poteto/noodle/internal/stringx"
 	"github.com/poteto/noodle/mise"
@@ -60,7 +61,28 @@ func defaultDependencies(projectDir, runtimeDir, noodleBin string, cfg config.Co
 		}
 	}
 	if runtimeEnabled(cfg.AvailableRuntimes(), "devin") {
-		logger.Warn("devin runtime configured but dispatcher is not implemented")
+		api, err := devinapi.NewClient(devinapi.Config{
+			Token:   cfg.Runtime.Devin.Token(),
+			OrgID:   cfg.Runtime.Devin.OrgID,
+			BaseURL: cfg.Runtime.Devin.BaseURL,
+		})
+		if err != nil {
+			logger.Warn("devin runtime unavailable", "error", err)
+		} else {
+			cloud := dispatcher.NewDevinCloudDispatcher(dispatcher.DevinCloudDispatcherConfig{
+				ProjectDir:    projectDir,
+				RuntimeDir:    runtimeDir,
+				SkillResolver: resolver,
+				API:           api,
+				OrgID:         cfg.Runtime.Devin.OrgID,
+				Repository:    cfg.Runtime.Devin.Repository,
+				Platform:      cfg.Runtime.Devin.Platform,
+				DevinVersion:  cfg.Runtime.Devin.DevinVersion,
+				MaxACULimit:   cfg.Runtime.Devin.MaxACULimit,
+				Sink:          sink,
+			})
+			runtimes["devin"] = loopruntime.NewDevinCloudRuntime(cloud, runtimeDir, cfg.Runtime.Devin.MaxConcurrent)
+		}
 	}
 
 	wtApp, _ := worktree.NewApp()

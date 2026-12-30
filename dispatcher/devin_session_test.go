@@ -191,6 +191,11 @@ func TestDevinControllerPreservesMultipleQueuedPrompts(t *testing.T) {
 
 	results := make(chan error, 2)
 	go func() { results <- controller.SendMessage(context.Background(), "second prompt") }()
+	waitForCondition(t, time.Second, func() bool {
+		controller.mu.Lock()
+		defer controller.mu.Unlock()
+		return len(controller.queue) == 1
+	})
 	go func() { results <- controller.SendMessage(context.Background(), "third prompt") }()
 	waitForCondition(t, time.Second, func() bool {
 		controller.mu.Lock()
@@ -298,14 +303,14 @@ func TestTerminalReasonFromACPNotification(t *testing.T) {
 		want   string
 	}{
 		{
-			name:   "idle end turn",
+			name:   "idle end turn is not session terminal",
 			params: `{"update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}}`,
-			want:   "end_turn",
+			want:   "",
 		},
 		{
-			name:   "idle cancelled",
+			name:   "idle cancelled is not session terminal",
 			params: `{"update":{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}}`,
-			want:   "cancelled",
+			want:   "",
 		},
 		{
 			name:   "error state without reason",
@@ -355,5 +360,61 @@ func TestDevinPermissionAuditorBuffersUntilSessionAttached(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("buffered audit was not published")
+	}
+}
+
+func TestDevinControllerNormalCompletionClosesSession(t *testing.T) {
+	conn, reader, _ := newTestACPPipe(t)
+	defer conn.Close()
+	controller := newDevinController(conn, "acp-session", 1)
+
+	if err := controller.startInitialPrompt("first prompt"); err != nil {
+		t.Fatalf("start initial prompt: %v", err)
+	}
+	_ = readTestRPCFrame(t, reader)
+	if shouldClose := controller.NotifyEvent("result"); !shouldClose {
+		t.Fatal("normal completion should request session close")
+	}
+	if err := controller.SendMessage(context.Background(), "too late"); err != acp.ErrClosed {
+		t.Fatalf("SendMessage after close decision = %v, want %v", err, acp.ErrClosed)
+	}
+}
+
+func TestDevinControllerInterruptedTurnAcceptsReplacementPrompt(t *testing.T) {
+	conn, reader, _ := newTestACPPipe(t)
+	defer conn.Close()
+	controller := newDevinController(conn, "acp-session", 1)
+
+	if err := controller.startInitialPrompt("first prompt"); err != nil {
+		t.Fatalf("start initial prompt: %v", err)
+	}
+	_ = readTestRPCFrame(t, reader)
+
+	interruptResult := make(chan error, 1)
+	go func() {
+		interruptResult <- controller.Interrupt(context.Background())
+	}()
+	cancel := readTestRPCFrame(t, reader)
+	if cancel.Method != "session/cancel" {
+		t.Fatalf("cancel frame method = %q", cancel.Method)
+	}
+	if shouldClose := controller.NotifyEvent("complete"); shouldClose {
+		t.Fatal("interrupted completion should not close the session")
+	}
+	select {
+	case err := <-interruptResult:
+		if err != nil {
+			t.Fatalf("Interrupt: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Interrupt did not return")
+	}
+
+	if err := controller.SendMessage(context.Background(), "replacement prompt"); err != nil {
+		t.Fatalf("SendMessage after interrupt: %v", err)
+	}
+	replacement := readTestRPCFrame(t, reader)
+	if replacement.Method != "session/prompt" || !strings.Contains(string(replacement.Params), "replacement prompt") {
+		t.Fatalf("replacement frame = %#v params %s", replacement, replacement.Params)
 	}
 }

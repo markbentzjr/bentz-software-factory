@@ -1,31 +1,47 @@
 package loop
 
 import (
-	"bytes"
+	"io"
 	"log/slog"
-	"strings"
 	"testing"
 
 	"github.com/poteto/noodle/config"
 )
 
-func TestDefaultDependenciesDoesNotRegisterDevinRuntime(t *testing.T) {
+func TestDefaultDependenciesRegistersDevinRuntime(t *testing.T) {
+	t.Setenv("DEVIN_API_TOKEN", "test-token")
 	cfg, err := config.Parse([]byte(`
 [runtime.devin]
 org_id = "org-123"
+repository = "example/project"
 `))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	var logs bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&logs, nil))
 
-	deps := defaultDependencies(t.TempDir(), t.TempDir(), "noodle", cfg, logger, nil)
-	if _, ok := deps.Runtimes["devin"]; ok {
-		t.Fatal("devin runtime should not be registered before its dispatcher exists")
+	deps := defaultDependencies(t.TempDir(), t.TempDir(), "noodle", cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	if _, ok := deps.Runtimes["devin"]; !ok {
+		t.Fatal("devin runtime should be registered")
 	}
-	if !strings.Contains(logs.String(), "devin runtime configured but dispatcher is not implemented") {
-		t.Fatalf("expected devin dispatcher warning, got %q", logs.String())
+	if _, ok := deps.Runtimes["process"]; !ok {
+		t.Fatal("process runtime should still be registered")
+	}
+}
+
+func TestDefaultDependenciesSkipsIncompleteDevinRuntime(t *testing.T) {
+	t.Setenv("DEVIN_API_TOKEN", "")
+	cfg, err := config.Parse([]byte(`
+[runtime.devin]
+org_id = "org-123"
+repository = "example/project"
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	deps := defaultDependencies(t.TempDir(), t.TempDir(), "noodle", cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	if _, ok := deps.Runtimes["devin"]; ok {
+		t.Fatal("devin runtime should not be registered without an API token")
 	}
 	if _, ok := deps.Runtimes["process"]; !ok {
 		t.Fatal("process runtime should still be registered")

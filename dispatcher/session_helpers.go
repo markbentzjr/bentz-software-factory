@@ -14,6 +14,10 @@ func nowUTC() time.Time {
 
 const sessionHeartbeatTTLSeconds = 30
 
+// SessionRecoveryCompleteFilename marks a session whose terminal adopted result
+// has already been consumed by the loop.
+const SessionRecoveryCompleteFilename = "recovery-complete.json"
+
 func eventFromCanonical(sessionID string, canonical parse.CanonicalEvent) (event.Event, bool) {
 	timestamp := canonical.Timestamp
 	if timestamp.IsZero() {

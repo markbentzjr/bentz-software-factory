@@ -449,13 +449,13 @@ func (l *Loop) handleAlreadyMergedStage(md mergeRecoveryStage) error {
 		"order", md.orderID, "stage", md.stage.StageIndex, "branch", md.checkBranch)
 	cook := &cookHandle{
 		cookIdentity: cookIdentity{
-				orderID:    md.orderID,
-				stageIndex: md.stage.StageIndex,
-				stage: Stage{
-					TaskKey: md.stage.TaskKey,
-					Skill:   md.stage.Skill,
-					Runtime: md.stage.Runtime,
-				},
+			orderID:    md.orderID,
+			stageIndex: md.stage.StageIndex,
+			stage: Stage{
+				TaskKey: md.stage.TaskKey,
+				Skill:   md.stage.Skill,
+				Runtime: md.stage.Runtime,
+			},
 		},
 		worktreeName: md.stage.Merge.WorktreeName,
 		worktreePath: l.worktreePath(md.stage.Merge.WorktreeName),
@@ -476,13 +476,13 @@ func (l *Loop) requeueStaleMerge(md mergeRecoveryStage) error {
 		"order", md.orderID, "stage", md.stage.StageIndex, "branch", md.checkBranch)
 	cook := &cookHandle{
 		cookIdentity: cookIdentity{
-				orderID:    md.orderID,
-				stageIndex: md.stage.StageIndex,
-				stage: Stage{
-					TaskKey: md.stage.TaskKey,
-					Skill:   md.stage.Skill,
-					Runtime: md.stage.Runtime,
-				},
+			orderID:    md.orderID,
+			stageIndex: md.stage.StageIndex,
+			stage: Stage{
+				TaskKey: md.stage.TaskKey,
+				Skill:   md.stage.Skill,
+				Runtime: md.stage.Runtime,
+			},
 		},
 		worktreeName: md.stage.Merge.WorktreeName,
 		worktreePath: l.worktreePath(md.stage.Merge.WorktreeName),
@@ -529,13 +529,13 @@ func (l *Loop) failMergingStage(orderID string, stageIdx int, reason string) err
 	stage := order.Stages[stageIdx]
 	cook := &cookHandle{
 		cookIdentity: cookIdentity{
-				orderID:    orderID,
-				stageIndex: stageIdx,
-				stage: Stage{
-					TaskKey: stage.TaskKey,
-					Skill:   stage.Skill,
-					Runtime: stage.Runtime,
-				},
+			orderID:    orderID,
+			stageIndex: stageIdx,
+			stage: Stage{
+				TaskKey: stage.TaskKey,
+				Skill:   stage.Skill,
+				Runtime: stage.Runtime,
+			},
 		},
 		worktreeName: latestStageMergeWorktree(stage),
 	}
@@ -653,21 +653,27 @@ func (l *Loop) refreshAdoptedTargets() {
 	nextSessions := make([]string, 0, len(l.cooks.adoptedTargets))
 	for target, sessionID := range l.cooks.adoptedTargets {
 		metaPath := filepath.Join(l.runtimeDir, "sessions", sessionID, "meta.json")
-		data, err := os.ReadFile(metaPath)
-		if err != nil {
-			continue
-		}
+		data, metaErr := os.ReadFile(metaPath)
 		var meta struct {
 			Status string `json:"status"`
 		}
-		if err := json.Unmarshal(data, &meta); err != nil {
-			continue
+		if metaErr == nil {
+			metaErr = json.Unmarshal(data, &meta)
 		}
-		if stringx.Normalize(meta.Status) != "running" {
-			continue
-		}
-		if !monitor.SessionPIDAlive(l.runtimeDir, sessionID) {
-			continue
+		metaStatus := stringx.Normalize(meta.Status)
+
+		if monitor.SessionIsRemote(l.runtimeDir, sessionID) {
+			terminal := metaErr == nil && metaStatus != "" && metaStatus != "running" && metaStatus != "stuck" && metaStatus != "spawning"
+			if !terminal && !monitor.SessionAlive(l.runtimeDir, sessionID) {
+				continue
+			}
+		} else {
+			if metaErr != nil || metaStatus != "running" {
+				continue
+			}
+			if !monitor.SessionAlive(l.runtimeDir, sessionID) {
+				continue
+			}
 		}
 		nextTargets[target] = sessionID
 		nextSessions = append(nextSessions, sessionID)

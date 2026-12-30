@@ -86,6 +86,7 @@ func (s *devinSession) start(ctx context.Context) {
 	go func() {
 		defer s.wg.Done()
 		defer s.closeStreamDone()
+		defer s.stream.Close(io.EOF)
 		interceptor := &canonicalLineInterceptor{onLine: func(line []byte) {
 			s.consumeCanonicalLine(line, s.processHook)
 		}}
@@ -103,11 +104,7 @@ func (s *devinSession) start(ctx context.Context) {
 
 func (s *devinSession) processHook(ce parse.CanonicalEvent) {
 	s.observeCanonicalEvent(ce)
-	if s.controller != nil {
-		s.controller.NotifyEvent(string(ce.Type))
-	}
-	switch ce.Type {
-	case parse.EventResult, parse.EventComplete:
+	if s.controller != nil && s.controller.NotifyEvent(string(ce.Type)) {
 		go s.finishAgent()
 	}
 }
@@ -227,9 +224,15 @@ type devinStartup struct {
 }
 
 type devinMetadata struct {
-	ACPSessionID    string `json:"acp_session_id"`
-	ProtocolVersion int    `json:"protocol_version"`
+	ACPSessionID    string `json:"acp_session_id,omitempty"`
+	ProtocolVersion int    `json:"protocol_version,omitempty"`
 	Cloud           bool   `json:"cloud"`
+	RemoteSessionID string `json:"remote_session_id,omitempty"`
+	OrgID           string `json:"org_id,omitempty"`
+	URL             string `json:"url,omitempty"`
+	Repository      string `json:"repository,omitempty"`
+	BaseBranch      string `json:"base_branch,omitempty"`
+	SyncBranch      string `json:"sync_branch,omitempty"`
 }
 
 func (d *ProcessDispatcher) startDevinSession(
@@ -459,8 +462,6 @@ func terminalReasonFromACPNotification(method string, params json.RawMessage) st
 	state := stringx.Normalize(acpJSONString(update, "state", "sessionState", "session_state"))
 	reason := acpJSONString(update, "stopReason", "stop_reason", "reason")
 	switch state {
-	case "idle":
-		return reason
 	case "error", "failed", "failure":
 		return stringx.FirstNonEmpty(reason, state)
 	default:

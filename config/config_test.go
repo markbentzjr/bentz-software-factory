@@ -127,9 +127,12 @@ default = " DevIn "
 [runtime.devin]
 org_id = "org-123"
 repository = "example/repo"
+token_env = "NOODLE_DEVIN_TOKEN"
+base_url = "https://devin-api.example.test"
 platform = "linux"
 devin_version = "devin-2-5"
 max_concurrent = 3
+max_acu_limit = 25
 `))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
@@ -143,6 +146,12 @@ max_concurrent = 3
 	if cfg.Runtime.Devin.Repository != "example/repo" {
 		t.Fatalf("runtime.devin.repository = %q, want example/repo", cfg.Runtime.Devin.Repository)
 	}
+	if cfg.Runtime.Devin.TokenEnv != "NOODLE_DEVIN_TOKEN" {
+		t.Fatalf("runtime.devin.token_env = %q, want NOODLE_DEVIN_TOKEN", cfg.Runtime.Devin.TokenEnv)
+	}
+	if cfg.Runtime.Devin.BaseURL != "https://devin-api.example.test" {
+		t.Fatalf("runtime.devin.base_url = %q, want https://devin-api.example.test", cfg.Runtime.Devin.BaseURL)
+	}
 	if cfg.Runtime.Devin.Platform != "linux" {
 		t.Fatalf("runtime.devin.platform = %q, want linux", cfg.Runtime.Devin.Platform)
 	}
@@ -151,6 +160,9 @@ max_concurrent = 3
 	}
 	if cfg.Runtime.Devin.MaxConcurrent != 3 {
 		t.Fatalf("runtime.devin.max_concurrent = %d, want 3", cfg.Runtime.Devin.MaxConcurrent)
+	}
+	if cfg.Runtime.Devin.MaxACULimit != 25 {
+		t.Fatalf("runtime.devin.max_acu_limit = %d, want 25", cfg.Runtime.Devin.MaxACULimit)
 	}
 }
 
@@ -709,12 +721,16 @@ sprite_name = "noodle-dev"
 }
 
 func TestAvailableRuntimesIncludesDevinWhenDefined(t *testing.T) {
+	t.Setenv("DEVIN_API_TOKEN", "token-value")
+
 	cfg, err := Parse([]byte(`
 [routing.defaults]
 provider = "claude"
 model = "claude-sonnet-4-6"
 
 [runtime.devin]
+org_id = "org-123"
+repository = "example/repo"
 `))
 	if err != nil {
 		t.Fatalf("parse config: %v", err)
@@ -726,6 +742,60 @@ model = "claude-sonnet-4-6"
 	got := strings.Join(cfg.AvailableRuntimes(), ",")
 	if got != "process,devin" {
 		t.Fatalf("available runtimes = %q, want process,devin", got)
+	}
+}
+
+func TestAvailableRuntimesSkipsDevinWhenRequiredConfigMissing(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload string
+		token   string
+	}{
+		{
+			name: "missing org_id",
+			payload: `
+[runtime.devin]
+repository = "example/repo"
+`,
+			token: "token-value",
+		},
+		{
+			name: "missing repository",
+			payload: `
+[runtime.devin]
+org_id = "org-123"
+`,
+			token: "token-value",
+		},
+		{
+			name: "missing token",
+			payload: `
+[runtime.devin]
+org_id = "org-123"
+repository = "example/repo"
+`,
+			token: "",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("DEVIN_API_TOKEN", test.token)
+
+			cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+` + test.payload))
+			if err != nil {
+				t.Fatalf("parse config: %v", err)
+			}
+
+			got := strings.Join(cfg.AvailableRuntimes(), ",")
+			if got != "process" {
+				t.Fatalf("available runtimes = %q, want process", got)
+			}
+		})
 	}
 }
 
@@ -744,6 +814,25 @@ func TestSpritesTokenReadsCustomEnvVar(t *testing.T) {
 	})
 
 	cfg := SpritesConfig{TokenEnv: "NOODLE_SPRITES_TOKEN"}
+	if got := cfg.Token(); got != "chosen" {
+		t.Fatalf("token = %q, want chosen", got)
+	}
+}
+
+func TestDevinTokenReadsDefaultEnvVar(t *testing.T) {
+	t.Setenv("DEVIN_API_TOKEN", " chosen ")
+
+	cfg := DevinConfig{}
+	if got := cfg.Token(); got != "chosen" {
+		t.Fatalf("token = %q, want chosen", got)
+	}
+}
+
+func TestDevinTokenReadsCustomEnvVar(t *testing.T) {
+	t.Setenv("DEVIN_API_TOKEN", "ignored")
+	t.Setenv("NOODLE_DEVIN_TOKEN", "chosen")
+
+	cfg := DevinConfig{TokenEnv: "NOODLE_DEVIN_TOKEN"}
 	if got := cfg.Token(); got != "chosen" {
 		t.Fatalf("token = %q, want chosen", got)
 	}
@@ -816,6 +905,119 @@ default = "tmux"
 	}
 }
 
+func TestValidateDevinRuntimeMissingRequiredConfigFatals(t *testing.T) {
+	t.Setenv("DEVIN_API_TOKEN", "")
+
+	cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+
+[runtime.devin]
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	result := Validate(cfg)
+	if result.CanSpawn() {
+		t.Fatal("CanSpawn should be false when required devin runtime config is missing")
+	}
+
+	want := []struct {
+		code      string
+		fieldPath string
+	}{
+		{DiagnosticCodeRuntimeDevinOrgIDMissing, "runtime.devin.org_id"},
+		{DiagnosticCodeRuntimeDevinRepositoryMissing, "runtime.devin.repository"},
+		{DiagnosticCodeRuntimeDevinTokenMissing, "runtime.devin.token_env"},
+	}
+	for _, wanted := range want {
+		found := false
+		for _, diagnostic := range result.Fatals() {
+			if diagnostic.Code != wanted.code {
+				continue
+			}
+			found = true
+			if diagnostic.FieldPath != wanted.fieldPath {
+				t.Errorf("diagnostic %s field path = %q, want %q", wanted.code, diagnostic.FieldPath, wanted.fieldPath)
+			}
+			if diagnostic.Message == "" {
+				t.Errorf("diagnostic %s should include a message", wanted.code)
+			}
+			if diagnostic.Fix == "" {
+				t.Errorf("diagnostic %s should include fix instructions", wanted.code)
+			}
+		}
+		if !found {
+			t.Errorf("missing expected fatal diagnostic %s", wanted.code)
+		}
+	}
+}
+
+func TestValidateDevinRuntimeRequiredConfigComplete(t *testing.T) {
+	t.Setenv("DEVIN_API_TOKEN", "token-value")
+
+	cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+
+[runtime.devin]
+org_id = "org-123"
+repository = "example/repo"
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	result := Validate(cfg)
+	for _, diagnostic := range result.Diagnostics {
+		switch diagnostic.Code {
+		case DiagnosticCodeRuntimeDevinOrgIDMissing,
+			DiagnosticCodeRuntimeDevinRepositoryMissing,
+			DiagnosticCodeRuntimeDevinTokenMissing:
+			t.Fatalf("unexpected missing devin config diagnostic: %+v", diagnostic)
+		}
+	}
+}
+
+func TestValidateDevinRuntimeTokenDiagnosticUsesCustomEnv(t *testing.T) {
+	t.Setenv("NOODLE_DEVIN_TOKEN", "")
+
+	cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+
+[runtime.devin]
+org_id = "org-123"
+repository = "example/repo"
+token_env = "NOODLE_DEVIN_TOKEN"
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	result := Validate(cfg)
+	found := false
+	for _, diagnostic := range result.Fatals() {
+		if diagnostic.Code != DiagnosticCodeRuntimeDevinTokenMissing {
+			continue
+		}
+		found = true
+		if !strings.Contains(diagnostic.Message, "NOODLE_DEVIN_TOKEN") {
+			t.Fatalf("token diagnostic message = %q, want custom env var", diagnostic.Message)
+		}
+		if diagnostic.Meta["env"] != "NOODLE_DEVIN_TOKEN" {
+			t.Fatalf("token diagnostic env meta = %q, want NOODLE_DEVIN_TOKEN", diagnostic.Meta["env"])
+		}
+	}
+	if !found {
+		t.Fatal("expected fatal devin token diagnostic")
+	}
+}
+
 func TestValidateDevinRuntimeDefaultAccepted(t *testing.T) {
 	cfg := DefaultConfig()
 	cfg.Runtime.Default = "devin"
@@ -824,6 +1026,26 @@ func TestValidateDevinRuntimeDefaultAccepted(t *testing.T) {
 	for _, diagnostic := range result.Diagnostics {
 		if diagnostic.Code == DiagnosticCodeRuntimeDefaultUnknown {
 			t.Fatalf("unexpected unknown runtime diagnostic: %+v", diagnostic)
+		}
+	}
+}
+
+func TestValidateDevinRuntimeDefaultRequiresCloudConfig(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Runtime.Default = "devin"
+
+	result := Validate(cfg)
+	fatals := map[string]bool{}
+	for _, diagnostic := range result.Fatals() {
+		fatals[diagnostic.Code] = true
+	}
+	for _, code := range []string{
+		DiagnosticCodeRuntimeDevinOrgIDMissing,
+		DiagnosticCodeRuntimeDevinRepositoryMissing,
+		DiagnosticCodeRuntimeDevinTokenMissing,
+	} {
+		if !fatals[code] {
+			t.Fatalf("missing fatal diagnostic %s in %#v", code, result.Fatals())
 		}
 	}
 }

@@ -18,9 +18,9 @@ import (
 )
 
 const (
-	scannerInitialBuffer       = 64 * 1024
-	scannerMaxBuffer           = 64 << 20
-	heartbeatThrottleInterval  = 5 * time.Second
+	scannerInitialBuffer      = 64 * 1024
+	scannerMaxBuffer          = 64 << 20
+	heartbeatThrottleInterval = 5 * time.Second
 )
 
 // sessionBase contains the shared fields and methods for processSession and
@@ -297,14 +297,14 @@ func (s *sessionBase) emitDroppedSummary() {
 // processStream opens the stamped and canonical output files, runs the stamp
 // processor, and routes canonical events through the given interceptor writer.
 func (s *sessionBase) processStream(ctx context.Context, stdout io.Reader, interceptor io.Writer) {
-	stampedFile, err := os.Create(s.stampedPath)
+	stampedFile, err := os.OpenFile(s.stampedPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		s.publish(SessionEvent{Type: "warning", Message: "create stamped file: " + err.Error(), Timestamp: nowUTC()})
 		return
 	}
 	defer stampedFile.Close()
 
-	canonicalFile, err := os.Create(s.canonicalPath)
+	canonicalFile, err := os.OpenFile(s.canonicalPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		s.publish(SessionEvent{Type: "warning", Message: "create canonical file: " + err.Error(), Timestamp: nowUTC()})
 		return
