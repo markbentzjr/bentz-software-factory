@@ -348,14 +348,17 @@ func TestDevinCloudTerminateFailureStillClosesLocalSession(t *testing.T) {
 		t.Fatalf("sync result = %#v, want explicit none for cancelled session", syncResult)
 	}
 	canonicalEvents := readDevinCloudCanonicalEvents(t, runtimeDir, session.ID())
-	foundTerminalError := false
+	foundCancellation := false
 	for _, canonical := range canonicalEvents {
+		if canonical.Type == parse.EventCancelled {
+			foundCancellation = true
+		}
 		if canonical.Type == parse.EventError && canonical.Terminal && strings.Contains(canonical.Message, "terminated by user") {
-			foundTerminalError = true
+			t.Fatalf("user cancellation was emitted as terminal error: %#v", canonicalEvents)
 		}
 	}
-	if !foundTerminalError {
-		t.Fatalf("canonical events missing terminal cancellation error: %#v", canonicalEvents)
+	if !foundCancellation {
+		t.Fatalf("canonical events missing cancellation: %#v", canonicalEvents)
 	}
 }
 
@@ -517,6 +520,44 @@ func TestDevinCloudSuspendedTerminalDetailsFinishPolling(t *testing.T) {
 			waitForDevinCloudDone(t, session)
 			if outcome := session.Outcome(); outcome.Status != tt.want {
 				t.Fatalf("outcome = %#v, want %s", outcome, tt.want)
+			}
+		})
+	}
+}
+
+func TestDevinCloudTerminalWithoutTranscriptEmitsCanonicalOutcome(t *testing.T) {
+	tests := []struct {
+		name       string
+		detail     devinapi.SessionStatusDetail
+		wantStatus SessionStatus
+		wantEvent  parse.EventType
+	}{
+		{name: "completed", detail: devinapi.SessionStatusDetailFinished, wantStatus: StatusCompleted, wantEvent: parse.EventResult},
+		{name: "cancelled", detail: devinapi.SessionStatusDetailUserRequest, wantStatus: StatusCancelled, wantEvent: parse.EventCancelled},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			remote := devinCloudTestSession("devin-remote", devinapi.SessionStatusSuspended, tt.detail)
+			api := &fakeDevinCloudAPI{
+				createSession: remote,
+				sessionScript: []devinapi.Session{remote},
+			}
+			session, sessionDir := newDevinCloudPollingTestSession(t, api, "cloud-no-transcript-"+tt.name)
+			session.start(context.Background())
+			waitForDevinCloudDone(t, session)
+			if outcome := session.Outcome(); outcome.Status != tt.wantStatus {
+				t.Fatalf("outcome = %#v, want %s", outcome, tt.wantStatus)
+			}
+			runtimeDir := filepath.Dir(filepath.Dir(sessionDir))
+			canonicalEvents := readDevinCloudCanonicalEvents(t, runtimeDir, session.ID())
+			found := false
+			for _, canonical := range canonicalEvents {
+				if canonical.Type == tt.wantEvent {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("canonical events missing %s: %#v", tt.wantEvent, canonicalEvents)
 			}
 		})
 	}

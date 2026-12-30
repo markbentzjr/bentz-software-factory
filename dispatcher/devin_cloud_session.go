@@ -415,13 +415,9 @@ func (s *devinCloudSession) finishTerminal(stream *devinCloudEventStream, termin
 
 	switch final.kind {
 	case "completed":
-		_ = stream.state("idle", "end_turn", "")
+		_ = stream.completion("end_turn")
 	case "cancelled":
-		detail := strings.TrimSpace(final.detail)
-		if detail == "" {
-			detail = "devin cloud session cancelled"
-		}
-		_ = stream.state("error", "error", detail)
+		_ = stream.completion("cancelled")
 	case "failed", "killed":
 		detail := strings.TrimSpace(final.detail)
 		if detail == "" {

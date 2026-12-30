@@ -43,6 +43,16 @@ func (s *devinCloudEventStream) update(update map[string]any) error {
 	})
 }
 
+func (s *devinCloudEventStream) completion(stopReason string) error {
+	return s.write(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"result": map[string]any{
+			"stopReason": stopReason,
+		},
+	})
+}
+
 func (s *devinCloudEventStream) state(state, stopReason, detail string) error {
 	update := map[string]any{
 		"sessionUpdate": "state_update",
