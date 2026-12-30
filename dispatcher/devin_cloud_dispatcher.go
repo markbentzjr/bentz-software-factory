@@ -62,6 +62,7 @@ type DevinCloudDispatcher struct {
 	sink          SessionEventSink
 
 	pushBranch         func(context.Context, string, string) error
+	deleteBranch       func(context.Context, string, string) error
 	remoteBranchExists func(context.Context, string, string) (bool, error)
 }
 
@@ -84,6 +85,7 @@ func NewDevinCloudDispatcher(config DevinCloudDispatcherConfig) *DevinCloudDispa
 		pollInterval:       pollInterval,
 		sink:               config.Sink,
 		pushBranch:         pushDevinCloudBaseBranch,
+		deleteBranch:       deleteDevinCloudRemoteBranch,
 		remoteBranchExists: devinCloudRemoteBranchExists,
 	}
 }
@@ -116,16 +118,12 @@ func (d *DevinCloudDispatcher) Dispatch(ctx context.Context, req DispatchRequest
 		return nil, err
 	}
 	req.WorktreePath = worktreePath
-	localBranch := gitCurrentBranch(worktreePath)
-	if localBranch == "" || localBranch == "HEAD" {
-		return nil, fmt.Errorf("git branch not found for %s", worktreePath)
-	}
 	dirty, err := devinCloudWorktreeDirty(worktreePath)
 	if err != nil {
 		return nil, fmt.Errorf("inspect worktree changes: %w", err)
 	}
 	if dirty {
-		return nil, fmt.Errorf("worktree %s has uncommitted changes not visible to devin cloud", worktreePath)
+		return nil, fmt.Errorf("worktree %s has uncommitted tracked changes not visible to devin cloud", worktreePath)
 	}
 	sessionID, err := generateSessionID(req.Name)
 	if err != nil {
@@ -139,28 +137,28 @@ func (d *DevinCloudDispatcher) Dispatch(ctx context.Context, req DispatchRequest
 	sessionDir, promptPath, stampedPath, canonicalPath, _ := sessionPaths(d.runtimeDir, sessionID)
 	eventWriter, skillBundle, composedPrompt, err := d.prepareCloudSessionDir(sessionID, sessionDir, promptPath, req)
 	if err != nil {
-		return nil, err
+		return nil, d.failAfterBasePush(worktreePath, baseBranch, err)
 	}
 
 	syncBranch := "noodle/" + sessionID
 	cloudPrompt := buildDevinCloudPrompt(composedPrompt, d.repository, baseBranch, syncBranch)
 	if err := os.WriteFile(inputPath(sessionDir), []byte(cloudPrompt), 0o644); err != nil {
-		return nil, fmt.Errorf("write cloud input file: %w", err)
+		return nil, d.failAfterBasePush(worktreePath, baseBranch, fmt.Errorf("write cloud input file: %w", err))
 	}
 
 	createReq := d.createSessionRequest(req, sessionID, cloudPrompt)
 	remote, err := d.api.CreateSession(ctx, createReq)
 	if err != nil {
-		return nil, fmt.Errorf("create devin cloud session: %w", err)
+		return nil, d.failAfterBasePush(worktreePath, baseBranch, fmt.Errorf("create devin cloud session: %w", err))
 	}
 	remoteID := strings.TrimSpace(remote.SessionID)
 	if remoteID == "" {
-		return nil, fmt.Errorf("devin cloud session id missing")
+		return nil, d.failAfterBasePush(worktreePath, baseBranch, fmt.Errorf("devin cloud session id missing"))
 	}
 
 	if err := writeDispatchMetadata(d.runtimeDir, sessionID, req, nowUTC()); err != nil {
 		d.terminateRemoteBestEffort(remoteID)
-		return nil, fmt.Errorf("write spawn metadata: %w", err)
+		return nil, d.failAfterBasePush(worktreePath, baseBranch, fmt.Errorf("write spawn metadata: %w", err))
 	}
 	metadata := devinMetadata{
 		RemoteSessionID: remoteID,
@@ -173,7 +171,7 @@ func (d *DevinCloudDispatcher) Dispatch(ctx context.Context, req DispatchRequest
 	}
 	if err := writeDevinMetadata(sessionDir, metadata); err != nil {
 		d.terminateRemoteBestEffort(remoteID)
-		return nil, fmt.Errorf("write devin metadata: %w", err)
+		return nil, d.failAfterBasePush(worktreePath, baseBranch, fmt.Errorf("write devin metadata: %w", err))
 	}
 
 	warnings := append([]string(nil), skillBundle.Warnings...)
@@ -210,8 +208,10 @@ func (d *DevinCloudDispatcher) Dispatch(ctx context.Context, req DispatchRequest
 		pollInterval:       d.pollInterval,
 		runtimeDir:         d.runtimeDir,
 		worktreePath:       worktreePath,
+		baseBranch:         baseBranch,
 		syncBranch:         syncBranch,
 		remoteBranchExists: d.remoteBranchExists,
+		deleteRemoteBranch: d.deleteBranch,
 	})
 	session.start(ctx)
 	return session, nil
@@ -287,8 +287,10 @@ func (d *DevinCloudDispatcher) Resume(ctx context.Context, sessionID string) (Se
 		pollInterval:       d.pollInterval,
 		runtimeDir:         d.runtimeDir,
 		worktreePath:       strings.TrimSpace(spawn.WorktreePath),
+		baseBranch:         strings.TrimSpace(metadata.BaseBranch),
 		syncBranch:         metadata.SyncBranch,
 		remoteBranchExists: d.remoteBranchExists,
+		deleteRemoteBranch: d.deleteBranch,
 	})
 	session.start(ctx)
 	return session, nil
@@ -349,6 +351,25 @@ func (d *DevinCloudDispatcher) terminateRemoteBestEffort(remoteID string) {
 	_, _ = d.api.TerminateSession(ctx, remoteID, false)
 }
 
+func (d *DevinCloudDispatcher) failAfterBasePush(worktreePath, baseBranch string, err error) error {
+	if cleanupErr := d.deleteBaseBranchBestEffort(worktreePath, baseBranch); cleanupErr != nil {
+		return fmt.Errorf("%w (warning: cleanup devin cloud base branch: %v)", err, cleanupErr)
+	}
+	return err
+}
+
+func (d *DevinCloudDispatcher) deleteBaseBranchBestEffort(worktreePath, baseBranch string) error {
+	if d.deleteBranch == nil || strings.TrimSpace(worktreePath) == "" || strings.TrimSpace(baseBranch) == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := d.deleteBranch(ctx, worktreePath, baseBranch); err != nil {
+		return fmt.Errorf("delete base branch %s: %w", baseBranch, err)
+	}
+	return nil
+}
+
 func buildDevinCloudPrompt(prompt, repository, baseBranch, syncBranch string) string {
 	workflow := fmt.Sprintf(`You are running in Devin Cloud for a Noodle work order.
 
@@ -377,8 +398,16 @@ func pushDevinCloudBaseBranch(ctx context.Context, worktreePath, branch string) 
 	return nil
 }
 
+func deleteDevinCloudRemoteBranch(ctx context.Context, worktreePath, branch string) error {
+	cmd := exec.CommandContext(ctx, "git", "-C", worktreePath, "push", "origin", "--delete", branch)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s: %w", strings.TrimSpace(string(out)), err)
+	}
+	return nil
+}
+
 func devinCloudWorktreeDirty(worktreePath string) (bool, error) {
-	cmd := exec.Command("git", "-C", worktreePath, "status", "--porcelain=v1")
+	cmd := exec.Command("git", "-C", worktreePath, "status", "--porcelain=v1", "--untracked-files=no")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return false, fmt.Errorf("%s: %w", strings.TrimSpace(string(out)), err)

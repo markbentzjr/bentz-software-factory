@@ -35,8 +35,10 @@ type devinCloudSessionConfig struct {
 	pollInterval       time.Duration
 	runtimeDir         string
 	worktreePath       string
+	baseBranch         string
 	syncBranch         string
 	remoteBranchExists func(context.Context, string, string) (bool, error)
+	deleteRemoteBranch func(context.Context, string, string) error
 }
 
 type devinCloudTerminal struct {
@@ -55,8 +57,10 @@ type devinCloudSession struct {
 	pollInterval       time.Duration
 	runtimeDir         string
 	worktreePath       string
+	baseBranch         string
 	syncBranch         string
 	remoteBranchExists func(context.Context, string, string) (bool, error)
+	deleteRemoteBranch func(context.Context, string, string) error
 
 	terminal          chan devinCloudTerminal
 	terminalRequested atomic.Int32
@@ -83,8 +87,10 @@ func newDevinCloudSession(cfg devinCloudSessionConfig) *devinCloudSession {
 		pollInterval:       pollInterval,
 		runtimeDir:         strings.TrimSpace(cfg.runtimeDir),
 		worktreePath:       strings.TrimSpace(cfg.worktreePath),
+		baseBranch:         strings.TrimSpace(cfg.baseBranch),
 		syncBranch:         strings.TrimSpace(cfg.syncBranch),
 		remoteBranchExists: cfg.remoteBranchExists,
+		deleteRemoteBranch: cfg.deleteRemoteBranch,
 		terminal:           make(chan devinCloudTerminal, 1),
 		startWarn:          append([]string(nil), cfg.warnings...),
 	}
@@ -251,7 +257,7 @@ func (s *devinCloudSession) pollLoop(ctx context.Context, rawWriter *io.PipeWrit
 	for {
 		terminal, done := pollOnce()
 		if done {
-			s.finishTerminal(stream, terminal)
+			terminal = s.finishTerminal(stream, terminal)
 			if terminal.kind == "cancelled" {
 				ctxCancelled = true
 			}
@@ -272,7 +278,7 @@ func (s *devinCloudSession) pollLoop(ctx context.Context, rawWriter *io.PipeWrit
 			return
 		case terminal := <-s.terminal:
 			timer.Stop()
-			s.finishTerminal(stream, terminal)
+			terminal = s.finishTerminal(stream, terminal)
 			if terminal.kind == "cancelled" {
 				ctxCancelled = true
 			}
@@ -327,6 +333,8 @@ func (s *devinCloudSession) pollMessages(ctx context.Context, stream *devinCloud
 				state.Cursor = after
 				changed = true
 			}
+		} else if page.HasNextPage {
+			return changed, fmt.Errorf("devin cloud transcript pagination missing end cursor")
 		}
 		if !page.HasNextPage {
 			return changed, nil
@@ -370,25 +378,42 @@ func (s *devinCloudSession) saveTranscriptState(state *devinCloudTranscriptState
 	return nil
 }
 
-func (s *devinCloudSession) finishTerminal(stream *devinCloudEventStream, terminal devinCloudTerminal) {
-	s.syncCompletedBranch()
-	switch terminal.kind {
+func (s *devinCloudSession) finishTerminal(stream *devinCloudEventStream, terminal devinCloudTerminal) devinCloudTerminal {
+	final := terminal
+	if final.kind == "completed" {
+		if err := s.syncCompletedBranch(); err != nil {
+			final = devinCloudTerminal{kind: "failed", detail: err.Error()}
+		}
+	} else {
+		s.writeNoneSyncResult()
+	}
+
+	switch final.kind {
 	case "completed":
 		_ = stream.state("idle", "end_turn", "")
 	case "cancelled":
-		if terminal.detail != "" {
-			_ = stream.agentMessage("terminal-cancelled", terminal.detail)
+		detail := strings.TrimSpace(final.detail)
+		if detail == "" {
+			detail = "devin cloud session cancelled"
 		}
+		_ = stream.state("error", "error", detail)
 	case "failed", "killed":
-		_ = stream.state("error", "error", terminal.detail)
+		detail := strings.TrimSpace(final.detail)
+		if detail == "" {
+			detail = "devin cloud session " + final.kind
+		}
+		_ = stream.state("error", "error", detail)
 	default:
 		_ = stream.state("error", "error", "devin cloud session ended unexpectedly")
 	}
+	s.cleanupBaseBranch()
+	return final
 }
 
-func (s *devinCloudSession) syncCompletedBranch() {
+func (s *devinCloudSession) syncCompletedBranch() error {
 	if s.remoteBranchExists == nil || s.worktreePath == "" || s.syncBranch == "" {
-		return
+		s.writeCloudSyncResult(SyncResult{Type: SyncResultTypeNone})
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -399,16 +424,43 @@ func (s *devinCloudSession) syncCompletedBranch() {
 			Message:   "devin cloud branch check failed: " + err.Error(),
 			Timestamp: nowUTC(),
 		})
-		return
+		return fmt.Errorf("verify devin cloud delivery branch %s: %w", s.syncBranch, err)
 	}
 	result := SyncResult{Type: SyncResultTypeNone}
 	if exists {
 		result = SyncResult{Type: SyncResultTypeBranch, Branch: s.syncBranch}
 	}
+	s.writeCloudSyncResult(result)
+	return nil
+}
+
+func (s *devinCloudSession) writeNoneSyncResult() {
+	s.writeCloudSyncResult(SyncResult{Type: SyncResultTypeNone})
+}
+
+func (s *devinCloudSession) writeCloudSyncResult(result SyncResult) {
+	if s.runtimeDir == "" || s.id == "" {
+		return
+	}
 	if err := writeSyncResult(s.runtimeDir, s.id, result); err != nil {
 		s.publish(SessionEvent{
 			Type:      "warning",
 			Message:   "write sync result: " + err.Error(),
+			Timestamp: nowUTC(),
+		})
+	}
+}
+
+func (s *devinCloudSession) cleanupBaseBranch() {
+	if s.deleteRemoteBranch == nil || s.worktreePath == "" || s.baseBranch == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := s.deleteRemoteBranch(ctx, s.worktreePath, s.baseBranch); err != nil {
+		s.publish(SessionEvent{
+			Type:      "warning",
+			Message:   "devin cloud base branch cleanup failed: " + err.Error(),
 			Timestamp: nowUTC(),
 		})
 	}

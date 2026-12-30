@@ -158,6 +158,7 @@ func newDevinCloudTestDispatcher(t *testing.T, api *fakeDevinCloudAPI, runtimeDi
 		PollInterval: time.Millisecond,
 	})
 	dispatcher.pushBranch = func(context.Context, string, string) error { return nil }
+	dispatcher.deleteBranch = func(context.Context, string, string) error { return nil }
 	dispatcher.remoteBranchExists = func(context.Context, string, string) (bool, error) { return true, nil }
 	return dispatcher
 }
@@ -323,7 +324,8 @@ func TestDevinCloudTerminateFailureStillClosesLocalSession(t *testing.T) {
 		},
 		terminateErr: fmt.Errorf("termination unavailable"),
 	}
-	dispatcher := newDevinCloudTestDispatcher(t, api, filepath.Join(t.TempDir(), ".noodle"))
+	runtimeDir := filepath.Join(t.TempDir(), ".noodle")
+	dispatcher := newDevinCloudTestDispatcher(t, api, runtimeDir)
 	session, err := dispatcher.Dispatch(context.Background(), devinCloudDispatchRequest(worktreePath))
 	if err != nil {
 		t.Fatalf("Dispatch: %v", err)
@@ -334,6 +336,19 @@ func TestDevinCloudTerminateFailureStillClosesLocalSession(t *testing.T) {
 	waitForDevinCloudDone(t, session)
 	if outcome := session.Outcome(); outcome.Status != StatusCancelled {
 		t.Fatalf("outcome = %#v, want cancelled", outcome)
+	}
+	if syncResult := readDevinCloudSpawnSyncResult(t, runtimeDir, session.ID()); syncResult.Type != SyncResultTypeNone || syncResult.Branch != "" {
+		t.Fatalf("sync result = %#v, want explicit none for cancelled session", syncResult)
+	}
+	canonicalEvents := readDevinCloudCanonicalEvents(t, runtimeDir, session.ID())
+	foundTerminalError := false
+	for _, canonical := range canonicalEvents {
+		if canonical.Type == parse.EventError && canonical.Terminal && strings.Contains(canonical.Message, "terminated by user") {
+			foundTerminalError = true
+		}
+	}
+	if !foundTerminalError {
+		t.Fatalf("canonical events missing terminal cancellation error: %#v", canonicalEvents)
 	}
 }
 
@@ -554,6 +569,255 @@ func TestDevinCloudTranscriptPaginationAndResumeDeduplicatesMessages(t *testing.
 	if count := strings.Count(canonical, "second cloud message"); count != 1 {
 		t.Fatalf("second message count = %d, want 1:\n%s", count, canonical)
 	}
+}
+
+func TestDevinCloudDispatchAllowsUntrackedFiles(t *testing.T) {
+	worktreePath := setupLinkedDevinCloudWorktree(t)
+	if err := os.WriteFile(filepath.Join(worktreePath, "untracked.txt"), []byte("not part of HEAD\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	api := &fakeDevinCloudAPI{
+		createSession: devinCloudTestSession("devin-remote", devinapi.SessionStatusNew, ""),
+		sessionScript: []devinapi.Session{
+			devinCloudTestSession("devin-remote", devinapi.SessionStatusExit, devinapi.SessionStatusDetailFinished),
+		},
+	}
+	dispatcher := newDevinCloudTestDispatcher(t, api, filepath.Join(t.TempDir(), ".noodle"))
+
+	session, err := dispatcher.Dispatch(context.Background(), devinCloudDispatchRequest(worktreePath))
+	if err != nil {
+		t.Fatalf("Dispatch with untracked files: %v", err)
+	}
+	waitForDevinCloudDone(t, session)
+}
+
+func TestDevinCloudDispatchRejectsTrackedChanges(t *testing.T) {
+	worktreePath := setupLinkedDevinCloudWorktree(t)
+	if err := os.WriteFile(filepath.Join(worktreePath, "README.md"), []byte("modified but uncommitted\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	api := &fakeDevinCloudAPI{createSession: devinCloudTestSession("devin-remote", devinapi.SessionStatusNew, "")}
+	dispatcher := newDevinCloudTestDispatcher(t, api, filepath.Join(t.TempDir(), ".noodle"))
+	pushCalled := false
+	dispatcher.pushBranch = func(context.Context, string, string) error {
+		pushCalled = true
+		return nil
+	}
+
+	session, err := dispatcher.Dispatch(context.Background(), devinCloudDispatchRequest(worktreePath))
+	if err == nil {
+		t.Fatal("Dispatch with tracked changes should fail")
+	}
+	if !strings.Contains(err.Error(), "uncommitted tracked changes") {
+		t.Fatalf("Dispatch error = %v, want tracked-change explanation", err)
+	}
+	if session != nil {
+		t.Fatalf("session = %#v, want nil", session)
+	}
+	if pushCalled {
+		t.Fatal("base branch push happened despite tracked-worktree preflight failure")
+	}
+}
+
+func TestDevinCloudDispatchAllowsDetachedHead(t *testing.T) {
+	worktreePath := setupLinkedDevinCloudWorktree(t)
+	runGitForDevinCloudTest(t, worktreePath, "checkout", "--detach", "HEAD")
+	api := &fakeDevinCloudAPI{
+		createSession: devinCloudTestSession("devin-remote", devinapi.SessionStatusNew, ""),
+		sessionScript: []devinapi.Session{
+			devinCloudTestSession("devin-remote", devinapi.SessionStatusExit, devinapi.SessionStatusDetailFinished),
+		},
+	}
+	dispatcher := newDevinCloudTestDispatcher(t, api, filepath.Join(t.TempDir(), ".noodle"))
+
+	session, err := dispatcher.Dispatch(context.Background(), devinCloudDispatchRequest(worktreePath))
+	if err != nil {
+		t.Fatalf("Dispatch with detached HEAD: %v", err)
+	}
+	waitForDevinCloudDone(t, session)
+}
+
+func TestDevinCloudTranscriptPaginationMissingEndCursorFailsExplicitly(t *testing.T) {
+	emptyCursor := ""
+	api := &fakeDevinCloudAPI{
+		createSession: devinCloudTestSession("devin-remote", devinapi.SessionStatusRunning, devinapi.SessionStatusDetailWorking),
+		sessionScript: []devinapi.Session{
+			devinCloudTestSession("devin-remote", devinapi.SessionStatusRunning, devinapi.SessionStatusDetailWorking),
+		},
+		messagePages: map[string]devinapi.MessagePage{
+			"": {
+				Items:       []devinapi.SessionMessage{{CreatedAt: 1, EventID: "message-1", Message: "first cloud message", Source: devinapi.MessageSourceDevin}},
+				HasNextPage: true,
+				EndCursor:   &emptyCursor,
+			},
+		},
+	}
+	session, sessionDir := newDevinCloudPollingTestSession(t, api, "cloud-pagination-error")
+	session.start(context.Background())
+	waitForDevinCloudDone(t, session)
+
+	if outcome := session.Outcome(); outcome.Status != StatusFailed {
+		t.Fatalf("outcome = %#v, want failed", outcome)
+	}
+	api.mu.Lock()
+	afterCalls := append([]string(nil), api.listAfter...)
+	api.mu.Unlock()
+	if len(afterCalls) != 1 || afterCalls[0] != "" {
+		t.Fatalf("message pagination calls = %#v, want one initial page only", afterCalls)
+	}
+	runtimeDir := filepath.Dir(filepath.Dir(sessionDir))
+	canonicalEvents := readDevinCloudCanonicalEvents(t, runtimeDir, "cloud-pagination-error")
+	foundTerminalError := false
+	for _, canonical := range canonicalEvents {
+		if canonical.Type == parse.EventError && canonical.Terminal && strings.Contains(canonical.Message, "missing end cursor") {
+			foundTerminalError = true
+		}
+	}
+	if !foundTerminalError {
+		t.Fatalf("canonical events missing terminal pagination error: %#v", canonicalEvents)
+	}
+}
+
+func TestDevinCloudTerminalDeletesBaseBranch(t *testing.T) {
+	tests := []struct {
+		name      string
+		remote    devinapi.Session
+		terminate bool
+	}{
+		{
+			name:   "completed",
+			remote: devinCloudTestSession("devin-remote", devinapi.SessionStatusExit, devinapi.SessionStatusDetailFinished),
+		},
+		{
+			name:   "failed",
+			remote: devinCloudTestSession("devin-remote", devinapi.SessionStatusError, devinapi.SessionStatusDetailOutOfCredits),
+		},
+		{
+			name:      "cancelled",
+			remote:    devinCloudTestSession("devin-remote", devinapi.SessionStatusRunning, devinapi.SessionStatusDetailWorking),
+			terminate: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			worktreePath := setupLinkedDevinCloudWorktree(t)
+			api := &fakeDevinCloudAPI{
+				createSession: devinCloudTestSession("devin-remote", devinapi.SessionStatusNew, ""),
+				sessionScript: []devinapi.Session{tt.remote},
+			}
+			dispatcher := newDevinCloudTestDispatcher(t, api, filepath.Join(t.TempDir(), ".noodle"))
+			var mu sync.Mutex
+			var pushes []string
+			var deletes []string
+			dispatcher.pushBranch = func(_ context.Context, _ string, branch string) error {
+				mu.Lock()
+				defer mu.Unlock()
+				pushes = append(pushes, branch)
+				return nil
+			}
+			dispatcher.deleteBranch = func(_ context.Context, _ string, branch string) error {
+				mu.Lock()
+				defer mu.Unlock()
+				deletes = append(deletes, branch)
+				return nil
+			}
+
+			session, err := dispatcher.Dispatch(context.Background(), devinCloudDispatchRequest(worktreePath))
+			if err != nil {
+				t.Fatalf("Dispatch: %v", err)
+			}
+			if tt.terminate {
+				if err := session.Terminate(); err != nil {
+					t.Fatalf("Terminate: %v", err)
+				}
+			}
+			waitForDevinCloudDone(t, session)
+
+			mu.Lock()
+			defer mu.Unlock()
+			if len(pushes) != 1 || !strings.HasPrefix(pushes[0], "noodle/base/") {
+				t.Fatalf("base branch pushes = %#v, want one noodle/base branch", pushes)
+			}
+			if len(deletes) != 1 || deletes[0] != pushes[0] {
+				t.Fatalf("base branch deletes = %#v, want pushed branch %#v exactly once", deletes, pushes)
+			}
+		})
+	}
+}
+
+func TestDevinCloudBaseBranchCleanupFailureIsWarning(t *testing.T) {
+	worktreePath := setupLinkedDevinCloudWorktree(t)
+	api := &fakeDevinCloudAPI{
+		createSession: devinCloudTestSession("devin-remote", devinapi.SessionStatusNew, ""),
+		sessionScript: []devinapi.Session{
+			devinCloudTestSession("devin-remote", devinapi.SessionStatusExit, devinapi.SessionStatusDetailFinished),
+		},
+	}
+	dispatcher := newDevinCloudTestDispatcher(t, api, filepath.Join(t.TempDir(), ".noodle"))
+	dispatcher.deleteBranch = func(context.Context, string, string) error {
+		return fmt.Errorf("delete unavailable")
+	}
+
+	session, err := dispatcher.Dispatch(context.Background(), devinCloudDispatchRequest(worktreePath))
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	waitForDevinCloudDone(t, session)
+	if outcome := session.Outcome(); outcome.Status != StatusCompleted {
+		t.Fatalf("outcome = %#v, want completed despite cleanup warning", outcome)
+	}
+
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case ev, ok := <-session.Events():
+			if !ok {
+				t.Fatal("session events closed before base branch cleanup warning")
+			}
+			if ev.Type == "warning" && strings.Contains(ev.Message, "base branch cleanup failed") && strings.Contains(ev.Message, "delete unavailable") {
+				return
+			}
+		case <-deadline:
+			t.Fatal("timed out waiting for base branch cleanup warning")
+		}
+	}
+}
+
+func readDevinCloudCanonicalEvents(t *testing.T, runtimeDir, sessionID string) []parse.CanonicalEvent {
+	t.Helper()
+	payload, err := os.ReadFile(filepath.Join(runtimeDir, "sessions", sessionID, "canonical.ndjson"))
+	if err != nil {
+		t.Fatalf("read canonical events: %v", err)
+	}
+	var events []parse.CanonicalEvent
+	for _, line := range strings.Split(string(payload), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var canonical parse.CanonicalEvent
+		if err := json.Unmarshal([]byte(line), &canonical); err != nil {
+			t.Fatalf("parse canonical line %q: %v", line, err)
+		}
+		events = append(events, canonical)
+	}
+	return events
+}
+
+func readDevinCloudSpawnSyncResult(t *testing.T, runtimeDir, sessionID string) SyncResult {
+	t.Helper()
+	payload, err := os.ReadFile(filepath.Join(runtimeDir, "sessions", sessionID, "spawn.json"))
+	if err != nil {
+		t.Fatalf("read spawn metadata: %v", err)
+	}
+	var spawn struct {
+		Sync SyncResult `json:"sync"`
+	}
+	if err := json.Unmarshal(payload, &spawn); err != nil {
+		t.Fatalf("parse spawn metadata: %v", err)
+	}
+	return spawn.Sync
 }
 
 func waitForDevinCloudTestCondition(t *testing.T, description string, condition func() bool) {
