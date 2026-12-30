@@ -63,6 +63,8 @@ func WorktreePath(root, name string) string {
 
 // IsCWDInsideWorktree reports whether cwd is at or below wtPath.
 func IsCWDInsideWorktree(cwd, wtPath string) bool {
+	cwd = filepath.Clean(cwd)
+	wtPath = filepath.Clean(wtPath)
 	return cwd == wtPath || strings.HasPrefix(cwd, wtPath+string(filepath.Separator))
 }
 
