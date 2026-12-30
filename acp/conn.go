@@ -12,9 +12,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 var ErrClosed = errors.New("acp connection closed")
+var ErrWriteTimeout = errors.New("acp write timed out")
+
+const defaultWriteTimeout = 5 * time.Second
 
 type Error struct {
 	Code    int             `json:"code"`
@@ -36,6 +40,7 @@ type NotificationHandler func(method string, params json.RawMessage)
 type ConnOptions struct {
 	RequestHandlers     map[string]RequestHandler
 	NotificationHandler NotificationHandler
+	WriteTimeout        time.Duration
 }
 
 type Conn struct {
@@ -43,8 +48,9 @@ type Conn struct {
 	writer *bufio.Writer
 	closer []io.Closer
 
-	writeMu sync.Mutex
-	nextID  atomic.Int64
+	writeMu      sync.Mutex
+	writeTimeout time.Duration
+	nextID       atomic.Int64
 
 	pendingMu sync.Mutex
 	pending   map[string]*PendingCall
@@ -83,21 +89,27 @@ type PendingCall struct {
 	key  string
 	done chan struct{}
 
-	once   sync.Once
-	result json.RawMessage
-	err    error
+	once      sync.Once
+	result    json.RawMessage
+	err       error
+	responded bool
 }
 
 func NewConn(r io.Reader, w io.Writer, opts ConnOptions) *Conn {
 	ctx, cancel := context.WithCancel(context.Background())
+	writeTimeout := opts.WriteTimeout
+	if writeTimeout <= 0 {
+		writeTimeout = defaultWriteTimeout
+	}
 	conn := &Conn{
-		reader:   bufio.NewReaderSize(r, 64*1024),
-		writer:   bufio.NewWriter(w),
-		pending:  map[string]*PendingCall{},
-		handlers: map[string]RequestHandler{},
-		ctx:      ctx,
-		cancel:   cancel,
-		done:     make(chan struct{}),
+		reader:       bufio.NewReaderSize(r, 64*1024),
+		writer:       bufio.NewWriter(w),
+		writeTimeout: writeTimeout,
+		pending:      map[string]*PendingCall{},
+		handlers:     map[string]RequestHandler{},
+		ctx:          ctx,
+		cancel:       cancel,
+		done:         make(chan struct{}),
 	}
 	if rc, ok := r.(io.Closer); ok {
 		conn.closer = append(conn.closer, rc)
@@ -119,13 +131,12 @@ func (c *Conn) Close() error {
 	if c.closing.CompareAndSwap(false, true) {
 		c.cancel()
 		c.failAllPending(ErrClosed)
-		var err error
 		for _, closer := range c.closer {
-			if closeErr := closer.Close(); closeErr != nil && err == nil {
-				err = closeErr
-			}
+			closer := closer
+			go func() {
+				_ = closer.Close()
+			}()
 		}
-		return err
 	}
 	return nil
 }
@@ -190,8 +201,15 @@ func (c *Conn) StartCall(ctx context.Context, method string, params any) (*Pendi
 		Method  string `json:"method"`
 		Params  any    `json:"params,omitempty"`
 	}{JSONRPC: "2.0", ID: id, Method: method, Params: params}
-	if err := c.writeJSON(message); err != nil {
+	if err := c.writeJSON(ctx, message); err != nil {
 		c.removePending(key, call)
+		select {
+		case <-call.done:
+			if call.responded {
+				return call, nil
+			}
+		default:
+		}
 		call.complete(err)
 		return nil, err
 	}
@@ -210,7 +228,7 @@ func (c *Conn) Notify(ctx context.Context, method string, params any) error {
 		Method  string `json:"method"`
 		Params  any    `json:"params,omitempty"`
 	}{JSONRPC: "2.0", Method: method, Params: params}
-	return c.writeJSON(message)
+	return c.writeJSON(ctx, message)
 }
 
 func (p *PendingCall) Await(ctx context.Context) (json.RawMessage, error) {
@@ -246,6 +264,7 @@ func (p *PendingCall) complete(err error) {
 func (p *PendingCall) completeResult(result json.RawMessage, rpcErr *Error) {
 	p.once.Do(func() {
 		p.result = result
+		p.responded = true
 		if rpcErr != nil {
 			p.err = rpcErr
 		}
@@ -277,23 +296,97 @@ func (c *Conn) failAllPending(err error) {
 	}
 }
 
-func (c *Conn) writeJSON(message any) error {
+func (c *Conn) writeJSON(ctx context.Context, message any) error {
 	payload, err := json.Marshal(message)
 	if err != nil {
 		return err
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+	if err := c.lockWrites(ctx); err != nil {
+		if errors.Is(err, ErrWriteTimeout) {
+			c.transportFatal(err)
+		}
+		return err
+	}
 	if c.closing.Load() {
+		c.writeMu.Unlock()
 		return ErrClosed
 	}
-	if _, err := c.writer.Write(payload); err != nil {
-		return err
+
+	frame := append(payload, '\n')
+	result := make(chan error, 1)
+	go func() {
+		if _, err := c.writer.Write(frame); err != nil {
+			result <- err
+			return
+		}
+		result <- c.writer.Flush()
+	}()
+
+	timer := time.NewTimer(c.writeTimeout)
+	select {
+	case err := <-result:
+		timer.Stop()
+		if err != nil {
+			c.transportFatal(err)
+			c.writeMu.Unlock()
+			return err
+		}
+		c.writeMu.Unlock()
+		return nil
+	case <-ctx.Done():
+		timer.Stop()
+		go func() {
+			if err := <-result; err != nil {
+				c.transportFatal(err)
+			}
+			c.writeMu.Unlock()
+		}()
+		return ctx.Err()
+	case <-timer.C:
+		c.transportFatal(ErrWriteTimeout)
+		c.writeMu.Unlock()
+		return ErrWriteTimeout
+	case <-c.ctx.Done():
+		timer.Stop()
+		c.writeMu.Unlock()
+		return ErrClosed
 	}
-	if err := c.writer.WriteByte('\n'); err != nil {
-		return err
+}
+
+func (c *Conn) lockWrites(ctx context.Context) error {
+	waitStarted := time.Now()
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if c.closing.Load() {
+			return ErrClosed
+		}
+		if c.writeMu.TryLock() {
+			return nil
+		}
+		if time.Since(waitStarted) >= c.writeTimeout {
+			return ErrWriteTimeout
+		}
+		timer := time.NewTimer(time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-c.ctx.Done():
+			timer.Stop()
+			return ErrClosed
+		case <-timer.C:
+		}
 	}
-	return c.writer.Flush()
+}
+
+func (c *Conn) transportFatal(err error) {
+	if err == nil {
+		return
+	}
+	c.setErr(fmt.Errorf("write acp stream: %w", err))
+	_ = c.Close()
 }
 
 func (c *Conn) readLoop() {
@@ -429,13 +522,13 @@ func (c *Conn) handleRequest(message wireMessage) {
 
 func (c *Conn) writeResponse(id json.RawMessage, result any, rpcErr *Error) error {
 	if rpcErr != nil {
-		return c.writeJSON(struct {
+		return c.writeJSON(c.ctx, struct {
 			JSONRPC string          `json:"jsonrpc"`
 			ID      json.RawMessage `json:"id"`
 			Error   *Error          `json:"error"`
 		}{JSONRPC: "2.0", ID: id, Error: rpcErr})
 	}
-	return c.writeJSON(struct {
+	return c.writeJSON(c.ctx, struct {
 		JSONRPC string          `json:"jsonrpc"`
 		ID      json.RawMessage `json:"id"`
 		Result  any             `json:"result"`

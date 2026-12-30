@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"sync"
@@ -28,8 +29,16 @@ func readWireMessage(t *testing.T, reader *bufio.Reader) wireMessage {
 
 func writeRawFrame(t *testing.T, conn net.Conn, frame string) {
 	t.Helper()
-	if _, err := conn.Write([]byte(frame + "\n")); err != nil {
-		t.Fatalf("write frame: %v", err)
+	payload := []byte(frame + "\n")
+	for len(payload) > 0 {
+		n, err := conn.Write(payload)
+		if err != nil {
+			t.Fatalf("write frame: %v", err)
+		}
+		if n == 0 {
+			t.Fatalf("write frame: %v", io.ErrShortWrite)
+		}
+		payload = payload[n:]
 	}
 }
 
@@ -232,7 +241,7 @@ func TestInitializeUsesV2Shape(t *testing.T) {
 
 	result, err := conn.Initialize(context.Background(), 2)
 	if err != nil {
-		t.Fatalf("Initialize: %v", err)
+		t.Fatalf("Initialize: %v connErr=%v", err, conn.Err())
 	}
 	if result.ProtocolVersion != 2 || !strings.Contains(string(result.AgentCapabilities), `"x":true`) {
 		t.Fatalf("initialize result = %#v", result)
@@ -327,6 +336,55 @@ func TestConnNotificationHandlerDoesNotBlockReadLoop(t *testing.T) {
 	if !strings.Contains(string(result), `"ok":true`) {
 		t.Fatalf("result = %s", result)
 	}
+}
+
+func TestConnWriteTimeoutClosesTransport(t *testing.T) {
+	clientNet, serverNet := net.Pipe()
+	defer serverNet.Close()
+	conn := NewConn(clientNet, clientNet, ConnOptions{WriteTimeout: 30 * time.Millisecond})
+
+	started := time.Now()
+	err := conn.Notify(context.Background(), "test/blocked-write", nil)
+	if !errors.Is(err, ErrWriteTimeout) {
+		t.Fatalf("Notify error = %v, want %v", err, ErrWriteTimeout)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("blocked write took %s", elapsed)
+	}
+	if conn.Err() == nil || !strings.Contains(conn.Err().Error(), ErrWriteTimeout.Error()) {
+		t.Fatalf("connection error = %v", conn.Err())
+	}
+
+	started = time.Now()
+	if err := conn.Notify(context.Background(), "test/after-fatal-write", nil); !errors.Is(err, ErrClosed) {
+		t.Fatalf("post-fatal Notify error = %v, want %v", err, ErrClosed)
+	}
+	if elapsed := time.Since(started); elapsed > 100*time.Millisecond {
+		t.Fatalf("post-fatal write blocked for %s", elapsed)
+	}
+	waitForConnDone(t, conn)
+}
+
+func TestConnWriteRespectsCallerCancellation(t *testing.T) {
+	clientNet, serverNet := net.Pipe()
+	defer serverNet.Close()
+	conn := NewConn(clientNet, clientNet, ConnOptions{WriteTimeout: time.Hour})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	err := conn.Notify(ctx, "test/cancelled-write", nil)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Notify error = %v, want %v", err, context.DeadlineExceeded)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("cancelled write took %s", elapsed)
+	}
+	if conn.Err() != nil {
+		t.Fatalf("caller cancellation poisoned the transport: %v", conn.Err())
+	}
+	_ = serverNet.Close()
+	waitForConnDone(t, conn)
 }
 
 func TestConnMatchesStringEchoOfNumericRequestID(t *testing.T) {

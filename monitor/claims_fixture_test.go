@@ -161,6 +161,36 @@ func TestReadSessionResultMarksCompleted(t *testing.T) {
 	}
 }
 
+func TestReadSessionCancelledDoesNotMarkCompleted(t *testing.T) {
+	runtimeDir := t.TempDir()
+	sessionID := "cook-cancelled"
+	sessionPath := filepath.Join(runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionPath, 0o755); err != nil {
+		t.Fatalf("mkdir session path: %v", err)
+	}
+
+	canonical := strings.Join([]string{
+		`{"provider":"devin","type":"init","message":"started","timestamp":"2026-02-22T15:00:00Z"}`,
+		`{"provider":"devin","type":"cancelled","message":"cancelled","timestamp":"2026-02-22T15:00:01Z"}`,
+		"",
+	}, "\n")
+	if err := os.WriteFile(filepath.Join(sessionPath, "canonical.ndjson"), []byte(canonical), 0o644); err != nil {
+		t.Fatalf("write canonical events: %v", err)
+	}
+
+	reader := NewCanonicalClaimsReader(runtimeDir)
+	claims, err := reader.ReadSession(sessionID)
+	if err != nil {
+		t.Fatalf("read session claims: %v", err)
+	}
+	if claims.Completed {
+		t.Fatal("cancelled turn must not mark session completed")
+	}
+	if claims.Failed {
+		t.Fatal("cancelled turn must not mark session failed")
+	}
+}
+
 func TestReadSessionTerminalErrorMarksFailed(t *testing.T) {
 	runtimeDir := t.TempDir()
 	sessionID := "cook-terminal-error"

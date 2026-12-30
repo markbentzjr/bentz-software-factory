@@ -46,6 +46,24 @@ func TestDeriveSessionMetaRunningAndHealth(t *testing.T) {
 	}
 }
 
+func TestDeriveSessionMetaCancelledTurnKeepsLiveSessionRunning(t *testing.T) {
+	now := time.Date(2026, 2, 22, 15, 10, 0, 0, time.UTC)
+
+	meta := DeriveSessionMeta(
+		"cook-cancelled",
+		Observation{SessionID: "cook-cancelled", Alive: true},
+		SessionClaims{SessionID: "cook-cancelled", HasEvents: true},
+		SessionMeta{},
+		now,
+	)
+	if meta.Status != SessionStatusRunning {
+		t.Fatalf("status = %q", meta.Status)
+	}
+	if !meta.Alive {
+		t.Fatal("live steered session must remain alive after a cancelled turn")
+	}
+}
+
 func TestDeriveSessionMetaExited(t *testing.T) {
 	now := time.Date(2026, 2, 22, 15, 10, 0, 0, time.UTC)
 

@@ -1,6 +1,7 @@
 package dispatcher
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -94,6 +95,9 @@ func (s *devinSession) start(ctx context.Context) {
 			s.consumeCanonicalLine(line, s.processHook)
 		}}
 		s.processStream(ctx, s.stream, interceptor)
+		if dropped := s.stream.DroppedLines(); dropped > 0 {
+			s.publish(SessionEvent{Type: "warning", Message: fmt.Sprintf("dropped %d devin observability line(s) because the stream consumer was slow", dropped), Timestamp: nowUTC()})
+		}
 	}()
 
 	go func() {
@@ -111,7 +115,7 @@ func (s *devinSession) processHook(ce parse.CanonicalEvent) {
 	if ce.Type == parse.EventError && ce.Terminal {
 		eventType = "terminal_error"
 	}
-	if s.controller != nil && s.controller.NotifyEvent(eventType) {
+	if s.controller != nil && s.controller.NotifyEvent(eventType, ce.TurnSequence) {
 		go s.finishAgent()
 	}
 }
@@ -131,12 +135,6 @@ func (s *devinSession) waitForExit(ctx context.Context) {
 
 func (s *devinSession) finishAgent() {
 	s.shutdownOnce.Do(func() {
-		if s.conn != nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_, _ = s.conn.Call(ctx, "session/close", map[string]string{"sessionId": devinSessionID(s.controller)})
-			cancel()
-			_ = s.process.Stdin().Close()
-		}
 		go func() {
 			select {
 			case <-s.process.Done():
@@ -151,6 +149,16 @@ func (s *devinSession) finishAgent() {
 					_ = s.process.ForceKill()
 				}
 			}
+		}()
+		if s.conn == nil {
+			_ = s.process.Stdin().Close()
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_, _ = s.conn.Call(ctx, "session/close", map[string]string{"sessionId": devinSessionID(s.controller)})
+			cancel()
+			_ = s.process.Stdin().Close()
 		}()
 	})
 }
@@ -542,13 +550,16 @@ func (r *acpStdoutTap) closeMirror(err error) {
 }
 
 type acpStreamMirror struct {
-	mu       sync.Mutex
-	cond     *sync.Cond
-	chunks   [][]byte
-	bytes    int
-	maxBytes int
-	err      error
-	closed   bool
+	mu           sync.Mutex
+	cond         *sync.Cond
+	lines        [][]byte
+	bytes        int
+	pending      []byte
+	droppingLine bool
+	droppedLines uint64
+	maxBytes     int
+	err          error
+	closed       bool
 }
 
 func newACPStreamMirror() *acpStreamMirror {
@@ -561,17 +572,64 @@ func (m *acpStreamMirror) Write(chunk []byte) {
 	if len(chunk) == 0 {
 		return
 	}
-	copyChunk := append([]byte(nil), chunk...)
 	m.mu.Lock()
-	for !m.closed && m.bytes+len(copyChunk) > m.maxBytes {
-		m.cond.Wait()
+	if m.closed {
+		m.mu.Unlock()
+		return
 	}
-	if !m.closed {
-		m.chunks = append(m.chunks, copyChunk)
-		m.bytes += len(copyChunk)
-		m.cond.Broadcast()
+	for len(chunk) > 0 {
+		newline := bytes.IndexByte(chunk, '\n')
+		end := len(chunk)
+		complete := newline >= 0
+		if complete {
+			end = newline + 1
+		}
+		part := chunk[:end]
+		chunk = chunk[end:]
+
+		if m.droppingLine {
+			if complete {
+				m.droppedLines++
+				m.droppingLine = false
+			}
+			continue
+		}
+		if len(m.pending)+len(part) > m.maxBytes {
+			m.pending = nil
+			if complete {
+				m.droppedLines++
+			} else {
+				m.droppingLine = true
+			}
+			continue
+		}
+
+		m.pending = append(m.pending, part...)
+		if complete {
+			m.enqueueLine(m.pending)
+			m.pending = nil
+		}
 	}
+	m.cond.Broadcast()
 	m.mu.Unlock()
+}
+
+func (m *acpStreamMirror) enqueueLine(line []byte) {
+	if len(line) == 0 {
+		return
+	}
+	for len(m.lines) > 0 && m.bytes+len(line) > m.maxBytes {
+		m.bytes -= len(m.lines[0])
+		m.lines[0] = nil
+		m.lines = m.lines[1:]
+		m.droppedLines++
+	}
+	if len(line) > m.maxBytes || m.bytes+len(line) > m.maxBytes {
+		m.droppedLines++
+		return
+	}
+	m.lines = append(m.lines, line)
+	m.bytes += len(line)
 }
 
 func (m *acpStreamMirror) Close(err error) {
@@ -580,6 +638,14 @@ func (m *acpStreamMirror) Close(err error) {
 	}
 	m.mu.Lock()
 	if !m.closed {
+		if len(m.pending) > 0 {
+			m.enqueueLine(m.pending)
+			m.pending = nil
+		}
+		if m.droppingLine {
+			m.droppedLines++
+			m.droppingLine = false
+		}
 		m.closed = true
 		m.err = err
 		m.cond.Broadcast()
@@ -587,13 +653,19 @@ func (m *acpStreamMirror) Close(err error) {
 	m.mu.Unlock()
 }
 
+func (m *acpStreamMirror) DroppedLines() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.droppedLines
+}
+
 func (m *acpStreamMirror) Read(p []byte) (int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for len(m.chunks) == 0 && !m.closed {
+	for len(m.lines) == 0 && !m.closed {
 		m.cond.Wait()
 	}
-	if len(m.chunks) == 0 {
+	if len(m.lines) == 0 {
 		if errors.Is(m.err, io.EOF) {
 			return 0, io.EOF
 		}
@@ -602,12 +674,13 @@ func (m *acpStreamMirror) Read(p []byte) (int, error) {
 		}
 		return 0, io.EOF
 	}
-	chunk := m.chunks[0]
-	n := copy(p, chunk)
-	if n == len(chunk) {
-		m.chunks = m.chunks[1:]
+	line := m.lines[0]
+	n := copy(p, line)
+	if n == len(line) {
+		m.lines[0] = nil
+		m.lines = m.lines[1:]
 	} else {
-		m.chunks[0] = chunk[n:]
+		m.lines[0] = line[n:]
 	}
 	m.bytes -= n
 	m.cond.Broadcast()

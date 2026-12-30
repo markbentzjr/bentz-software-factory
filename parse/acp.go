@@ -14,11 +14,11 @@ import (
 // calls, usage, and turn state are incremental, so the adapter keeps state
 // across lines. Each stamp processor owns one adapter instance.
 type ACPAdapter struct {
-	initEmitted       bool
-	foregroundActive  bool
-	running           bool
-	completionEmitted bool
-	turnSequence      int
+	initEmitted      bool
+	foregroundActive bool
+	running          bool
+	completionKey    string
+	turnSequence     int
 
 	tools     map[string]*acpToolState
 	chunkText map[string]string
@@ -214,7 +214,7 @@ func (a *ACPAdapter) startACPTurn() {
 	}
 	a.foregroundActive = true
 	a.running = false
-	a.completionEmitted = false
+	a.completionKey = ""
 	a.chunkText = map[string]string{}
 }
 
@@ -352,17 +352,11 @@ func (a *ACPAdapter) acpStateUpdate(update map[string]json.RawMessage, ts time.T
 				stopReason = "error"
 			}
 		}
-		if !a.foregroundActive {
-			return nil
-		}
 		if stopReason == "" {
 			stopReason = "end_turn"
 		}
 		return a.acpCompletionEvents(stopReason, update, ts)
 	case "error", "failed", "failure":
-		if !a.foregroundActive {
-			return nil
-		}
 		return a.acpCompletionEvents("error", update, ts)
 	default:
 		return nil
@@ -370,46 +364,60 @@ func (a *ACPAdapter) acpStateUpdate(update map[string]json.RawMessage, ts time.T
 }
 
 func (a *ACPAdapter) acpCompletionEvents(stopReason string, source map[string]json.RawMessage, ts time.Time) []CanonicalEvent {
-	if a.completionEmitted {
-		return nil
-	}
 	classification := classifyACPStopReason(stopReason)
-	a.completionEmitted = true
+	key := classification
+	if classification == "error" {
+		key += "\x00" + acpTurnErrorMessage(stopReason, source)
+	}
+	if a.completionKey != "" {
+		if classification != "error" || a.completionKey == key {
+			return nil
+		}
+	}
+	a.completionKey = key
+	turnSequence := uint64(a.turnSequence)
 	a.finishACPTurn()
 
 	switch classification {
 	case "cancelled":
 		return []CanonicalEvent{{
-			Type:      EventComplete,
-			Message:   "cancelled",
-			Timestamp: ts,
+			Type:         EventCancelled,
+			Message:      "cancelled",
+			Timestamp:    ts,
+			TurnSequence: turnSequence,
 		}}
 	case "error":
 		return []CanonicalEvent{{
-			Type:      EventError,
-			Message:   acpTurnErrorMessage(stopReason, source),
-			Timestamp: ts,
-			Terminal:  true,
+			Type:         EventError,
+			Message:      acpTurnErrorMessage(stopReason, source),
+			Timestamp:    ts,
+			Terminal:     true,
+			TurnSequence: turnSequence,
 		}}
 	default:
 		cost, tokensIn, tokensOut := a.acpUsageDiff()
 		return []CanonicalEvent{{
-			Type:      EventResult,
-			Message:   "turn complete",
-			Timestamp: ts,
-			CostUSD:   cost,
-			TokensIn:  tokensIn,
-			TokensOut: tokensOut,
+			Type:         EventResult,
+			Message:      "turn complete",
+			Timestamp:    ts,
+			CostUSD:      cost,
+			TokensIn:     tokensIn,
+			TokensOut:    tokensOut,
+			TurnSequence: turnSequence,
 		}}
 	}
 }
 
 func (a *ACPAdapter) parseACPAgentStopped(rawParams json.RawMessage, ts time.Time) []CanonicalEvent {
 	params, ok := acpObject(rawParams)
-	if !ok || !acpAgentStoppedSucceeded(params) {
+	if !ok {
 		return nil
 	}
-	return a.acpCompletionEvents("end_turn", params, ts)
+	stopReason, terminal := acpAgentStoppedStopReason(params)
+	if !terminal {
+		return nil
+	}
+	return a.acpCompletionEvents(stopReason, params, ts)
 }
 
 func (a *ACPAdapter) acpToolUpdate(update map[string]json.RawMessage, ts time.Time) []CanonicalEvent {
@@ -689,23 +697,36 @@ func acpTurnErrorMessage(stopReason string, source map[string]json.RawMessage) s
 	return "turn failed"
 }
 
-func acpAgentStoppedSucceeded(params map[string]json.RawMessage) bool {
-	if value, ok := acpBool(params, "success", "succeeded", "ok"); ok {
-		return value
+func acpAgentStoppedStopReason(params map[string]json.RawMessage) (string, bool) {
+	stopReason := strings.NewReplacer("-", "_", " ", "_").Replace(stringx.Normalize(acpString(params, "stopReason", "stop_reason")))
+	switch stopReason {
+	case "end_turn", "stop", "stop_sequence", "max_tokens", "max_turn_requests", "complete", "completed", "success":
+		return "end_turn", true
+	}
+	switch classifyACPStopReason(stopReason) {
+	case "cancelled":
+		return "cancelled", true
+	case "error":
+		return "error", true
 	}
 	for _, key := range []string{"status", "state", "result", "outcome"} {
 		normalized := strings.NewReplacer("-", "_", " ", "_").Replace(stringx.Normalize(acpString(params, key)))
 		switch normalized {
 		case "success", "succeeded", "complete", "completed", "finished", "end_turn":
-			return true
+			return "end_turn", true
+		case "cancelled", "canceled", "aborted", "interrupt", "interrupted", "user_cancelled", "user_canceled":
+			return "cancelled", true
+		case "error", "failed", "failure":
+			return "error", true
 		}
 	}
-	stopReason := strings.NewReplacer("-", "_", " ", "_").Replace(stringx.Normalize(acpString(params, "stopReason", "stop_reason")))
-	switch stopReason {
-	case "end_turn", "stop", "stop_sequence", "max_tokens", "max_turn_requests", "complete", "completed", "success":
-		return true
+	if value, ok := acpBool(params, "success", "succeeded", "ok"); ok {
+		if value {
+			return "end_turn", true
+		}
+		return "error", true
 	}
-	return false
+	return "", false
 }
 
 func extractACPState(update map[string]json.RawMessage) string {

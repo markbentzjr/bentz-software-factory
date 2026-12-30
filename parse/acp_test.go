@@ -175,7 +175,7 @@ func TestACPAdapterV1StopReasonVariants(t *testing.T) {
 	}{
 		{name: "end_turn", stopReason: "end_turn", wantType: EventResult, wantMessage: "turn complete"},
 		{name: "max_tokens", stopReason: "max_tokens", wantType: EventResult, wantMessage: "turn complete"},
-		{name: "cancelled", stopReason: "cancelled", wantType: EventComplete, wantMessage: "cancelled"},
+		{name: "cancelled", stopReason: "cancelled", wantType: EventCancelled, wantMessage: "cancelled"},
 		{name: "error", stopReason: "error", wantType: EventError, wantMessage: "turn failed"},
 	}
 
@@ -197,9 +197,9 @@ func TestACPAdapterV2CancelledAndErrorCompletions(t *testing.T) {
 		parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","id":1,"result":{"messageId":"message-1"}}`)
 		events := parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}}}`)
 		if len(events) != 2 {
-			t.Fatalf("cancel event count = %d, want init plus complete: %#v", len(events), events)
+			t.Fatalf("cancel event count = %d, want init plus cancellation: %#v", len(events), events)
 		}
-		assertACPTypeMessage(t, events, 1, EventComplete, "cancelled")
+		assertACPTypeMessage(t, events, 1, EventCancelled, "cancelled")
 	})
 
 	t.Run("error_is_not_a_result", func(t *testing.T) {
@@ -244,6 +244,101 @@ func TestACPAdapterTurnErrorMarksTerminalEvent(t *testing.T) {
 	if !events[1].Terminal {
 		t.Fatal("turn-level stopReason error did not carry terminal=true")
 	}
+}
+
+func TestACPAdapterCompletionEventsCarryTurnSequence(t *testing.T) {
+	adapter := NewACPAdapter()
+	parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","id":1,"result":{"messageId":"message-1"}}`)
+	events := parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}}}`)
+	if len(events) != 2 || events[1].Type != EventCancelled {
+		t.Fatalf("cancellation events = %#v, want init plus cancellation", events)
+	}
+	if events[1].TurnSequence != 1 {
+		t.Fatalf("first completion turn sequence = %d, want 1", events[1].TurnSequence)
+	}
+
+	parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","id":2,"result":{"messageId":"message-2"}}`)
+	events = parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}}}`)
+	if len(events) != 1 || events[0].Type != EventResult {
+		t.Fatalf("second completion events = %#v, want result", events)
+	}
+	if events[0].TurnSequence != 2 {
+		t.Fatalf("second completion turn sequence = %d, want 2", events[0].TurnSequence)
+	}
+}
+
+func TestACPAdapterTerminalErrorAfterCancellationIsNotSuppressed(t *testing.T) {
+	adapter := NewACPAdapter()
+	parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","id":1,"result":{"messageId":"message-1"}}`)
+	events := parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}}}`)
+	if len(events) != 2 || events[1].Type != EventCancelled {
+		t.Fatalf("cancellation events = %#v, want init plus cancellation", events)
+	}
+
+	events = parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"state_update","state":"error","error":{"message":"remote session failed"}}}}`)
+	if len(events) != 1 {
+		t.Fatalf("post-cancellation error count = %d, want 1: %#v", len(events), events)
+	}
+	assertACPTypeMessage(t, events, 0, EventError, "remote session failed")
+	if !events[0].Terminal {
+		t.Fatal("post-cancellation error did not carry terminal=true")
+	}
+}
+
+func TestACPAdapterTerminalStateUpdatesWithoutForegroundActivity(t *testing.T) {
+	t.Run("idle completes", func(t *testing.T) {
+		adapter := NewACPAdapter()
+		events := parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}}}`)
+		if len(events) != 2 {
+			t.Fatalf("idle event count = %d, want init plus result: %#v", len(events), events)
+		}
+		assertACPTypeMessage(t, events, 1, EventResult, "turn complete")
+	})
+
+	t.Run("error fails terminally", func(t *testing.T) {
+		adapter := NewACPAdapter()
+		events := parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"state_update","state":"error","error":{"message":"remote session failed"}}}}`)
+		if len(events) != 2 {
+			t.Fatalf("error event count = %d, want init plus error: %#v", len(events), events)
+		}
+		assertACPTypeMessage(t, events, 1, EventError, "remote session failed")
+		if !events[1].Terminal {
+			t.Fatal("state error without foreground activity did not carry terminal=true")
+		}
+	})
+}
+
+func TestACPAdapterFailedAgentStoppedIsTerminal(t *testing.T) {
+	tests := []struct {
+		name   string
+		params string
+		want   string
+	}{
+		{name: "success false", params: `{"success":false,"error":{"message":"agent crashed"}}`, want: "agent crashed"},
+		{name: "failed status", params: `{"status":"failed","reason":"remote stopped"}`, want: "remote stopped"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			adapter := NewACPAdapter()
+			events := parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","method":"_cognition.ai/agent_stopped","params":`+test.params+`}`)
+			if len(events) != 1 {
+				t.Fatalf("failed agent_stopped event count = %d, want 1: %#v", len(events), events)
+			}
+			assertACPTypeMessage(t, events, 0, EventError, test.want)
+			if !events[0].Terminal {
+				t.Fatal("failed agent_stopped did not carry terminal=true")
+			}
+		})
+	}
+}
+
+func TestACPAdapterCancelledAgentStoppedIsNotFailure(t *testing.T) {
+	adapter := NewACPAdapter()
+	events := parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","method":"_cognition.ai/agent_stopped","params":{"success":false,"stopReason":"cancelled"}}`)
+	if len(events) != 1 {
+		t.Fatalf("cancelled agent_stopped event count = %d, want 1: %#v", len(events), events)
+	}
+	assertACPTypeMessage(t, events, 0, EventCancelled, "cancelled")
 }
 
 func TestACPAdapterToolPatchStateAndDedupe(t *testing.T) {

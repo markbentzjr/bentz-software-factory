@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -19,6 +21,11 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("NOODLE_TEST_IGNORE_STDIN") == "1" {
+		for {
+			time.Sleep(time.Hour)
+		}
+	}
 	if os.Getenv("NOODLE_TEST_DEVIN_ACP") == "1" {
 		os.Exit(runFakeDevinACPServer())
 	}
@@ -201,6 +208,63 @@ func TestACPStreamMirrorCloseUnblocksReader(t *testing.T) {
 	}
 }
 
+func TestACPStreamMirrorDropsOldestCompleteLinesWithoutBlocking(t *testing.T) {
+	lines := []string{"{\"n\":1}\n", "{\"n\":2}\n", "{\"n\":3}\n"}
+	tap, mirror := newACPStdoutTap(strings.NewReader(strings.Join(lines, "")))
+	mirror.maxBytes = len(lines[0])
+
+	type readResult struct {
+		bytes []byte
+		err   error
+	}
+	transportResult := make(chan readResult, 1)
+	go func() {
+		payload, err := io.ReadAll(tap)
+		transportResult <- readResult{bytes: payload, err: err}
+	}()
+	select {
+	case result := <-transportResult:
+		if result.err != nil {
+			t.Fatalf("read tap: %v", result.err)
+		}
+		if string(result.bytes) != strings.Join(lines, "") {
+			t.Fatalf("transport bytes = %q", result.bytes)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("mirror backpressured the transport reader")
+	}
+
+	mirrored, err := io.ReadAll(mirror)
+	if err != nil {
+		t.Fatalf("read mirror: %v", err)
+	}
+	if string(mirrored) != lines[2] {
+		t.Fatalf("mirror bytes = %q, want only newest complete line %q", mirrored, lines[2])
+	}
+	if dropped := mirror.DroppedLines(); dropped != 2 {
+		t.Fatalf("dropped lines = %d, want 2", dropped)
+	}
+}
+
+func TestACPStreamMirrorDropsOversizedLineWithoutCorruptingNextLine(t *testing.T) {
+	_, mirror := newACPStdoutTap(bytes.NewBuffer(nil))
+	mirror.maxBytes = 8
+	mirror.Write([]byte("123456789"))
+	mirror.Write([]byte("abc\n{}\n"))
+	mirror.Close(io.EOF)
+
+	mirrored, err := io.ReadAll(mirror)
+	if err != nil {
+		t.Fatalf("read mirror: %v", err)
+	}
+	if string(mirrored) != "{}\n" {
+		t.Fatalf("mirror bytes = %q, want intact following line", mirrored)
+	}
+	if dropped := mirror.DroppedLines(); dropped != 1 {
+		t.Fatalf("dropped lines = %d, want 1", dropped)
+	}
+}
+
 func TestDevinControllerQueuesPromptUntilV1TurnCompletes(t *testing.T) {
 	conn, reader, serverWriter := newTestACPPipe(t)
 	controller := newDevinController(conn, "acp-session", 1)
@@ -224,7 +288,7 @@ func TestDevinControllerQueuesPromptUntilV1TurnCompletes(t *testing.T) {
 	})
 
 	writeTestRPCFrame(t, serverWriter, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`, first.ID))
-	controller.NotifyEvent("result")
+	controller.NotifyEvent("result", 1)
 	second := readTestRPCFrame(t, reader)
 	if second.Method != "session/prompt" || !strings.Contains(string(second.Params), "second prompt") {
 		t.Fatalf("second frame = %#v params %s", second, second.Params)
@@ -264,14 +328,14 @@ func TestDevinControllerPreservesMultipleQueuedPrompts(t *testing.T) {
 	})
 
 	writeTestRPCFrame(t, serverWriter, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`, first.ID))
-	controller.NotifyEvent("result")
+	controller.NotifyEvent("result", 1)
 	second := readTestRPCFrame(t, reader)
 	if !strings.Contains(string(second.Params), "second prompt") {
 		t.Fatalf("second queued params = %s", second.Params)
 	}
 
 	writeTestRPCFrame(t, serverWriter, fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`, second.ID))
-	controller.NotifyEvent("result")
+	controller.NotifyEvent("result", 2)
 	third := readTestRPCFrame(t, reader)
 	if !strings.Contains(string(third.Params), "third prompt") {
 		t.Fatalf("third queued params = %s", third.Params)
@@ -308,7 +372,7 @@ func TestDevinControllerInterruptSendsCancelNotification(t *testing.T) {
 	if cancel.Method != "session/cancel" || !strings.Contains(string(cancel.Params), "acp-session") {
 		t.Fatalf("cancel frame = %#v params %s", cancel, cancel.Params)
 	}
-	controller.NotifyEvent("complete")
+	controller.NotifyEvent("cancelled", 1)
 	select {
 	case err := <-interruptResult:
 		if err != nil {
@@ -316,6 +380,61 @@ func TestDevinControllerInterruptSendsCancelNotification(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Interrupt did not return")
+	}
+}
+
+func TestDevinControllerSendMessageCancellationAfterDequeueReportsDelivery(t *testing.T) {
+	clientNet, serverNet := net.Pipe()
+	defer serverNet.Close()
+	conn := acp.NewConn(clientNet, clientNet, acp.ConnOptions{WriteTimeout: time.Second})
+	defer conn.Close()
+	serverReader := bufio.NewReader(serverNet)
+	controller := newDevinController(conn, "acp-session", 1)
+
+	startResult := make(chan error, 1)
+	go func() {
+		startResult <- controller.startInitialPrompt("first prompt")
+	}()
+	_ = readTestRPCFrame(t, serverReader)
+	select {
+	case err := <-startResult:
+		if err != nil {
+			t.Fatalf("start initial prompt: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("initial prompt write did not finish")
+	}
+
+	sendCtx, cancelSend := context.WithCancel(context.Background())
+	sendResult := make(chan error, 1)
+	go func() {
+		sendResult <- controller.SendMessage(sendCtx, "second prompt")
+	}()
+	waitForCondition(t, time.Second, func() bool {
+		controller.mu.Lock()
+		defer controller.mu.Unlock()
+		return len(controller.queue) == 1
+	})
+
+	controller.NotifyEvent("result", 1)
+	waitForCondition(t, time.Second, func() bool {
+		controller.mu.Lock()
+		defer controller.mu.Unlock()
+		return len(controller.queue) == 0
+	})
+	cancelSend()
+
+	second := readTestRPCFrame(t, serverReader)
+	if second.Method != "session/prompt" || !strings.Contains(string(second.Params), "second prompt") {
+		t.Fatalf("second frame = %#v params %s", second, second.Params)
+	}
+	select {
+	case err := <-sendResult:
+		if err != nil {
+			t.Fatalf("SendMessage after dequeue = %v, want nil because the prompt was delivered", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("SendMessage did not return")
 	}
 }
 
@@ -338,7 +457,7 @@ func TestDevinControllerTerminalErrorClearsQueuedPrompts(t *testing.T) {
 		return len(controller.queue) == 1
 	})
 
-	if !controller.NotifyEvent("terminal_error") {
+	if !controller.NotifyEvent("terminal_error", 0) {
 		t.Fatal("terminal error did not close the controller")
 	}
 	select {
@@ -486,6 +605,50 @@ func TestDevinPermissionAuditorBuffersUntilSessionAttached(t *testing.T) {
 	}
 }
 
+func TestDevinControllerIgnoresStaleCompletionForCurrentTurn(t *testing.T) {
+	conn, reader, _ := newTestACPPipe(t)
+	controller := newDevinController(conn, "acp-session", 1)
+
+	if err := controller.startInitialPrompt("first prompt"); err != nil {
+		t.Fatalf("start initial prompt: %v", err)
+	}
+	_ = readTestRPCFrame(t, reader)
+
+	sendResult := make(chan error, 1)
+	go func() {
+		sendResult <- controller.SendMessage(context.Background(), "second prompt")
+	}()
+	waitForCondition(t, time.Second, func() bool {
+		controller.mu.Lock()
+		defer controller.mu.Unlock()
+		return len(controller.queue) == 1
+	})
+	controller.NotifyEvent("result", 1)
+	_ = readTestRPCFrame(t, reader)
+	select {
+	case err := <-sendResult:
+		if err != nil {
+			t.Fatalf("SendMessage: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("SendMessage did not return")
+	}
+
+	if shouldClose := controller.NotifyEvent("result", 1); shouldClose {
+		t.Fatal("stale completion closed the replacement turn")
+	}
+	controller.mu.Lock()
+	closing := controller.closing
+	state := controller.state
+	controller.mu.Unlock()
+	if closing || state != turnActive {
+		t.Fatalf("state after stale completion = %d closing %v, want active", state, closing)
+	}
+	if shouldClose := controller.NotifyEvent("result", 2); !shouldClose {
+		t.Fatal("current completion did not close the turn")
+	}
+}
+
 func TestDevinControllerNormalCompletionClosesSession(t *testing.T) {
 	conn, reader, _ := newTestACPPipe(t)
 	controller := newDevinController(conn, "acp-session", 1)
@@ -494,7 +657,7 @@ func TestDevinControllerNormalCompletionClosesSession(t *testing.T) {
 		t.Fatalf("start initial prompt: %v", err)
 	}
 	_ = readTestRPCFrame(t, reader)
-	if shouldClose := controller.NotifyEvent("result"); !shouldClose {
+	if shouldClose := controller.NotifyEvent("result", 1); !shouldClose {
 		t.Fatal("normal completion should request session close")
 	}
 	if err := controller.SendMessage(context.Background(), "too late"); err != acp.ErrClosed {
@@ -519,8 +682,8 @@ func TestDevinControllerInterruptedTurnAcceptsReplacementPrompt(t *testing.T) {
 	if cancel.Method != "session/cancel" {
 		t.Fatalf("cancel frame method = %q", cancel.Method)
 	}
-	if shouldClose := controller.NotifyEvent("complete"); shouldClose {
-		t.Fatal("interrupted completion should not close the session")
+	if shouldClose := controller.NotifyEvent("cancelled", 1); shouldClose {
+		t.Fatal("cancelled turn should not close the session")
 	}
 	select {
 	case err := <-interruptResult:
@@ -537,6 +700,102 @@ func TestDevinControllerInterruptedTurnAcceptsReplacementPrompt(t *testing.T) {
 	replacement := readTestRPCFrame(t, reader)
 	if replacement.Method != "session/prompt" || !strings.Contains(string(replacement.Params), "replacement prompt") {
 		t.Fatalf("replacement frame = %#v params %s", replacement, replacement.Params)
+	}
+}
+
+func TestDevinControllerUnsolicitedCancellationAcceptsReplacementPrompt(t *testing.T) {
+	conn, reader, _ := newTestACPPipe(t)
+	controller := newDevinController(conn, "acp-session", 1)
+
+	if err := controller.startInitialPrompt("first prompt"); err != nil {
+		t.Fatalf("start initial prompt: %v", err)
+	}
+	_ = readTestRPCFrame(t, reader)
+
+	if shouldClose := controller.NotifyEvent("cancelled", 1); shouldClose {
+		t.Fatal("cancelled turn should not close the session")
+	}
+	if err := controller.SendMessage(context.Background(), "replacement prompt"); err != nil {
+		t.Fatalf("SendMessage after cancellation: %v", err)
+	}
+	replacement := readTestRPCFrame(t, reader)
+	if replacement.Method != "session/prompt" || !strings.Contains(string(replacement.Params), "replacement prompt") {
+		t.Fatalf("replacement frame = %#v params %s", replacement, replacement.Params)
+	}
+}
+
+func TestDevinControllerTerminalErrorClosesInterruptedSession(t *testing.T) {
+	conn, reader, _ := newTestACPPipe(t)
+	controller := newDevinController(conn, "acp-session", 1)
+
+	if err := controller.startInitialPrompt("first prompt"); err != nil {
+		t.Fatalf("start initial prompt: %v", err)
+	}
+	_ = readTestRPCFrame(t, reader)
+	if shouldClose := controller.NotifyEvent("cancelled", 1); shouldClose {
+		t.Fatal("cancelled turn should not close the session")
+	}
+	if shouldClose := controller.NotifyEvent("terminal_error", 0); !shouldClose {
+		t.Fatal("terminal error should close an interrupted session")
+	}
+}
+
+func TestDevinControllerInterruptWriteFailureIsBounded(t *testing.T) {
+	clientNet, serverNet := net.Pipe()
+	defer serverNet.Close()
+	conn := acp.NewConn(clientNet, clientNet, acp.ConnOptions{WriteTimeout: 30 * time.Millisecond})
+	defer conn.Close()
+	controller := newDevinController(conn, "acp-session", 1)
+	controller.mu.Lock()
+	controller.state = turnActive
+	controller.turnDone = make(chan struct{})
+	controller.mu.Unlock()
+
+	started := time.Now()
+	err := controller.Interrupt(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "write devin cancel") {
+		t.Fatalf("Interrupt error = %v", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("interrupt write took %s", elapsed)
+	}
+}
+
+func TestDevinFinishAgentEscalatesWhenChildStopsReadingStdin(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatalf("locate test executable: %v", err)
+	}
+	cmd := exec.Command(executable)
+	cmd.Env = append(os.Environ(), "NOODLE_TEST_IGNORE_STDIN=1")
+	process, err := StartProcess(cmd)
+	if err != nil {
+		t.Fatalf("start ignoring child: %v", err)
+	}
+	defer process.ForceKill()
+
+	conn := acp.NewConn(process.Stdout(), process.Stdin(), acp.ConnOptions{WriteTimeout: time.Hour})
+	session := &devinSession{
+		process:    process,
+		conn:       conn,
+		controller: newDevinController(conn, "acp-session", 1),
+	}
+
+	finished := make(chan struct{})
+	go func() {
+		session.finishAgent()
+		close(finished)
+	}()
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("finishAgent blocked on session close")
+	}
+
+	select {
+	case <-process.Done():
+	case <-time.After(6 * time.Second):
+		t.Fatal("child was not terminated after it stopped reading stdin")
 	}
 }
 
