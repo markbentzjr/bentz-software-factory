@@ -92,6 +92,9 @@ func (a *ACPAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
 
 	ts := parseTimestamp(parseTimestampField(payload.Injected), parseTimestampField(payload.Timestamp))
 	if len(payload.Error) != 0 && !isACPNull(payload.Error) {
+		if strings.TrimSpace(payload.Method) == "" {
+			return nil, nil
+		}
 		return []CanonicalEvent{{
 			Type:      EventError,
 			Message:   acpRPCErrorMessage(payload.Error),
@@ -349,8 +352,11 @@ func (a *ACPAdapter) acpStateUpdate(update map[string]json.RawMessage, ts time.T
 				stopReason = "error"
 			}
 		}
-		if stopReason == "" || !a.foregroundActive {
+		if !a.foregroundActive {
 			return nil
+		}
+		if stopReason == "" {
+			stopReason = "end_turn"
 		}
 		return a.acpCompletionEvents(stopReason, update, ts)
 	case "error", "failed", "failure":

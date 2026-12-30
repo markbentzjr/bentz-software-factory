@@ -155,6 +155,17 @@ func TestACPAdapterV2StateCompletionAndCostDiffing(t *testing.T) {
 	assertACPTypeMessage(t, events, 0, EventResult, "turn complete")
 }
 
+func TestACPAdapterBareIdleCompletesActiveTurn(t *testing.T) {
+	adapter := NewACPAdapter()
+	parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","id":10,"result":{"messageId":"message-1"}}`)
+
+	events := parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-1","update":{"sessionUpdate":"state_update","state":"idle"}}}`)
+	if len(events) != 2 {
+		t.Fatalf("bare idle event count = %d, want init plus result: %#v", len(events), events)
+	}
+	assertACPTypeMessage(t, events, 1, EventResult, "turn complete")
+}
+
 func TestACPAdapterV1StopReasonVariants(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -361,10 +372,9 @@ func TestACPAdapterRPCErrorUnknownAndMalformedLines(t *testing.T) {
 	adapter := NewACPAdapter()
 
 	events := parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","id":9,"error":{"code":-32603,"message":"backend unavailable"}}`)
-	if len(events) != 1 {
-		t.Fatalf("RPC error event count = %d, want 1", len(events))
+	if len(events) != 0 {
+		t.Fatalf("client-RPC response error emitted canonical events: %#v", events)
 	}
-	assertACPTypeMessage(t, events, 0, EventError, "backend unavailable")
 
 	for _, line := range []string{
 		`{"jsonrpc":"2.0","method":"_cognition.ai/unknown","params":{"x":1}}`,
