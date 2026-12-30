@@ -6,6 +6,9 @@ model = "swe-2-1-medium"
 [skills]
 paths = [".agents/skills"]
 
+[server]
+port = 8771
+
 [agents.claude]
 path = "~/.claude"
 args = ["--dangerously-skip-permissions", "--verbose"]
