@@ -267,6 +267,34 @@ func TestACPAdapterCompletionEventsCarryTurnSequence(t *testing.T) {
 	}
 }
 
+func TestACPAdapterImmediateRPCCompletionsAreNotCollapsed(t *testing.T) {
+	adapter := NewACPAdapter()
+	events := parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","id":10,"result":{"stopReason":"end_turn"}}`)
+	if len(events) != 1 || events[0].Type != EventResult || events[0].TurnSequence != 1 {
+		t.Fatalf("first immediate completion = %#v, want turn 1 result", events)
+	}
+	events = parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","id":11,"result":{"stopReason":"end_turn"}}`)
+	if len(events) != 1 || events[0].Type != EventResult || events[0].TurnSequence != 2 {
+		t.Fatalf("second immediate completion = %#v, want turn 2 result", events)
+	}
+	events = parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","id":11,"result":{"stopReason":"end_turn"}}`)
+	if len(events) != 0 {
+		t.Fatalf("replayed RPC completion emitted duplicate events: %#v", events)
+	}
+}
+
+func TestACPAdapterImmediateRPCCancellationsAreNotCollapsed(t *testing.T) {
+	adapter := NewACPAdapter()
+	events := parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","id":10,"result":{"stopReason":"cancelled"}}`)
+	if len(events) != 1 || events[0].Type != EventCancelled || events[0].TurnSequence != 1 {
+		t.Fatalf("first immediate cancellation = %#v, want turn 1 cancellation", events)
+	}
+	events = parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","id":11,"result":{"stopReason":"cancelled"}}`)
+	if len(events) != 1 || events[0].Type != EventCancelled || events[0].TurnSequence != 2 {
+		t.Fatalf("second immediate cancellation = %#v, want turn 2 cancellation", events)
+	}
+}
+
 func TestACPAdapterTerminalErrorAfterCancellationIsNotSuppressed(t *testing.T) {
 	adapter := NewACPAdapter()
 	parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","id":1,"result":{"messageId":"message-1"}}`)
@@ -286,13 +314,13 @@ func TestACPAdapterTerminalErrorAfterCancellationIsNotSuppressed(t *testing.T) {
 }
 
 func TestACPAdapterTerminalStateUpdatesWithoutForegroundActivity(t *testing.T) {
-	t.Run("idle completes", func(t *testing.T) {
+	t.Run("idle without an active turn is ignored", func(t *testing.T) {
 		adapter := NewACPAdapter()
 		events := parseACPTestLine(t, adapter, `{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}}}`)
-		if len(events) != 2 {
-			t.Fatalf("idle event count = %d, want init plus result: %#v", len(events), events)
+		if len(events) != 1 {
+			t.Fatalf("idle event count = %d, want init only: %#v", len(events), events)
 		}
-		assertACPTypeMessage(t, events, 1, EventResult, "turn complete")
+		assertACPTypeMessage(t, events, 0, EventInit, "devin session started")
 	})
 
 	t.Run("error fails terminally", func(t *testing.T) {

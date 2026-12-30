@@ -1,6 +1,8 @@
 package parse
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"math"
 	"strconv"
@@ -17,7 +19,9 @@ type ACPAdapter struct {
 	initEmitted      bool
 	foregroundActive bool
 	running          bool
-	completionKey    string
+	terminalEmitted  bool
+	terminalFromRPC  bool
+	completionSeen   map[string]bool
 	turnSequence     int
 
 	tools     map[string]*acpToolState
@@ -34,6 +38,7 @@ type ACPAdapter struct {
 
 type acpLine struct {
 	JSONRPC   string          `json:"jsonrpc"`
+	ID        json.RawMessage `json:"id"`
 	Method    string          `json:"method"`
 	Params    json.RawMessage `json:"params"`
 	Result    json.RawMessage `json:"result"`
@@ -78,6 +83,9 @@ func (a *ACPAdapter) ensureState() {
 	if a.finalSeen == nil {
 		a.finalSeen = map[string]bool{}
 	}
+	if a.completionSeen == nil {
+		a.completionSeen = map[string]bool{}
+	}
 }
 
 // Parse converts one ACP JSON-RPC object into canonical events. Unknown ACP
@@ -102,7 +110,7 @@ func (a *ACPAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
 		}}, nil
 	}
 	if len(payload.Result) != 0 && !isACPNull(payload.Result) {
-		return a.parseACPResult(payload.Result, ts), nil
+		return a.parseACPResult(payload.Result, payload.ID, ts), nil
 	}
 
 	switch strings.TrimSpace(payload.Method) {
@@ -115,7 +123,7 @@ func (a *ACPAdapter) Parse(line []byte) ([]CanonicalEvent, error) {
 	}
 }
 
-func (a *ACPAdapter) parseACPResult(raw json.RawMessage, ts time.Time) []CanonicalEvent {
+func (a *ACPAdapter) parseACPResult(raw json.RawMessage, id json.RawMessage, ts time.Time) []CanonicalEvent {
 	result, ok := acpObject(raw)
 	if !ok {
 		return nil
@@ -130,7 +138,8 @@ func (a *ACPAdapter) parseACPResult(raw json.RawMessage, ts time.Time) []Canonic
 
 	stopReason := acpString(result, "stopReason", "stop_reason")
 	if stopReason != "" {
-		events = append(events, a.acpCompletionEvents(stopReason, result, ts)...)
+		identity := acpCompletionIdentity("rpc-result", id, raw)
+		events = append(events, a.acpCompletionEvents(stopReason, result, ts, identity, false, true)...)
 		return events
 	}
 
@@ -185,7 +194,8 @@ func (a *ACPAdapter) parseACPSessionUpdate(rawParams json.RawMessage, ts time.Ti
 	case "usage_update":
 		a.observeACPUsage(update)
 	case "state_update":
-		events = append(events, a.acpStateUpdate(update, ts)...)
+		identity := acpCompletionIdentity("state-update", rawParams)
+		events = append(events, a.acpStateUpdate(update, ts, identity)...)
 	case "notice", "notification", "session_notice", "compaction", "compacted", "context_compaction", "context_compacted":
 		if event, ok := acpNoticeEvent(kind, updateRaw, ts); ok {
 			events = append(events, event)
@@ -214,7 +224,9 @@ func (a *ACPAdapter) startACPTurn() {
 	}
 	a.foregroundActive = true
 	a.running = false
-	a.completionKey = ""
+	a.terminalEmitted = false
+	a.terminalFromRPC = false
+	a.completionSeen = map[string]bool{}
 	a.chunkText = map[string]string{}
 }
 
@@ -328,7 +340,7 @@ func acpNoticeEvent(kind string, updateRaw json.RawMessage, ts time.Time) (Canon
 	}, true
 }
 
-func (a *ACPAdapter) acpStateUpdate(update map[string]json.RawMessage, ts time.Time) []CanonicalEvent {
+func (a *ACPAdapter) acpStateUpdate(update map[string]json.RawMessage, ts time.Time, identity string) []CanonicalEvent {
 	state := stringx.Normalize(extractACPState(update))
 	switch state {
 	case "running":
@@ -355,26 +367,32 @@ func (a *ACPAdapter) acpStateUpdate(update map[string]json.RawMessage, ts time.T
 		if stopReason == "" {
 			stopReason = "end_turn"
 		}
-		return a.acpCompletionEvents(stopReason, update, ts)
+		return a.acpCompletionEvents(stopReason, update, ts, identity, true, false)
 	case "error", "failed", "failure":
-		return a.acpCompletionEvents("error", update, ts)
+		return a.acpCompletionEvents("error", update, ts, identity, true, false)
 	default:
 		return nil
 	}
 }
 
-func (a *ACPAdapter) acpCompletionEvents(stopReason string, source map[string]json.RawMessage, ts time.Time) []CanonicalEvent {
+func (a *ACPAdapter) acpCompletionEvents(stopReason string, source map[string]json.RawMessage, ts time.Time, identity string, requireActiveTurn bool, fromRPCResult bool) []CanonicalEvent {
 	classification := classifyACPStopReason(stopReason)
-	key := classification
-	if classification == "error" {
-		key += "\x00" + acpTurnErrorMessage(stopReason, source)
+	if a.completionSeen[identity] {
+		return nil
 	}
-	if a.completionKey != "" {
-		if classification != "error" || a.completionKey == key {
+	if classification != "error" {
+		if requireActiveTurn && !a.foregroundActive {
+			return nil
+		}
+		if a.terminalEmitted && (!fromRPCResult || !a.terminalFromRPC) {
 			return nil
 		}
 	}
-	a.completionKey = key
+	a.completionSeen[identity] = true
+	if classification != "error" {
+		a.terminalEmitted = true
+		a.terminalFromRPC = fromRPCResult
+	}
 	turnSequence := uint64(a.turnSequence)
 	a.finishACPTurn()
 
@@ -417,7 +435,18 @@ func (a *ACPAdapter) parseACPAgentStopped(rawParams json.RawMessage, ts time.Tim
 	if !terminal {
 		return nil
 	}
-	return a.acpCompletionEvents(stopReason, params, ts)
+	identity := acpCompletionIdentity("agent-stopped", rawParams)
+	return a.acpCompletionEvents(stopReason, params, ts, identity, false, false)
+}
+
+func acpCompletionIdentity(kind string, parts ...json.RawMessage) string {
+	hash := sha256.New()
+	hash.Write([]byte(kind))
+	for _, part := range parts {
+		hash.Write([]byte{0})
+		hash.Write(part)
+	}
+	return kind + ":" + hex.EncodeToString(hash.Sum(nil))
 }
 
 func (a *ACPAdapter) acpToolUpdate(update map[string]json.RawMessage, ts time.Time) []CanonicalEvent {
