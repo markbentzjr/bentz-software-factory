@@ -100,7 +100,7 @@ Write instructions for what the agent should do when dispatched. The body should
 
 ## Orders Schema
 
-Run `noodle schema orders` for the canonical schema. Key structure:
+Run `noodle schema orders` for the canonical schema. `orders-next.json` uses a compact wire format with strict unknown-field validation. Key structure:
 
 ```json
 {
@@ -109,14 +109,11 @@ Run `noodle schema orders` for the canonical schema. Key structure:
     "title": "brief description",
     "plan": ["linked plan paths"],
     "rationale": "why scheduled, citing a principle",
-    "status": "active",
     "stages": [{
-      "task_key": "execute",
-      "skill": "execute",
-      "provider": "codex",
+      "do": "execute",
+      "with": "codex",
       "model": "gpt-5.4",
       "runtime": "sprites",
-      "status": "pending",
       "prompt": "full task prompt",
       "extra_prompt": "supplemental approach instructions (~1000 chars max)"
     }]
@@ -124,36 +121,46 @@ Run `noodle schema orders` for the canonical schema. Key structure:
 }
 ```
 
+Compact field mapping when the loop promotes orders:
+
+- `do` is the task key. It must match a `task_types[].key` from mise, unless the stage omits `do` and supplies a `prompt` for ad-hoc work.
+- `with` is the provider. Omit it to use routing defaults.
+- The loop expands `do` into the internal task key and skill fields, maps `with` to the internal provider field, and initializes lifecycle state. Do not write those internal fields in `orders-next.json`; the strict parser rejects unknown fields.
+
+Top-level `action_needed` is an optional array of backlog item IDs skipped pending user action.
+
 ### Stage Composition
+
+These are stage-array excerpts, not complete orders files:
 
 **Sequential pipeline** — most common, stages run one at a time:
 ```json
 [
-  {"task_key": "execute", "provider": "codex", "runtime": "sprites", ...},
-  {"task_key": "quality", "provider": "claude", "runtime": "process", ...},
-  {"task_key": "reflect", "provider": "claude", "runtime": "process", ...}
+  {"do": "execute", "with": "codex", "runtime": "sprites"},
+  {"do": "quality", "with": "claude", "runtime": "process"},
+  {"do": "reflect", "with": "claude", "runtime": "process"}
 ]
 ```
 
 **Prepended stage** — add before execute when preconditions apply:
 ```json
 [
-  {"task_key": "debate", "provider": "claude", ...},
-  {"task_key": "execute", "provider": "codex", ...}
+  {"do": "debate", "with": "claude"},
+  {"do": "execute", "with": "codex"}
 ]
 ```
 
 **Single-stage standalone** — for periodic/event-driven tasks:
 ```json
-[{"task_key": "meditate", "provider": "claude", "runtime": "process", ...}]
+[{"do": "meditate", "with": "claude", "runtime": "process"}]
 ```
 
 **Parallel groups** — stages in the same `group` run concurrently:
 ```json
 [
-  {"task_key": "lint", "group": 1, ...},
-  {"task_key": "test", "group": 1, ...},
-  {"task_key": "deploy", "group": 2, ...}
+  {"do": "lint", "group": 1},
+  {"do": "test", "group": 1},
+  {"do": "deploy", "group": 2}
 ]
 ```
 
@@ -169,32 +176,25 @@ Run `noodle schema orders` for the canonical schema. Key structure:
       "title": "implement work orders redesign",
       "plan": ["plans/49-work-orders-redesign/overview"],
       "rationale": "foundation-before-feature: core infra needed by all other work",
-      "status": "active",
       "stages": [
         {
-          "task_key": "execute",
-          "skill": "execute",
-          "provider": "codex",
+          "do": "execute",
+          "with": "codex",
           "model": "gpt-5.4",
           "runtime": "sprites",
-          "status": "pending",
           "extra_prompt": "Phase 2 of the work orders redesign. Read brain/plans/49-work-orders-redesign/phase-2.md for the full brief. Phase 1 (schema types) is complete."
         },
         {
-          "task_key": "quality",
-          "skill": "quality",
-          "provider": "claude",
+          "do": "quality",
+          "with": "claude",
           "model": "claude-opus-4-6",
-          "runtime": "process",
-          "status": "pending"
+          "runtime": "process"
         },
         {
-          "task_key": "reflect",
-          "skill": "reflect",
-          "provider": "claude",
+          "do": "reflect",
+          "with": "claude",
           "model": "claude-opus-4-6",
-          "runtime": "process",
-          "status": "pending"
+          "runtime": "process"
         }
       ]
     }
@@ -211,24 +211,19 @@ Run `noodle schema orders` for the canonical schema. Key structure:
       "id": "73",
       "title": "fix login timeout on slow connections",
       "rationale": "high-priority bug, straightforward fix",
-      "status": "active",
       "stages": [
         {
-          "task_key": "execute",
-          "skill": "execute",
-          "provider": "codex",
+          "do": "execute",
+          "with": "codex",
           "model": "gpt-5.4",
           "runtime": "process",
-          "prompt": "Fix the login timeout bug. The HTTP client in auth/client.go uses a 5s timeout which is too short for users on slow connections. Increase to 30s and add a configurable timeout option.",
-          "status": "pending"
+          "prompt": "Fix the login timeout bug. The HTTP client in auth/client.go uses a 5s timeout which is too short for users on slow connections. Increase to 30s and add a configurable timeout option."
         },
         {
-          "task_key": "quality",
-          "skill": "quality",
-          "provider": "claude",
+          "do": "quality",
+          "with": "claude",
           "model": "claude-opus-4-6",
-          "runtime": "process",
-          "status": "pending"
+          "runtime": "process"
         }
       ]
     }
@@ -245,15 +240,12 @@ Run `noodle schema orders` for the canonical schema. Key structure:
       "id": "81",
       "title": "add real-time collaboration",
       "rationale": "complex feature, needs plan before implementation",
-      "status": "active",
       "stages": [
         {
-          "task_key": "execute",
-          "skill": "execute",
-          "provider": "claude",
+          "do": "execute",
+          "with": "claude",
           "model": "claude-opus-4-6",
           "runtime": "process",
-          "status": "pending",
           "extra_prompt": "This item needs a plan before implementation. Use /plan to break it down into phases, then execute the first phase."
         }
       ]
@@ -271,24 +263,19 @@ Run `noodle schema orders` for the canonical schema. Key structure:
       "id": "infra-event-system",
       "title": "shared event types used by subagent-tracking and diffs-integration",
       "rationale": "foundation-before-feature: both plan 84 and plan 86 depend on shared event types",
-      "status": "active",
       "stages": [
         {
-          "task_key": "execute",
-          "skill": "execute",
-          "provider": "codex",
+          "do": "execute",
+          "with": "codex",
           "model": "gpt-5.4",
           "runtime": "sprites",
-          "status": "pending",
           "extra_prompt": "Create shared event types in internal/event/ that both subagent-tracking and diffs-integration will consume. Keep scope narrow — only the shared interfaces, not plan-specific logic."
         },
         {
-          "task_key": "quality",
-          "skill": "quality",
-          "provider": "claude",
+          "do": "quality",
+          "with": "claude",
           "model": "claude-opus-4-6",
-          "runtime": "process",
-          "status": "pending"
+          "runtime": "process"
         }
       ]
     }
@@ -305,15 +292,12 @@ Run `noodle schema orders` for the canonical schema. Key structure:
       "id": "meditate-1",
       "title": "audit brain vault after recent reflects",
       "rationale": "3 reflects accumulated, time to consolidate",
-      "status": "active",
       "stages": [
         {
-          "task_key": "meditate",
-          "skill": "meditate",
-          "provider": "claude",
+          "do": "meditate",
+          "with": "claude",
           "model": "claude-opus-4-6",
-          "runtime": "process",
-          "status": "pending"
+          "runtime": "process"
         }
       ]
     }
@@ -331,35 +315,28 @@ Run `noodle schema orders` for the canonical schema. Key structure:
       "title": "implement independent API endpoints",
       "plan": ["plans/92-api-endpoints/overview"],
       "rationale": "phases 2a and 2b are independent and can run concurrently",
-      "status": "active",
       "stages": [
         {
-          "task_key": "execute",
-          "skill": "execute",
-          "provider": "codex",
+          "do": "execute",
+          "with": "codex",
           "model": "gpt-5.4",
           "runtime": "sprites",
-          "status": "pending",
           "group": 0,
           "extra_prompt": "Phase 2a: implement /users endpoint. See plans/92-api-endpoints/phase-2a.md."
         },
         {
-          "task_key": "execute",
-          "skill": "execute",
-          "provider": "codex",
+          "do": "execute",
+          "with": "codex",
           "model": "gpt-5.4",
           "runtime": "sprites",
-          "status": "pending",
           "group": 0,
           "extra_prompt": "Phase 2b: implement /projects endpoint. See plans/92-api-endpoints/phase-2b.md."
         },
         {
-          "task_key": "quality",
-          "skill": "quality",
-          "provider": "claude",
+          "do": "quality",
+          "with": "claude",
           "model": "claude-opus-4-6",
           "runtime": "process",
-          "status": "pending",
           "group": 1
         }
       ]

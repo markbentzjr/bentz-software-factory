@@ -12,12 +12,12 @@ provider = "claude"
 model = "claude-opus-4-6"
 ```
 
-Every stage inherits this unless the stage explicitly sets `provider` and `model` in `orders.json`.
+Every stage inherits this unless the scheduler explicitly sets `with` and `model` in the compact `orders-next.json` wire format. During promotion, `with` maps to the stage's internal provider field.
 This is the only runtime routing override path today.
 
 ## Stage-level override
 
-The scheduler can set `provider` and `model` directly per stage:
+The scheduler can set `with` and `model` directly per stage:
 
 ```json
 {
@@ -27,21 +27,18 @@ The scheduler can set `provider` and `model` directly per stage:
       "title": "Refactor utils to use new date library",
       "stages": [
         {
-          "skill": "execute",
-          "status": "pending",
-          "provider": "codex",
+          "do": "execute",
+          "with": "codex",
           "model": "gpt-5.4"
         },
         {
-          "skill": "test",
-          "status": "pending",
-          "provider": "claude",
+          "do": "test",
+          "with": "claude",
           "model": "claude-sonnet-4-6"
         },
         {
-          "skill": "review",
-          "status": "pending",
-          "provider": "claude",
+          "do": "review",
+          "with": "claude",
           "model": "claude-opus-4-6",
           "prompt": "Review the refactor for correctness and edge cases"
         }

@@ -8,7 +8,7 @@ The smallest working Noodle project. Two skills, a backlog, and a config file. T
 .noodle.toml
 .agents/skills/schedule/SKILL.md
 .agents/skills/execute/SKILL.md
-brain/todos.md
+todos.md
 ```
 
 Four files. That's it.
@@ -44,7 +44,7 @@ schedule: "When orders are empty or after backlog changes"
 
 # Schedule
 
-Read `brain/todos.md` for backlog items. Write `.noodle/orders-next.json`
+Read `todos.md` for backlog items. Write `.noodle/orders-next.json`
 with orders for each unchecked item.
 
 Each order has a single execute stage:
@@ -56,9 +56,8 @@ Each order has a single execute stage:
       "id": "todo-1",
       "title": "Add a hello-world CLI command",
       "rationale": "First backlog item, straightforward addition",
-      "status": "active",
       "stages": [
-        { "skill": "execute", "status": "pending" }
+        { "do": "execute" }
       ]
     }
   ]
@@ -98,7 +97,7 @@ The execute skill is the workhorse. It gets a task, makes changes, verifies them
 
 ## The backlog
 
-`brain/todos.md`:
+`todos.md`:
 
 ```markdown
 # Todos
@@ -122,7 +121,7 @@ noodle start
 Here's what happens:
 
 1. Noodle reads `.noodle.toml` and discovers the two skills.
-2. The scheduler runs first. It reads `brain/todos.md`, finds two unchecked items, and writes orders to `.noodle/orders-next.json`.
+2. The scheduler runs first. It reads `todos.md`, finds two unchecked items, and writes orders to `.noodle/orders-next.json`.
 3. Noodle picks up the first order and spawns an agent as a child process with its own worktree.
 4. The agent runs the execute skill: reads the task, implements it, runs any checks, and commits.
 5. The completed worktree merges back to the main branch.

@@ -37,15 +37,19 @@ An order is a unit of work with one or more stages. The scheduling agent writes 
 
 ```json
 {
-  "id": "order-abc",
-  "title": "Fix login timeout bug",
-  "rationale": "High-priority backlog item, affects production",
-  "stages": [
+  "orders": [
     {
-      "do": "execute",
-      "prompt": "Fix the login timeout bug described in issue #42",
-      "with": "claude",
-      "model": "claude-opus-4-6"
+      "id": "order-abc",
+      "title": "Fix login timeout bug",
+      "rationale": "High-priority backlog item, affects production",
+      "stages": [
+        {
+          "do": "execute",
+          "prompt": "Fix the login timeout bug described in issue #42",
+          "with": "claude",
+          "model": "claude-opus-4-6"
+        }
+      ]
     }
   ]
 }
@@ -69,15 +73,17 @@ A stage is a single step within an order.
 | `prompt`       | Instructions for the agent                      |
 | `with`         | Agent provider for this stage                   |
 | `model`        | Model to use                                    |
-| `runtime`      | Where to run: `process`, `sprites`, or `devin`   |
+| `runtime`      | Where to run (for example `process`, `sprites`, or `devin`) |
 | `group`        | Parallel execution group number                 |
 | `extra_prompt` | Supplemental instructions for the cook          |
 
 The loop manages stage lifecycle transitions automatically (pending, active, merging, completed, failed, cancelled). The scheduler does not write status fields.
 
+`orders-next.json` is parsed strictly: unknown fields are rejected. In the compact wire format, `do` is the task key and `with` is the provider. During promotion the loop expands `do` into its internal task-key and skill fields, maps `with` to the internal provider field, and initializes lifecycle state. A stage may omit `do` only when it supplies a `prompt` for ad-hoc work.
+
 ### Composition and Concurrency
 
-Stages run sequentially by default. The first stage finishes before the second starts. This is how you build pipelines: one stage's output feeds the next.
+Stages run sequentially by default. The first stage finishes before the second starts. This is how you build pipelines: one stage's output feeds the next. The JSON below is a stage-array excerpt, not a complete orders file.
 
 ```json
 {

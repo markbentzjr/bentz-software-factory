@@ -39,7 +39,7 @@ pnpm install
 pnpm build
 ```
 
-This produces `./bin/noodle`. Place it on PATH (or note its absolute path for the steps below).
+This produces `bin/noodle` (`bin/noodle.exe` on Windows). Place it on PATH (or note its absolute path for the steps below).
 
 Verify: `noodle --version` prints a version string.
 
@@ -132,7 +132,7 @@ https://raw.githubusercontent.com/markbentzjr/noodle/main/defaults/adapters/back
 https://raw.githubusercontent.com/markbentzjr/noodle/main/defaults/adapters/backlog-edit
 ```
 
-Create `adapters/` and write each file there. Make them executable (`chmod +x`).
+Create `adapters/` and write each file there. Make them executable (`chmod +x`) on Unix. The default adapter scripts are POSIX shell scripts run through `sh -c`; on Windows, `sh` from Git Bash must be on PATH.
 
 Minimal config. The user can expand it later. See [the configuration reference](https://markbentzjr.github.io/noodle/reference/configuration) for all options.
 
@@ -151,7 +151,7 @@ Grep `.gitignore` for `.noodle/`. If absent (or `.gitignore` doesn't exist), app
 
 **Skip if:** `.agents/skills/schedule/SKILL.md` AND `.agents/skills/execute/SKILL.md` both exist.
 
-Start by understanding how your human works. Read the conversation history in `~/.claude/` and `~/.codex/` for this project. Look at what commands they run, how they test, how they review code, what they ask agents to do repeatedly. This is the ground truth for what the skills should encode. Existing code, CI config, and test commands fill in the rest.
+Start by understanding how your human works. Read the conversation history in `~/.claude/` and `~/.codex/` for this project. If Devin CLI/Desktop is in use, also inspect Devin CLI conversation/config under `%APPDATA%\devin` (Windows) or `~/.config/devin` (Unix). Look at what commands they run, how they test, how they review code, what they ask agents to do repeatedly. This is the ground truth for what the skills should encode. Existing code, CI config, and test commands fill in the rest.
 
 Then browse `https://github.com/markbentzjr/noodle/tree/main/.agents/skills/` for patterns. Use Noodle's own schedule and execute skills as starting points, but adapt them to this project. Don't copy. The noodle skill's reference docs (from step 2) cover the orders schema and CLI details.
 

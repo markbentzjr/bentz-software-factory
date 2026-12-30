@@ -77,6 +77,8 @@ max_concurrent = 2
 | sprites   | Parallel throughput, CI/CD, scaling out |                       50 |
 | devin     | Devin Cloud sessions (experimental)     |                        2 |
 
+`cursor` is also accepted in runtime configuration, but this guide focuses on `process`, `sprites`, and `devin`.
+
 ## Configuration
 
 Set the project-wide default runtime:
@@ -90,12 +92,16 @@ The scheduling agent can override this per stage by setting the `runtime` field 
 
 ```json
 {
-  "stages": [
+  "orders": [
     {
-      "task_key": "execute",
-      "prompt": "Implement the new auth flow",
-      "runtime": "sprites",
-      "status": "pending"
+      "id": "auth-flow",
+      "stages": [
+        {
+          "do": "execute",
+          "prompt": "Implement the new auth flow",
+          "runtime": "sprites"
+        }
+      ]
     }
   ]
 }
