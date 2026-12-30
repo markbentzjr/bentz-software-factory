@@ -8,12 +8,72 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/markbentzjr/noodle/acp"
+	"github.com/markbentzjr/noodle/parse"
 )
+
+func TestMain(m *testing.M) {
+	if os.Getenv("NOODLE_TEST_DEVIN_ACP") == "1" {
+		os.Exit(runFakeDevinACPServer())
+	}
+	os.Exit(m.Run())
+}
+
+func runFakeDevinACPServer() int {
+	reader := bufio.NewReader(os.Stdin)
+	writer := bufio.NewWriter(os.Stdout)
+	writeFrame := func(frame string) bool {
+		if _, err := writer.WriteString(frame + "\n"); err != nil {
+			return false
+		}
+		return writer.Flush() == nil
+	}
+
+	for {
+		line, err := reader.ReadBytes('\n')
+		if err != nil {
+			return 0
+		}
+		var frame testRPCFrame
+		if err := json.Unmarshal(bytes.TrimSpace(line), &frame); err != nil || len(frame.ID) == 0 {
+			continue
+		}
+		id := string(frame.ID)
+		switch frame.Method {
+		case "initialize":
+			if !writeFrame(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"systemPrompt":true},"agentInfo":{"name":"fake-devin","version":"test"}}}`, id)) {
+				return 1
+			}
+		case "session/new":
+			if !writeFrame(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"fake-acp-session"}}`, id)) {
+				return 1
+			}
+		case "session/set_config_option":
+			if !writeFrame(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)) {
+				return 1
+			}
+		case "session/prompt":
+			if !writeFrame(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`, id)) {
+				return 1
+			}
+		case "session/close":
+			if !writeFrame(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{}}`, id)) {
+				return 1
+			}
+			return 0
+		default:
+			if !writeFrame(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"method not found"}}`, id)) {
+				return 1
+			}
+		}
+	}
+}
 
 type testRPCFrame struct {
 	ID     json.RawMessage `json:"id"`
@@ -477,5 +537,85 @@ func TestDevinControllerInterruptedTurnAcceptsReplacementPrompt(t *testing.T) {
 	replacement := readTestRPCFrame(t, reader)
 	if replacement.Method != "session/prompt" || !strings.Contains(string(replacement.Params), "replacement prompt") {
 		t.Fatalf("replacement frame = %#v params %s", replacement, replacement.Params)
+	}
+}
+
+func installFakeDevinACPBinary(t *testing.T) string {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatalf("locate test executable: %v", err)
+	}
+	payload, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatalf("read test executable: %v", err)
+	}
+	name := "devin"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, payload, 0o755); err != nil {
+		t.Fatalf("install fake devin binary: %v", err)
+	}
+	return dir
+}
+
+func TestDevinACPDispatchHandshakeEndToEnd(t *testing.T) {
+	t.Setenv("NOODLE_TEST_DEVIN_ACP", "1")
+	worktreePath := setupLinkedDevinCloudWorktree(t)
+	runtimeDir := filepath.Join(t.TempDir(), ".noodle")
+	dispatcher := NewProcessDispatcher(ProcessDispatcherConfig{
+		ProjectDir:  worktreePath,
+		RuntimeDir:  runtimeDir,
+		RuntimeKind: "process",
+		ProviderConfigs: ProviderConfigs{
+			Devin: ProviderConfig{Path: installFakeDevinACPBinary(t)},
+		},
+	})
+
+	session, err := dispatcher.Dispatch(context.Background(), DispatchRequest{
+		Name:         "devin-acp-test",
+		Prompt:       "Reply with a completion.",
+		Provider:     "devin",
+		Model:        "swe-2-1-medium",
+		WorktreePath: worktreePath,
+		Title:        "Devin ACP test",
+		Runtime:      "process",
+	})
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+
+	select {
+	case <-session.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("devin ACP session did not finish")
+	}
+	if outcome := session.Outcome(); outcome.Status != StatusCompleted {
+		t.Fatalf("outcome = %#v, want completed", outcome)
+	}
+
+	payload, err := os.ReadFile(filepath.Join(runtimeDir, "sessions", session.ID(), "canonical.ndjson"))
+	if err != nil {
+		t.Fatalf("read canonical events: %v", err)
+	}
+	seenInit := false
+	seenResult := false
+	for _, line := range strings.Split(string(payload), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var canonical parse.CanonicalEvent
+		if err := json.Unmarshal([]byte(line), &canonical); err != nil {
+			t.Fatalf("parse canonical line %q: %v", line, err)
+		}
+		seenInit = seenInit || canonical.Type == parse.EventInit
+		seenResult = seenResult || canonical.Type == parse.EventResult
+	}
+	if !seenInit || !seenResult {
+		t.Fatalf("canonical events missing init/result: %s", payload)
 	}
 }
