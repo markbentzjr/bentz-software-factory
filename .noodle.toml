@@ -1,6 +1,6 @@
 [routing.defaults]
-provider = "claude"
-model = "claude-opus-4-6"
+provider = "devin"
+model = "swe-2-1-medium"
 
 # Tag-specific routing overrides. Example:
 # [routing.tags.urgent]
@@ -17,6 +17,12 @@ args = ["--dangerously-skip-permissions", "--verbose"]
 [agents.codex]
 path = "~/.codex"
 
+[agents.devin]
+# Resolved from PATH by default. Set path to the directory containing devin.exe
+# only if the CLI is not on PATH.
+path = ""
+args = []
+
 [adapters.backlog]
 skill = "todo"
 
@@ -27,7 +33,7 @@ done = "go run adapters/main.go backlog-done"
 edit = "go run adapters/main.go backlog-edit"
 
 [runtime]
-# "process" | "sprites"
+# "process" | "sprites" | "cursor" | "devin"
 default = "process"
 
 [runtime.sprites]
@@ -40,3 +46,10 @@ sprite_name = "noodle-dev"
 # api_key_env = "CURSOR_API_KEY"
 # base_url = ""
 # repository = ""
+
+# Devin Cloud runtime. Requires a Devin API token in DEVIN_API_TOKEN.
+# [runtime.devin]
+# org_id = ""
+# repository = "owner/repo"
+# token_env = "DEVIN_API_TOKEN"
+# max_concurrent = 2
