@@ -2,10 +2,6 @@
 provider = "devin"
 model = "swe-2-1-medium"
 
-# Tag-specific routing overrides. Example:
-# [routing.tags.urgent]
-# provider = "claude"
-# model = "claude-opus-4-6"
 
 [skills]
 paths = [".agents/skills"]
