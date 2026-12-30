@@ -37,6 +37,16 @@ var (
 			CapHeartbeat:  false,
 		},
 	}
+
+	DevinCaps = RuntimeCapabilities{
+		Name: "devin",
+		Caps: map[Capability]bool{
+			CapSteerable:  true,
+			CapPolling:    true,
+			CapRemoteSync: true,
+			CapHeartbeat:  false,
+		},
+	}
 )
 
 // RuntimeRegistry maps runtime names to their capabilities.
@@ -53,6 +63,7 @@ func NewRegistry() *RuntimeRegistry {
 	r.runtimes[ProcessCaps.Name] = ProcessCaps
 	r.runtimes[SpritesCaps.Name] = SpritesCaps
 	r.runtimes[CursorCaps.Name] = CursorCaps
+	r.runtimes[DevinCaps.Name] = DevinCaps
 	return r
 }
 

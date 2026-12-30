@@ -59,6 +59,9 @@ func defaultDependencies(projectDir, runtimeDir, noodleBin string, cfg config.Co
 			runtimes["sprites"] = r
 		}
 	}
+	if runtimeEnabled(cfg.AvailableRuntimes(), "devin") {
+		logger.Warn("devin runtime configured but dispatcher is not implemented")
+	}
 
 	wtApp, _ := worktree.NewApp()
 	var wt WorktreeManager

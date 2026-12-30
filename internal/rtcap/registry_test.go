@@ -37,6 +37,23 @@ func TestRegistryGet(t *testing.T) {
 	if caps.Has(CapSteerable) {
 		t.Error("cursor should not be steerable")
 	}
+
+	caps, ok = reg.Get("devin")
+	if !ok {
+		t.Fatal("devin runtime not found in registry")
+	}
+	if !caps.Has(CapSteerable) {
+		t.Error("devin should be steerable")
+	}
+	if !caps.Has(CapPolling) {
+		t.Error("devin should need polling")
+	}
+	if !caps.Has(CapRemoteSync) {
+		t.Error("devin should need remote sync")
+	}
+	if caps.Has(CapHeartbeat) {
+		t.Error("devin should not need heartbeat")
+	}
 }
 
 func TestRegistryGetNormalizesName(t *testing.T) {

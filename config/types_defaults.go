@@ -62,9 +62,11 @@ type RuntimeConfig struct {
 	Process ProcessConfig `toml:"process"`
 	Sprites SpritesConfig `toml:"sprites"`
 	Cursor  CursorConfig  `toml:"cursor"`
+	Devin   DevinConfig   `toml:"devin"`
 
 	spritesDefined bool
 	cursorDefined  bool
+	devinDefined   bool
 }
 
 // MaxConcurrentFor returns the per-runtime concurrency cap for a given runtime name.
@@ -77,6 +79,8 @@ func (c RuntimeConfig) MaxConcurrentFor(name string) int {
 		return c.Sprites.MaxConcurrent
 	case "cursor":
 		return c.Cursor.MaxConcurrent
+	case "devin":
+		return c.Devin.MaxConcurrent
 	default:
 		return 0
 	}
@@ -98,6 +102,16 @@ type CursorConfig struct {
 	APIKeyEnv     string `toml:"api_key_env"`
 	BaseURL       string `toml:"base_url"`
 	Repository    string `toml:"repository"`
+	MaxConcurrent int    `toml:"max_concurrent"`
+}
+
+// DevinConfig configures the Devin Cloud runtime. DevinVersion is a cloud
+// product version, not a local model slug.
+type DevinConfig struct {
+	OrgID         string `toml:"org_id"`
+	Repository    string `toml:"repository"`
+	Platform      string `toml:"platform"`
+	DevinVersion  string `toml:"devin_version"`
 	MaxConcurrent int    `toml:"max_concurrent"`
 }
 
@@ -125,17 +139,18 @@ type ConfigDiagnostic struct {
 }
 
 const (
-	DiagnosticCodeRoutingDefaultsMissing = "routing_defaults_missing"
-	DiagnosticCodeAgentDirMissing        = "agent_dir_missing"
-	DiagnosticCodeAdapterSkillMissing    = "adapter_skill_missing"
-	DiagnosticCodeAdapterScriptEmpty     = "adapter_script_empty"
-	DiagnosticCodeAdapterScriptMissing   = "adapter_script_missing"
-	DiagnosticCodeProviderUnknown        = "provider_unknown"
-	DiagnosticCodeRuntimeDefaultUnknown  = "runtime_default_unknown"
-	DiagnosticCodeNoBacklogAdapter       = "no_backlog_adapter"
-	DiagnosticCodeConfigFieldRemoved     = "config_field_removed"
-	DiagnosticCodeConfigFieldUnknown     = "config_field_unknown"
-	DiagnosticCodeConfigValueNormalized  = "config_value_normalized"
+	DiagnosticCodeRoutingDefaultsMissing     = "routing_defaults_missing"
+	DiagnosticCodeAgentDirMissing            = "agent_dir_missing"
+	DiagnosticCodeAdapterSkillMissing        = "adapter_skill_missing"
+	DiagnosticCodeAdapterScriptEmpty         = "adapter_script_empty"
+	DiagnosticCodeAdapterScriptMissing       = "adapter_script_missing"
+	DiagnosticCodeProviderUnknown            = "provider_unknown"
+	DiagnosticCodeRuntimeDefaultUnknown      = "runtime_default_unknown"
+	DiagnosticCodeRuntimePlatformUnsupported = "runtime_platform_unsupported"
+	DiagnosticCodeNoBacklogAdapter           = "no_backlog_adapter"
+	DiagnosticCodeConfigFieldRemoved         = "config_field_removed"
+	DiagnosticCodeConfigFieldUnknown         = "config_field_unknown"
+	DiagnosticCodeConfigValueNormalized      = "config_value_normalized"
 )
 
 type ValidationResult struct {
@@ -191,6 +206,7 @@ func DefaultConfig() Config {
 			Process: ProcessConfig{MaxConcurrent: 4},
 			Sprites: SpritesConfig{MaxConcurrent: 50},
 			Cursor:  CursorConfig{MaxConcurrent: 10},
+			Devin:   DevinConfig{MaxConcurrent: 2},
 		},
 		Server: ServerConfig{
 			Port: 3000,
@@ -223,6 +239,9 @@ func (c Config) AvailableRuntimes() []string {
 	}
 	if c.Runtime.cursorDefined && c.Runtime.Cursor.APIKey() != "" {
 		available = append(available, "cursor")
+	}
+	if c.Runtime.devinDefined {
+		available = append(available, "devin")
 	}
 	return available
 }

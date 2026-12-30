@@ -40,6 +40,9 @@ func TestDefaultConfigValues(t *testing.T) {
 	if config.Runtime.Cursor.MaxConcurrent != 10 {
 		t.Fatalf("runtime.cursor.max_concurrent default = %d, want 10", config.Runtime.Cursor.MaxConcurrent)
 	}
+	if config.Runtime.Devin.MaxConcurrent != 2 {
+		t.Fatalf("runtime.devin.max_concurrent default = %d, want 2", config.Runtime.Devin.MaxConcurrent)
+	}
 
 	backlog, ok := config.Adapters["backlog"]
 	if !ok {
@@ -109,6 +112,45 @@ args = ["--verbose"]
 	}
 	if len(config.Agents.Devin.Args) != 1 || config.Agents.Devin.Args[0] != "--verbose" {
 		t.Fatalf("agents.devin.args = %#v", config.Agents.Devin.Args)
+	}
+}
+
+func TestParseDevinRuntimeConfig(t *testing.T) {
+	cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+
+[runtime]
+default = " DevIn "
+
+[runtime.devin]
+org_id = "org-123"
+repository = "example/repo"
+platform = "linux"
+devin_version = "devin-2-5"
+max_concurrent = 3
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if cfg.Runtime.Default != "devin" {
+		t.Fatalf("runtime.default = %q, want devin", cfg.Runtime.Default)
+	}
+	if cfg.Runtime.Devin.OrgID != "org-123" {
+		t.Fatalf("runtime.devin.org_id = %q, want org-123", cfg.Runtime.Devin.OrgID)
+	}
+	if cfg.Runtime.Devin.Repository != "example/repo" {
+		t.Fatalf("runtime.devin.repository = %q, want example/repo", cfg.Runtime.Devin.Repository)
+	}
+	if cfg.Runtime.Devin.Platform != "linux" {
+		t.Fatalf("runtime.devin.platform = %q, want linux", cfg.Runtime.Devin.Platform)
+	}
+	if cfg.Runtime.Devin.DevinVersion != "devin-2-5" {
+		t.Fatalf("runtime.devin.devin_version = %q, want devin-2-5", cfg.Runtime.Devin.DevinVersion)
+	}
+	if cfg.Runtime.Devin.MaxConcurrent != 3 {
+		t.Fatalf("runtime.devin.max_concurrent = %d, want 3", cfg.Runtime.Devin.MaxConcurrent)
 	}
 }
 
@@ -666,6 +708,27 @@ sprite_name = "noodle-dev"
 	}
 }
 
+func TestAvailableRuntimesIncludesDevinWhenDefined(t *testing.T) {
+	cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+
+[runtime.devin]
+`))
+	if err != nil {
+		t.Fatalf("parse config: %v", err)
+	}
+	if cfg.Runtime.Devin.MaxConcurrent != 2 {
+		t.Fatalf("runtime.devin.max_concurrent = %d, want default 2", cfg.Runtime.Devin.MaxConcurrent)
+	}
+
+	got := strings.Join(cfg.AvailableRuntimes(), ",")
+	if got != "process,devin" {
+		t.Fatalf("available runtimes = %q, want process,devin", got)
+	}
+}
+
 func TestSpritesTokenReadsCustomEnvVar(t *testing.T) {
 	oldA := os.Getenv("SPRITES_TOKEN")
 	oldB := os.Getenv("NOODLE_SPRITES_TOKEN")
@@ -698,6 +761,9 @@ max_concurrent = 8
 [runtime.sprites]
 max_concurrent = 100
 sprite_name = "test"
+
+[runtime.devin]
+max_concurrent = 5
 `))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
@@ -708,9 +774,12 @@ sprite_name = "test"
 	if cfg.Runtime.Sprites.MaxConcurrent != 100 {
 		t.Fatalf("runtime.sprites.max_concurrent = %d, want 100", cfg.Runtime.Sprites.MaxConcurrent)
 	}
-	// Cursor was not set — should get default.
+	// Cursor was not set and should get the default.
 	if cfg.Runtime.Cursor.MaxConcurrent != 10 {
 		t.Fatalf("runtime.cursor.max_concurrent = %d, want 10", cfg.Runtime.Cursor.MaxConcurrent)
+	}
+	if cfg.Runtime.Devin.MaxConcurrent != 5 {
+		t.Fatalf("runtime.devin.max_concurrent = %d, want 5", cfg.Runtime.Devin.MaxConcurrent)
 	}
 }
 
@@ -744,6 +813,126 @@ default = "tmux"
 	}
 	if !found {
 		t.Fatal("expected normalized runtime.default warning")
+	}
+}
+
+func TestValidateDevinRuntimeDefaultAccepted(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Runtime.Default = "devin"
+
+	result := Validate(cfg)
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.Code == DiagnosticCodeRuntimeDefaultUnknown {
+			t.Fatalf("unexpected unknown runtime diagnostic: %+v", diagnostic)
+		}
+	}
+}
+
+func TestValidateDevinPlatformWarning(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Runtime.Devin.Platform = "freebsd"
+
+	result := Validate(cfg)
+	found := false
+	for _, diagnostic := range result.Warnings() {
+		if diagnostic.Code != DiagnosticCodeRuntimePlatformUnsupported {
+			continue
+		}
+		found = true
+		if diagnostic.FieldPath != "runtime.devin.platform" {
+			t.Fatalf("field path = %q, want runtime.devin.platform", diagnostic.FieldPath)
+		}
+		if diagnostic.Severity != DiagnosticSeverityWarning {
+			t.Fatalf("severity = %q, want warning", diagnostic.Severity)
+		}
+		if !strings.Contains(diagnostic.Message, "linux, macos, windows") {
+			t.Fatalf("platform diagnostic message = %q", diagnostic.Message)
+		}
+	}
+	if !found {
+		t.Fatal("expected unsupported devin platform warning")
+	}
+	if len(result.Fatals()) != 0 {
+		t.Fatalf("unsupported devin platform should not be fatal, got %#v", result.Fatals())
+	}
+}
+
+func TestValidateDevinPlatformAcceptedValues(t *testing.T) {
+	for _, platform := range []string{"linux", "macos", "windows", " Linux "} {
+		t.Run(platform, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.Runtime.Devin.Platform = platform
+
+			result := Validate(cfg)
+			for _, diagnostic := range result.Diagnostics {
+				if diagnostic.Code == DiagnosticCodeRuntimePlatformUnsupported {
+					t.Fatalf("unexpected unsupported platform diagnostic for %q: %+v", platform, diagnostic)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadWarnsOnUnsupportedDevinPlatform(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "noodle.toml")
+	if err := os.WriteFile(path, []byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+
+[runtime.devin]
+platform = "freebsd"
+`), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	_, validation, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	found := false
+	for _, diagnostic := range validation.Warnings() {
+		if diagnostic.FieldPath == "runtime.devin.platform" && diagnostic.Code == DiagnosticCodeRuntimePlatformUnsupported {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected runtime.devin.platform warning, got %#v", validation.Warnings())
+	}
+}
+
+func TestLoadNormalizesNegativeDevinMaxConcurrent(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "noodle.toml")
+	if err := os.WriteFile(path, []byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+
+[runtime.devin]
+max_concurrent = -1
+`), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cfg, validation, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Runtime.Devin.MaxConcurrent != 2 {
+		t.Fatalf("runtime.devin.max_concurrent = %d, want 2", cfg.Runtime.Devin.MaxConcurrent)
+	}
+	found := false
+	for _, diagnostic := range validation.Warnings() {
+		if diagnostic.FieldPath == "runtime.devin.max_concurrent" && diagnostic.Code == DiagnosticCodeConfigValueNormalized {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected runtime.devin.max_concurrent normalization warning, got %#v", validation.Warnings())
 	}
 }
 
@@ -818,6 +1007,7 @@ func TestMaxConcurrentForLookup(t *testing.T) {
 		Process: ProcessConfig{MaxConcurrent: 4},
 		Sprites: SpritesConfig{MaxConcurrent: 50},
 		Cursor:  CursorConfig{MaxConcurrent: 10},
+		Devin:   DevinConfig{MaxConcurrent: 2},
 	}
 	tests := []struct {
 		name string
@@ -828,6 +1018,8 @@ func TestMaxConcurrentForLookup(t *testing.T) {
 		{"sprites", 50},
 		{"SPRITES", 50},
 		{"cursor", 10},
+		{"devin", 2},
+		{"Devin", 2},
 		{"unknown", 0},
 	}
 	for _, tt := range tests {

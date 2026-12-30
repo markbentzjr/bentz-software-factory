@@ -86,6 +86,7 @@ func applyDefaultsFromMetadata(config *Config, metadata toml.MetaData, diagnosti
 
 	config.Runtime.spritesDefined = metadata.IsDefined("runtime", "sprites")
 	config.Runtime.cursorDefined = metadata.IsDefined("runtime", "cursor")
+	config.Runtime.devinDefined = metadata.IsDefined("runtime", "devin")
 	if !metadata.IsDefined("runtime", "default") {
 		config.Runtime.Default = defaultRuntimeName
 	}
@@ -97,6 +98,9 @@ func applyDefaultsFromMetadata(config *Config, metadata toml.MetaData, diagnosti
 	}
 	if !metadata.IsDefined("runtime", "cursor", "max_concurrent") {
 		config.Runtime.Cursor.MaxConcurrent = 10
+	}
+	if !metadata.IsDefined("runtime", "devin", "max_concurrent") {
+		config.Runtime.Devin.MaxConcurrent = 2
 	}
 
 	if !metadata.IsDefined("server", "port") {
@@ -267,7 +271,7 @@ func normalizeParsedValues(config *Config, metadata toml.MetaData, diagnostics *
 	} else {
 		config.Runtime.Default = stringx.Normalize(config.Runtime.Default)
 		switch config.Runtime.Default {
-		case "process", "sprites", "cursor":
+		case "process", "sprites", "cursor", "devin":
 		default:
 			appendNormalizedValueDiagnostic(diagnostics, "runtime.default",
 				fmt.Sprintf("runtime.default %q unsupported; using %q", config.Runtime.Default, defaultRuntimeName),
@@ -295,6 +299,13 @@ func normalizeParsedValues(config *Config, metadata toml.MetaData, diagnostics *
 		metadata.IsDefined("runtime", "cursor", "max_concurrent"),
 		&config.Runtime.Cursor.MaxConcurrent,
 		10,
+		diagnostics,
+	)
+	normalizeRuntimeMaxConcurrent(
+		"runtime.devin.max_concurrent",
+		metadata.IsDefined("runtime", "devin", "max_concurrent"),
+		&config.Runtime.Devin.MaxConcurrent,
+		2,
 		diagnostics,
 	)
 
