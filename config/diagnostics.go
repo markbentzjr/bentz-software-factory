@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/poteto/noodle/internal/filex"
@@ -29,9 +28,9 @@ func Validate(config Config) ValidationResult {
 	} else if !isKnownProvider(config.Routing.Defaults.Provider) {
 		result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
 			FieldPath: "routing.defaults.provider",
-			Message:   fmt.Sprintf("unknown provider %q (valid: claude, codex)", config.Routing.Defaults.Provider),
+			Message:   fmt.Sprintf("unknown provider %q (valid: claude, codex, devin)", config.Routing.Defaults.Provider),
 			Severity:  DiagnosticSeverityFatal,
-			Fix:       "Set routing.defaults.provider to \"claude\" or \"codex\" in .noodle.toml.",
+			Fix:       "Set routing.defaults.provider to \"claude\", \"codex\", or \"devin\" in .noodle.toml.",
 			Code:      DiagnosticCodeProviderUnknown,
 		})
 	}
@@ -75,6 +74,7 @@ func Validate(config Config) ValidationResult {
 	}
 	appendAgentDirDiagnostic("agents.claude.path", config.Agents.Claude.Path)
 	appendAgentDirDiagnostic("agents.codex.path", config.Agents.Codex.Path)
+	appendAgentDirDiagnostic("agents.devin.path", config.Agents.Devin.Path)
 
 	if _, hasBacklog := config.Adapters["backlog"]; !hasBacklog {
 		result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
@@ -153,12 +153,13 @@ func commandLooksPath(token string) bool {
 	}
 	return strings.HasPrefix(token, ".") ||
 		strings.HasPrefix(token, "/") ||
-		strings.Contains(token, string(filepath.Separator))
+		strings.Contains(token, "/") ||
+		strings.Contains(token, `\`)
 }
 
 func isKnownProvider(provider string) bool {
 	switch stringx.Normalize(provider) {
-	case "claude", "codex":
+	case "claude", "codex", "devin":
 		return true
 	}
 	return false

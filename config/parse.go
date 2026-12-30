@@ -12,12 +12,13 @@ import (
 )
 
 const (
-	defaultRoutingProvider = "claude"
-	defaultRoutingModel    = "claude-opus-4-6"
-	defaultMode            = string(state.RunModeSupervised)
-	defaultMaxConcurrency  = 4
-	defaultRuntimeName     = "process"
-	defaultServerPort      = 3000
+	defaultRoutingProvider   = "claude"
+	defaultRoutingModel      = "claude-opus-4-6"
+	defaultDevinRoutingModel = "swe-2-1"
+	defaultMode              = string(state.RunModeSupervised)
+	defaultMaxConcurrency    = 4
+	defaultRuntimeName       = "process"
+	defaultServerPort        = 3000
 )
 
 // Load reads and validates config from disk.
@@ -73,9 +74,6 @@ func applyDefaultsFromMetadata(config *Config, metadata toml.MetaData, diagnosti
 
 	if !metadata.IsDefined("routing", "defaults", "provider") {
 		config.Routing.Defaults.Provider = defaultRoutingProvider
-	}
-	if !metadata.IsDefined("routing", "defaults", "model") {
-		config.Routing.Defaults.Model = defaultRoutingModel
 	}
 
 	if !metadata.IsDefined("mode") {
@@ -233,7 +231,7 @@ func normalizeParsedValues(config *Config, metadata toml.MetaData, diagnostics *
 			)
 		}
 		config.Routing.Defaults.Provider = defaultRoutingProvider
-	case "claude", "codex":
+	case "claude", "codex", "devin":
 		config.Routing.Defaults.Provider = provider
 	default:
 		appendNormalizedValueDiagnostic(diagnostics, "routing.defaults.provider",
@@ -243,12 +241,16 @@ func normalizeParsedValues(config *Config, metadata toml.MetaData, diagnostics *
 	}
 
 	if strings.TrimSpace(config.Routing.Defaults.Model) == "" {
+		modelDefault := defaultRoutingModel
+		if config.Routing.Defaults.Provider == "devin" {
+			modelDefault = defaultDevinRoutingModel
+		}
 		if metadata.IsDefined("routing", "defaults", "model") {
 			appendNormalizedValueDiagnostic(diagnostics, "routing.defaults.model",
-				fmt.Sprintf("model not set; using %q", defaultRoutingModel),
+				fmt.Sprintf("model not set; using %q", modelDefault),
 			)
 		}
-		config.Routing.Defaults.Model = defaultRoutingModel
+		config.Routing.Defaults.Model = modelDefault
 	}
 
 	if config.Concurrency.MaxConcurrency <= 0 {

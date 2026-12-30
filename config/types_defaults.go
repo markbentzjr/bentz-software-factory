@@ -53,6 +53,7 @@ type ProviderConfig struct {
 type AgentsConfig struct {
 	Claude ProviderConfig `toml:"claude"`
 	Codex  ProviderConfig `toml:"codex"`
+	Devin  ProviderConfig `toml:"devin"`
 }
 
 // RuntimeConfig controls the default runtime for spawned cook sessions.

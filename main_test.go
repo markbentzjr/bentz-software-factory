@@ -364,6 +364,84 @@ func TestReportConfigDiagnosticsNoBacklogNonInteractive(t *testing.T) {
 	}
 }
 
+func TestPromptRepairSelectionIncludesDevin(t *testing.T) {
+	var output bytes.Buffer
+	provider, selected, err := promptRepairSelection(strings.NewReader("3\n"), &output)
+	if err != nil {
+		t.Fatalf("prompt repair selection: %v", err)
+	}
+	if !selected || provider != "devin" {
+		t.Fatalf("selection = (%q, %v), want (devin, true)", provider, selected)
+	}
+	for _, expected := range []string{"1) Claude", "2) Codex", "3) Devin", "4) Skip", "Select [1-4]:"} {
+		if !strings.Contains(output.String(), expected) {
+			t.Fatalf("prompt output missing %q:\n%s", expected, output.String())
+		}
+	}
+}
+
+func TestPromptRepairSelectionSkipMovedToFour(t *testing.T) {
+	var output bytes.Buffer
+	provider, selected, err := promptRepairSelection(strings.NewReader("4\n"), &output)
+	if err != nil {
+		t.Fatalf("prompt repair selection: %v", err)
+	}
+	if selected || provider != "" {
+		t.Fatalf("selection = (%q, %v), want skip", provider, selected)
+	}
+}
+
+func TestRepairModelForProviderDefaults(t *testing.T) {
+	loaded := config.DefaultConfig()
+	tests := []struct {
+		provider string
+		want     string
+	}{
+		{provider: "claude", want: "claude-opus-4-6"},
+		{provider: "codex", want: "gpt-5.4"},
+		{provider: "devin", want: "swe-2-1"},
+		{provider: " Devin ", want: "swe-2-1"},
+	}
+	for _, test := range tests {
+		t.Run(test.provider, func(t *testing.T) {
+			if got := repairModelForProvider(test.provider, loaded); got != test.want {
+				t.Fatalf("repairModelForProvider(%q) = %q, want %q", test.provider, got, test.want)
+			}
+		})
+	}
+}
+
+func TestRepairModelForProviderUsesConfiguredDevinModel(t *testing.T) {
+	loaded := config.DefaultConfig()
+	loaded.Routing.Defaults.Provider = "devin"
+	loaded.Routing.Defaults.Model = "custom-devin-model"
+
+	if got := repairModelForProvider("devin", loaded); got != "custom-devin-model" {
+		t.Fatalf("repairModelForProvider(devin) = %q, want configured model", got)
+	}
+}
+
+func TestAppProviderConfigsIncludesDevin(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Agents.Claude.Path = "/claude/bin"
+	cfg.Agents.Claude.Args = []string{"--claude"}
+	cfg.Agents.Codex.Path = "/codex/bin"
+	cfg.Agents.Codex.Args = []string{"--codex"}
+	cfg.Agents.Devin.Path = "/devin/bin"
+	cfg.Agents.Devin.Args = []string{"--devin"}
+
+	configs := (&App{Config: cfg}).ProviderConfigs()
+	if configs.Devin.Path != "/devin/bin" {
+		t.Fatalf("devin path = %q, want /devin/bin", configs.Devin.Path)
+	}
+	if len(configs.Devin.Args) != 1 || configs.Devin.Args[0] != "--devin" {
+		t.Fatalf("devin args = %#v", configs.Devin.Args)
+	}
+	if configs.Claude.Path != "/claude/bin" || configs.Codex.Path != "/codex/bin" {
+		t.Fatalf("existing provider wiring changed: %#v", configs)
+	}
+}
+
 func requireStartFailureEnvelope(t *testing.T, err error) StartFailureEnvelope {
 	t.Helper()
 

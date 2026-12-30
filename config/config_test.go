@@ -25,7 +25,7 @@ func TestDefaultConfigValues(t *testing.T) {
 	if config.Concurrency.MaxConcurrency != 4 {
 		t.Fatalf("concurrency.max_concurrency default = %d", config.Concurrency.MaxConcurrency)
 	}
-	if config.Agents.Claude.Path != "" || config.Agents.Codex.Path != "" {
+	if config.Agents.Claude.Path != "" || config.Agents.Codex.Path != "" || config.Agents.Devin.Path != "" {
 		t.Fatalf("agent path defaults should be empty: %#v", config.Agents)
 	}
 	if config.Runtime.Default != "process" {
@@ -84,6 +84,10 @@ add = "gh issue create"
 done = "gh issue close"
 edit = "gh issue edit"
 
+[agents.devin]
+path = "/opt/devin"
+args = ["--verbose"]
+
 `
 
 	config, err := Parse([]byte(tomlPayload))
@@ -99,6 +103,12 @@ edit = "gh issue edit"
 	}
 	if config.Concurrency.MaxConcurrency != 2 {
 		t.Fatalf("concurrency.max_concurrency = %d", config.Concurrency.MaxConcurrency)
+	}
+	if config.Agents.Devin.Path != "/opt/devin" {
+		t.Fatalf("agents.devin.path = %q", config.Agents.Devin.Path)
+	}
+	if len(config.Agents.Devin.Args) != 1 || config.Agents.Devin.Args[0] != "--verbose" {
+		t.Fatalf("agents.devin.args = %#v", config.Agents.Devin.Args)
 	}
 }
 
@@ -184,6 +194,140 @@ max_concurrency = 0
 				t.Fatalf("max_concurrency = %d, want %d", cfg.Concurrency.MaxConcurrency, test.wantMaxConcurrency)
 			}
 		})
+	}
+}
+
+func TestParseOmittedRoutingDefaultsStayOnClaude(t *testing.T) {
+	cfg, err := Parse([]byte(""))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if cfg.Routing.Defaults.Provider != "claude" {
+		t.Fatalf("provider = %q, want claude", cfg.Routing.Defaults.Provider)
+	}
+	if cfg.Routing.Defaults.Model != "claude-opus-4-6" {
+		t.Fatalf("model = %q, want claude-opus-4-6", cfg.Routing.Defaults.Model)
+	}
+}
+
+func TestParseDevinProviderSurvivesNormalization(t *testing.T) {
+	cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = " DevIn "
+model = "custom-devin-model"
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if cfg.Routing.Defaults.Provider != "devin" {
+		t.Fatalf("provider = %q, want devin", cfg.Routing.Defaults.Provider)
+	}
+	if cfg.Routing.Defaults.Model != "custom-devin-model" {
+		t.Fatalf("model = %q, want custom-devin-model", cfg.Routing.Defaults.Model)
+	}
+}
+
+func TestParseDevinProviderDefaultsToDevinModel(t *testing.T) {
+	cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = "devin"
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if cfg.Routing.Defaults.Provider != "devin" {
+		t.Fatalf("provider = %q, want devin", cfg.Routing.Defaults.Provider)
+	}
+	if cfg.Routing.Defaults.Model != "swe-2-1" {
+		t.Fatalf("model = %q, want swe-2-1", cfg.Routing.Defaults.Model)
+	}
+}
+
+func TestLoadDevinEmptyModelDiagnosticUsesDevinDefault(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "noodle.toml")
+	if err := os.WriteFile(path, []byte(`
+[routing.defaults]
+provider = "devin"
+model = ""
+`), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cfg, validation, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Routing.Defaults.Model != "swe-2-1" {
+		t.Fatalf("model = %q, want swe-2-1", cfg.Routing.Defaults.Model)
+	}
+	found := false
+	for _, diagnostic := range validation.Warnings() {
+		if diagnostic.FieldPath == "routing.defaults.model" && strings.Contains(diagnostic.Message, `using "swe-2-1"`) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected devin model normalization warning, got %#v", validation.Warnings())
+	}
+}
+
+func TestValidateDevinProviderAccepted(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Routing.Defaults.Provider = "devin"
+	cfg.Routing.Defaults.Model = "swe-2-1"
+
+	result := Validate(cfg)
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.Code == DiagnosticCodeProviderUnknown {
+			t.Fatalf("unexpected unknown provider diagnostic: %+v", diagnostic)
+		}
+	}
+}
+
+func TestValidateUnknownProviderListsDevin(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Routing.Defaults.Provider = "unknown-provider"
+
+	result := Validate(cfg)
+	found := false
+	for _, diagnostic := range result.Fatals() {
+		if diagnostic.Code != DiagnosticCodeProviderUnknown {
+			continue
+		}
+		found = true
+		if !strings.Contains(diagnostic.Message, "claude, codex, devin") {
+			t.Fatalf("provider diagnostic message = %q", diagnostic.Message)
+		}
+		if !strings.Contains(diagnostic.Fix, `"devin"`) {
+			t.Fatalf("provider diagnostic fix = %q", diagnostic.Fix)
+		}
+	}
+	if !found {
+		t.Fatal("expected unknown provider diagnostic")
+	}
+}
+
+func TestValidateDevinAgentPathDiagnostic(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Agents.Devin.Path = filepath.Join(t.TempDir(), "missing-devin")
+
+	result := Validate(cfg)
+	found := false
+	for _, diagnostic := range result.Fatals() {
+		if diagnostic.FieldPath == "agents.devin.path" {
+			found = true
+			if diagnostic.Code != DiagnosticCodeAgentDirMissing {
+				t.Fatalf("diagnostic code = %q, want %q", diagnostic.Code, DiagnosticCodeAgentDirMissing)
+			}
+			if diagnostic.Meta["path"] != cfg.Agents.Devin.Path {
+				t.Fatalf("diagnostic path meta = %q", diagnostic.Meta["path"])
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing expected fatal agents.devin.path diagnostic")
 	}
 }
 
@@ -288,6 +432,7 @@ func TestValidationRepairablesOnlyCanSpawn(t *testing.T) {
 	config := DefaultConfig()
 	config.Agents.Claude.Path = ""
 	config.Agents.Codex.Path = ""
+	config.Agents.Devin.Path = ""
 
 	result := Validate(config)
 	if !result.CanSpawn() {

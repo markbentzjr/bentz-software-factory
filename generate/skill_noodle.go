@@ -61,7 +61,7 @@ Noodle reads ` + "`.noodle.toml`" + ` at project root. Scaffolded on first ` + "
 mode = "supervised"  # auto | supervised | manual
 
 [routing.defaults]
-provider = "claude"
+provider = "claude"  # claude | codex | devin
 model = "claude-opus-4-6"
 
 [skills]

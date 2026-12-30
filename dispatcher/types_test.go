@@ -89,6 +89,21 @@ func TestDispatchRequestValidateAcceptsNonProcessProvider(t *testing.T) {
 	}
 }
 
+func TestProviderConfigsIncludesDevin(t *testing.T) {
+	configs := ProviderConfigs{
+		Devin: ProviderConfig{
+			Path: "/opt/devin",
+			Args: []string{"--verbose"},
+		},
+	}
+	if configs.Devin.Path != "/opt/devin" {
+		t.Fatalf("devin path = %q", configs.Devin.Path)
+	}
+	if len(configs.Devin.Args) != 1 || configs.Devin.Args[0] != "--verbose" {
+		t.Fatalf("devin args = %#v", configs.Devin.Args)
+	}
+}
+
 func TestSessionStatusIsTerminal(t *testing.T) {
 	cases := []struct {
 		name   string

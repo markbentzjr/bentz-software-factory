@@ -28,22 +28,13 @@ func (noOpWorktree) HasUnmergedCommits(string) (bool, error)       { return fals
 func defaultDependencies(projectDir, runtimeDir, noodleBin string, cfg config.Config, logger *slog.Logger, sink dispatcher.SessionEventSink) Dependencies {
 	resolver := skill.Resolver{SearchPaths: cfg.Skills.Paths}
 	local := dispatcher.NewProcessDispatcher(dispatcher.ProcessDispatcherConfig{
-		ProjectDir:    projectDir,
-		RuntimeDir:    runtimeDir,
-		NoodleBin:     noodleBin,
-		SkillResolver: resolver,
-		RuntimeKind:   "process",
-		Sink:          sink,
-		ProviderConfigs: dispatcher.ProviderConfigs{
-			Claude: dispatcher.ProviderConfig{
-				Path: cfg.Agents.Claude.Path,
-				Args: cfg.Agents.Claude.Args,
-			},
-			Codex: dispatcher.ProviderConfig{
-				Path: cfg.Agents.Codex.Path,
-				Args: cfg.Agents.Codex.Args,
-			},
-		},
+		ProjectDir:      projectDir,
+		RuntimeDir:      runtimeDir,
+		NoodleBin:       noodleBin,
+		SkillResolver:   resolver,
+		RuntimeKind:     "process",
+		Sink:            sink,
+		ProviderConfigs: providerConfigsFromConfig(cfg),
 	})
 	runtimes := map[string]loopruntime.Runtime{
 		"process": loopruntime.NewProcessRuntime(local, runtimeDir, cfg.Runtime.Process.MaxConcurrent),
@@ -88,6 +79,23 @@ func defaultDependencies(projectDir, runtimeDir, noodleBin string, cfg config.Co
 		OrdersFile:     filepath.Join(runtimeDir, "orders.json"),
 		OrdersNextFile: filepath.Join(runtimeDir, "orders-next.json"),
 		StatusFile:     filepath.Join(runtimeDir, "status.json"),
+	}
+}
+
+func providerConfigsFromConfig(cfg config.Config) dispatcher.ProviderConfigs {
+	return dispatcher.ProviderConfigs{
+		Claude: dispatcher.ProviderConfig{
+			Path: cfg.Agents.Claude.Path,
+			Args: cfg.Agents.Claude.Args,
+		},
+		Codex: dispatcher.ProviderConfig{
+			Path: cfg.Agents.Codex.Path,
+			Args: cfg.Agents.Codex.Args,
+		},
+		Devin: dispatcher.ProviderConfig{
+			Path: cfg.Agents.Devin.Path,
+			Args: cfg.Agents.Devin.Args,
+		},
 	}
 }
 

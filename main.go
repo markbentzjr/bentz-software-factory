@@ -235,8 +235,9 @@ func promptRepairSelection(input io.Reader, w io.Writer) (string, bool, error) {
 		fmt.Fprintln(w, "Run automatic repair now?")
 		fmt.Fprintln(w, "  1) Claude")
 		fmt.Fprintln(w, "  2) Codex")
-		fmt.Fprintln(w, "  3) Skip")
-		fmt.Fprint(w, "Select [1-3]: ")
+		fmt.Fprintln(w, "  3) Devin")
+		fmt.Fprintln(w, "  4) Skip")
+		fmt.Fprint(w, "Select [1-4]: ")
 
 		line, err := reader.ReadString('\n')
 		if err != nil && err != io.EOF {
@@ -248,10 +249,12 @@ func promptRepairSelection(input io.Reader, w io.Writer) (string, bool, error) {
 			return "claude", true, nil
 		case "2", "codex", "x":
 			return "codex", true, nil
-		case "", "3", "skip", "s":
+		case "3", "devin", "d":
+			return "devin", true, nil
+		case "", "4", "skip", "s":
 			return "", false, nil
 		default:
-			fmt.Fprintf(w, "Invalid selection %q. Please choose 1, 2, or 3.\n", choice)
+			fmt.Fprintf(w, "Invalid selection %q. Please choose 1, 2, 3, or 4.\n", choice)
 		}
 		if err == io.EOF {
 			return "", false, nil
@@ -318,13 +321,16 @@ func startRepairSession(
 }
 
 func repairModelForProvider(provider string, loaded config.Config) string {
-	if strings.EqualFold(provider, loaded.Routing.Defaults.Provider) &&
+	normalizedProvider := strings.ToLower(strings.TrimSpace(provider))
+	if normalizedProvider == strings.ToLower(strings.TrimSpace(loaded.Routing.Defaults.Provider)) &&
 		strings.TrimSpace(loaded.Routing.Defaults.Model) != "" {
 		return loaded.Routing.Defaults.Model
 	}
-	switch strings.ToLower(strings.TrimSpace(provider)) {
+	switch normalizedProvider {
 	case "codex":
 		return "gpt-5.4"
+	case "devin":
+		return "swe-2-1"
 	default:
 		return "claude-opus-4-6"
 	}
