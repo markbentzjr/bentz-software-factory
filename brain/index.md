@@ -2,6 +2,7 @@
 
 ## Architecture
 - [[architecture]]
+- [[architecture/devin-cloud-acp-probe]]
 - [[vision]]
 
 ## Principles
