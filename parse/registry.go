@@ -3,6 +3,7 @@ package parse
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -39,11 +40,17 @@ var claudeLineTypes = map[string]struct{}{
 	"controlresponse":  {},
 }
 
+var (
+	acpJSONRPCFragment = regexp.MustCompile(`"jsonrpc"\s*:\s*"2\.0"`)
+	acpMethodFragment  = regexp.MustCompile(`"method"\s*:\s*"(session/update|_cognition\.ai/[^"]+)"`)
+)
+
 func NewRegistry() *Registry {
 	return &Registry{
 		adapters: map[string]LogAdapter{
 			"claude": ClaudeAdapter{},
 			"codex":  CodexAdapter{},
+			"devin":  NewACPAdapter(),
 		},
 	}
 }
@@ -79,13 +86,23 @@ func (r *Registry) ParseLine(line []byte) (string, []CanonicalEvent, error) {
 	return provider, events, nil
 }
 
-// DetectProvider picks the best adapter from a line's top-level "type".
+// DetectProvider picks the best adapter from a line's provider-specific envelope.
 func DetectProvider(line []byte) (string, error) {
 	var probe struct {
-		Type string `json:"type"`
+		Type    string `json:"type"`
+		JSONRPC string `json:"jsonrpc"`
+		Method  string `json:"method"`
 	}
 	if err := json.Unmarshal(line, &probe); err != nil {
+		if acpJSONRPCFragment.Match(line) || acpMethodFragment.Match(line) {
+			return "devin", nil
+		}
 		return "", fmt.Errorf("parse NDJSON line: %w", err)
+	}
+
+	method := strings.TrimSpace(probe.Method)
+	if probe.JSONRPC == "2.0" || method == "session/update" || strings.HasPrefix(method, "_cognition.ai/") {
+		return "devin", nil
 	}
 
 	lineType := strings.TrimSpace(probe.Type)
