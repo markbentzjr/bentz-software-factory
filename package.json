@@ -1,5 +1,9 @@
 {
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/markbentzjr/noodle.git"
+  },
   "packageManager": "pnpm@10.30.3",
   "workspaces": [
     "ui",
