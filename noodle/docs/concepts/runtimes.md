@@ -1,6 +1,6 @@
 # Runtimes
 
-A runtime is where an agent session executes. Noodle ships with two: local processes and [Sprites](https://sprites.dev) cloud sandboxes. The scheduling agent can pick a runtime per stage, or you can set a project-wide default. Custom runtime plugins are on the roadmap, so you'll be able to define your own.
+A runtime is where an agent session executes. Noodle ships with local processes and cloud runtimes: [Sprites](https://sprites.dev) sandboxes and [Devin Cloud](https://devin.ai). The scheduling agent can pick a runtime per stage, or you can set a project-wide default. Custom runtime plugins are on the roadmap, so you'll be able to define your own.
 
 ## Process
 
@@ -39,12 +39,40 @@ max_concurrent = 20
 | `git_token_env` | Environment variable for git auth (defaults to `GITHUB_TOKEN`) |
 | `max_concurrent`| Per-runtime concurrency cap (default 50)                   |
 
+## Devin Cloud
+
+The Devin Cloud runtime dispatches each agent session to [Devin Cloud](https://devin.ai) through the Devin API and polls it until completion.
+
+::: warning Verification status
+The Devin Cloud runtime is implemented but has not been verified end-to-end against a live Devin Cloud organization. Treat it as experimental and prefer the `process` runtime — including the local Devin ACP provider — until you have confirmed cloud dispatch works in your org.
+:::
+
+```toml
+[runtime.devin]
+org_id = "your-devin-org-id"
+repository = "your-org/your-repo"
+token_env = "DEVIN_API_TOKEN"
+max_concurrent = 2
+```
+
+| Field            | Description                                                          |
+| ---------------- | -------------------------------------------------------------------- |
+| `org_id`         | Your Devin Cloud organization ID (required)                          |
+| `repository`     | Repository Devin Cloud sessions run against (required)               |
+| `token_env`      | Environment variable holding your Devin API token (default `DEVIN_API_TOKEN`) |
+| `base_url`       | Override the default Devin API endpoint                              |
+| `platform`       | Devin platform selector                                              |
+| `devin_version`  | Devin Cloud product version (a cloud version, not a local model slug) |
+| `max_concurrent` | Per-runtime concurrency cap (default 2)                              |
+| `max_acu_limit`  | ACU budget cap for Devin Cloud sessions                              |
+
 ## Choosing a Runtime
 
 | Runtime   | Best for                                | Default `max_concurrent` |
 | --------- | --------------------------------------- | -----------------------: |
 | process   | Local dev, quick iteration, small teams |                        4 |
 | sprites   | Parallel throughput, CI/CD, scaling out |                       50 |
+| devin     | Devin Cloud sessions (experimental)     |                        2 |
 
 ## Configuration
 
@@ -70,7 +98,7 @@ The scheduling agent can override this per stage by setting the `runtime` field 
 }
 ```
 
-Process is always available. Sprites requires a valid token in the configured environment variable. Noodle checks for this at startup and only advertises runtimes that have working credentials.
+Process is always available. Sprites and Devin Cloud each require a valid token in the configured environment variable; Devin Cloud also requires `org_id` and `repository`. Noodle checks for this at startup and only advertises runtimes that have working credentials.
 
 ### Teaching your scheduler to use runtimes
 

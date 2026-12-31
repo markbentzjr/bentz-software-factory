@@ -39,7 +39,7 @@ Controls which Agent provider and model are used for skill execution.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `provider` | string | `"claude"` | Agent provider name (e.g. `"claude"`, `"codex"`) |
+| `provider` | string | `"claude"` | Agent provider name: `"claude"`, `"codex"`, or `"devin"` |
 | `model` | string | `"claude-opus-4-6"` | Model identifier passed to the provider |
 
 ```toml
@@ -112,6 +112,21 @@ path = "~/.codex"
 args = ["--full-auto"]
 ```
 
+#### `[agents.devin]`
+
+The Devin provider runs the local Devin CLI/Desktop agent through `devin acp`. Requires the Devin CLI to be installed and signed in.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `path` | string | `""` | Directory containing the Devin CLI executable |
+| `args` | string[] | `[]` | Additional CLI arguments passed on every invocation |
+
+```toml
+[agents.devin]
+path = ""
+args = []
+```
+
 ---
 
 ### `[runtime]`
@@ -120,7 +135,7 @@ Controls which runtime executes agent sessions and per-runtime settings.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `default` | string | `"process"` | Default runtime kind: `"process"` or `"sprites"` |
+| `default` | string | `"process"` | Default runtime kind: `"process"`, `"sprites"`, `"cursor"`, or `"devin"` |
 
 ```toml
 [runtime]
@@ -159,6 +174,33 @@ base_url = ""
 sprite_name = "noodle-dev"
 git_token_env = "GITHUB_TOKEN"
 max_concurrent = 50
+```
+
+#### `[runtime.devin]`
+
+Devin Cloud runtime. Dispatches sessions to [Devin Cloud](https://devin.ai) through the Devin API. Requires a valid Devin API token, org ID, and repository.
+
+::: warning Verification status
+Implemented but not verified end-to-end against a live Devin Cloud organization. Treat it as experimental and prefer local Devin ACP through the `process` runtime until verified in your org.
+:::
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `org_id` | string | `""` | Devin Cloud organization ID (required) |
+| `repository` | string | `""` | Repository Devin Cloud sessions run against (required) |
+| `token_env` | string | `"DEVIN_API_TOKEN"` | Environment variable name for the Devin API token |
+| `base_url` | string | `""` | Custom API base URL (leave empty for default) |
+| `platform` | string | `""` | Devin platform selector |
+| `devin_version` | string | `""` | Devin Cloud product version (not a local model slug) |
+| `max_concurrent` | int | `2` | Maximum concurrent Devin Cloud sessions |
+| `max_acu_limit` | int | `0` | ACU budget cap for Devin Cloud sessions |
+
+```toml
+[runtime.devin]
+org_id = "your-devin-org-id"
+repository = "your-org/your-repo"
+token_env = "DEVIN_API_TOKEN"
+max_concurrent = 2
 ```
 
 ---

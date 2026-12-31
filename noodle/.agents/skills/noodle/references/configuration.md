@@ -25,7 +25,7 @@ mode = "supervised"
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `provider` | string | `"claude"` | Agent provider (`"claude"`, `"codex"`) |
+| `provider` | string | `"claude"` | Agent provider (`"claude"`, `"codex"`, `"devin"`) |
 | `model` | string | `"claude-opus-4-6"` | Model identifier |
 
 ## `[skills]`
@@ -54,11 +54,20 @@ mode = "supervised"
 | `path` | string | `""` | Path to Codex CLI binary |
 | `args` | string[] | `[]` | Extra CLI arguments for every invocation |
 
+## `[agents.devin]`
+
+Runs the local Devin CLI/Desktop agent through `devin acp`. Requires the Devin CLI to be installed and signed in.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `path` | string | `""` | Directory containing the Devin CLI executable |
+| `args` | string[] | `[]` | Extra CLI arguments for every invocation |
+
 ## `[runtime]`
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `default` | string | `"process"` | Default runtime: `"process"`, `"sprites"`, or `"cursor"` |
+| `default` | string | `"process"` | Default runtime: `"process"`, `"sprites"`, `"cursor"`, or `"devin"` |
 
 ### `[runtime.process]`
 
@@ -90,6 +99,21 @@ Cloud runtime using Cursor background agents.
 | `base_url` | string | `""` | Custom API base URL |
 | `repository` | string | `""` | Repository identifier |
 | `max_concurrent` | int | `10` | Maximum concurrent Cursor sessions |
+
+### `[runtime.devin]`
+
+Devin Cloud runtime. Dispatches sessions through the Devin Cloud API. Implemented but not verified end-to-end against a live Devin Cloud organization; prefer the local Devin ACP provider through the `process` runtime unless you have verified cloud dispatch in your org.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `org_id` | string | `""` | Devin Cloud organization ID (required) |
+| `repository` | string | `""` | Repository sessions run against (required) |
+| `token_env` | string | `"DEVIN_API_TOKEN"` | Env var for Devin API token |
+| `base_url` | string | `""` | Custom API base URL |
+| `platform` | string | `""` | Devin platform selector |
+| `devin_version` | string | `""` | Devin Cloud product version |
+| `max_concurrent` | int | `2` | Maximum concurrent Devin Cloud sessions |
+| `max_acu_limit` | int | `0` | ACU budget cap |
 
 ## `[server]`
 

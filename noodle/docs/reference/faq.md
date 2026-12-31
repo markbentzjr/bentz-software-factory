@@ -1,5 +1,9 @@
 # FAQ
 
+## Does Noodle support Devin?
+
+Yes. Devin can run locally as an agent provider through the Devin CLI/Desktop ACP interface (`provider = "devin"`), or in Devin Cloud through the experimental `devin` runtime. The cloud runtime requires a valid Devin API token, org ID, and repository and has not been verified end-to-end against a live Devin Cloud organization.
+
 ## Why not just use an agent directly?
 
 You can. A single agent session with a good prompt gets work done. But you decide what to work on, you review the output, you context-switch between tasks, you run one thing at a time.
@@ -12,7 +16,7 @@ Anywhere. A `brain/todos.md` file works out of the box. [Adapters](/concepts/ada
 
 ## Can agents run in the cloud?
 
-Yes. Noodle can run agents as local child processes or on cloud VMs. The scheduler picks the runtime for each task. See [Runtimes](/concepts/runtimes).
+Yes. Noodle can run agents as local child processes, in Sprites cloud VMs, or as Devin Cloud sessions. The scheduler picks the runtime for each task. See [Runtimes](/concepts/runtimes).
 
 ## Do agents need persistent memory?
 
@@ -20,4 +24,4 @@ No. Noodle works without it. But if you want agents that learn across sessions, 
 
 ## Who is this for?
 
-Developers who already use AI coding agents and want to scale up. You've used Claude Code, Codex, or Cursor. You've seen what one session can do. Now you want multiple sessions in parallel, automatic scheduling, and agents that build on each other's work.
+Developers who already use AI coding agents and want to scale up. You've used Claude Code, Codex, Cursor, or Devin. You've seen what one session can do. Now you want multiple sessions in parallel, automatic scheduling, and agents that build on each other's work.
