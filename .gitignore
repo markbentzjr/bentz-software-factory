@@ -1,0 +1,27 @@
+# Environment
+.env
+.env.*
+
+# OS/editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Claude
+.claude/settings.local.json
+.claude/worktrees/
+
+# Git worktrees
+.worktrees/
+
+# Noodle runtime state
+.noodle/
+
+# Factory scratch clones
+factory-repos/
+
+# Obsidian
+brain/.obsidian/
+.worktrees/

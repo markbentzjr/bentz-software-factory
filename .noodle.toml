@@ -1,0 +1,33 @@
+mode = "auto"
+
+[routing.defaults]
+provider = "claude"
+model = "claude-opus-4-6"
+
+[skills]
+paths = ["noodle/.agents/skills"]
+
+[server]
+port = 8771
+
+[agents.claude]
+path = "~/.claude"
+args = ["--dangerously-skip-permissions", "--verbose"]
+
+[agents.codex]
+path = "~/.codex"
+
+[adapters.backlog]
+skill = "todo"
+
+[adapters.backlog.scripts]
+sync = "go -C noodle run ./adapters github-projects-sync"
+add = "go -C noodle run ./adapters github-projects-add"
+done = "go -C noodle run ./adapters github-projects-done"
+edit = "go -C noodle run ./adapters github-projects-edit"
+
+[runtime]
+default = "process"
+
+[runtime.sprites]
+sprite_name = "noodle-dev"
