@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -63,6 +64,15 @@ func WorktreePath(root, name string) string {
 
 // IsCWDInsideWorktree reports whether cwd is at or below wtPath.
 func IsCWDInsideWorktree(cwd, wtPath string) bool {
+	cwd = filepath.Clean(cwd)
+	wtPath = filepath.Clean(wtPath)
+	if runtime.GOOS == "windows" {
+		if strings.EqualFold(cwd, wtPath) {
+			return true
+		}
+		prefix := wtPath + string(filepath.Separator)
+		return len(cwd) >= len(prefix) && strings.EqualFold(cwd[:len(prefix)], prefix)
+	}
 	return cwd == wtPath || strings.HasPrefix(cwd, wtPath+string(filepath.Separator))
 }
 
