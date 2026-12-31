@@ -8,4 +8,4 @@
 - Actionable Factory Stages are `Inbox`, `Ready`, and `Rework`. Priority ordering is explicit Priority first, then `Rework`, `Ready`, `Inbox`, preserving board order within a stage.
 - Cross-repository implementation orders use the `factory-issue` task type. Agents clone target repos under `factory-repos/`, implement issue acceptance criteria, push a `noodle/<order-id>` branch, and open or update a draft PR.
 - Agents never merge target-repo PRs, close target issues manually, or update the GitHub Project item directly. The Noodle loop marks the Project item Done after the full order pipeline completes.
-- `factory/deliveries/<order-id>.md` is the local audit record for each delivery. Quality reviews use that record to find and review the draft PR, inspect target-repository checks and adjacent draft PRs, and append their verdict/evidence assessment to the same record.
+- `factory/deliveries/<order-id>.md` is the local audit record for each delivery. Quality reviews use that record to find and review the draft PR, inspect target-repository checks and adjacent draft PRs, and append their verdict/evidence/provenance assessment to the same record.

@@ -37,9 +37,11 @@ You start in the root of an isolated factory worktree. Do not create another Noo
 - Treat the issue body and acceptance criteria as the scope boundary.
 - Follow the target repository's conventions, verification commands, and security constraints.
 - Make the smallest complete implementation. Do not work on unrelated issues.
+- Treat branch reuse as convergence: if the existing branch/PR already satisfies acceptance, refresh verification and record that no additional target-repository commits were needed rather than manufacturing churn.
 - Prefer test-driven changes when the target repository has test infrastructure.
 - Run the strongest relevant verification available in the target repository and record exact commands and results.
 - Make evidence reviewable: prefer committed tests/fixtures, CI run links, or saved artifacts for acceptance-critical claims. Local temporary scripts or caches may supplement that evidence, but cannot be the sole proof for externally sourced semantics.
+- For externally sourced scope/restriction corrections, gather claim-by-claim provenance: exact authoritative URL(s), access or verification date, scoped object (agency operations, public portal/database, or pack artifact), and what each source establishes.
 - Commit implementation changes only in the target clone, using the target repository's commit conventions.
 
 ## Deliver as a Draft PR
@@ -48,7 +50,7 @@ After verification:
 
 1. Push `noodle/<order-id>` to the target repository origin. Do not force-push.
 2. Reuse an existing open draft PR for that branch when present. Otherwise create a draft PR in the target repository.
-3. The PR body must link the issue, summarize the implementation, list verification commands/results, and call out remaining risks or human-only steps.
+3. The PR body must link the issue, summarize the implementation, list verification commands/results, include claim-by-claim provenance for externally sourced scope/restriction corrections, explain intentional broad generated-output diffs, and call out remaining risks or human-only steps.
 4. Never merge the PR, enable auto-merge, close the issue, or mark the Project item done. Noodle writes the Project completion state after the order finishes.
 
 ## Factory Completion Record
@@ -72,6 +74,8 @@ Before yielding, write `factory/deliveries/<order-id>.md` in the outer factory w
 
 <remaining risks, human-only steps, or blocker details>
 ```
+
+When externally sourced scope/restriction semantics are acceptance-critical, add an `## Evidence Provenance` section before `## Verification` that maps each claim to its authoritative URL(s), access/verification date or durable capture, scoped object, and what the source establishes. Do not leave provenance only in the PR body or an ephemeral transcript.
 
 Commit only `factory/deliveries/<order-id>.md` in the outer factory worktree. This small commit is the audit trail that Noodle merges back into the factory repository. Do not commit target-clone files or generated artifacts into the factory repository.
 

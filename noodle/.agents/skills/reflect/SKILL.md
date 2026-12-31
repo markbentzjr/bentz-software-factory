@@ -28,6 +28,10 @@ Review the conversation and persist learnings — to `brain/`, to skill files, o
 4. **Route each learning** to the right destination (see Routing below)
 5. **Update `brain/index.md`** if any brain files were added or removed
 
+### Factory pipeline evidence
+
+When running as a follow-up stage, prior cook conversations may be unavailable. Reconstruct the episode from durable artifacts — delivery records, quality-review sections, commits/diffs, PR bodies/checks, and the stage prompt — and reflect on evidence gaps as orchestration findings. Do not invent missing conversation details.
+
 ## Routing
 
 Not everything belongs in the brain. Route each learning to where it will have the most impact.

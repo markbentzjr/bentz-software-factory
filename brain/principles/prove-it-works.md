@@ -33,6 +33,7 @@ After completing any task, ask: **"How do I prove this actually works?"**
 ### External data semantics
 
 - Prove externally sourced semantics against source-native artifacts end to end: captured input, normalized output, and negative invariants (fields that must stay blank or untranslated).
+- For source-scope/restriction corrections, define the object being scoped (agency operations, public portal/database, or pack artifact) and map each acceptance-critical claim to exact authoritative URL(s) with access or verification dates. When different pages establish different claims, cite each one and reconcile apparent contradictions instead of cherry-picking.
 - Synthetic regression tests lock the behavior, but cannot alone prove a live external source interpretation.
 - Audit evidence must be durable and reviewable. A local temporary script or cache can supplement committed tests, fixtures, or CI artifacts; it cannot be the sole proof.
 
