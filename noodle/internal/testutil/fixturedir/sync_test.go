@@ -76,6 +76,35 @@ func TestSyncExpectedMarkdownCheckMode(t *testing.T) {
 	}
 }
 
+func TestComputeFixtureInputHashNormalizesLineEndings(t *testing.T) {
+	lfRoot := t.TempDir()
+	crlfRoot := t.TempDir()
+	crRoot := t.TempDir()
+	writeFile(t, filepath.Join(lfRoot, "state-01", "input.ndjson"), "alpha\nbeta\n")
+	writeFile(t, filepath.Join(crlfRoot, "state-01", "input.ndjson"), "alpha\r\nbeta\r\n")
+	writeFile(t, filepath.Join(crRoot, "state-01", "input.ndjson"), "alpha\rbeta\r")
+
+	lfHash, err := computeFixtureInputHash(lfRoot)
+	if err != nil {
+		t.Fatalf("hash LF fixture: %v", err)
+	}
+	crlfHash, err := computeFixtureInputHash(crlfRoot)
+	if err != nil {
+		t.Fatalf("hash CRLF fixture: %v", err)
+	}
+	crHash, err := computeFixtureInputHash(crRoot)
+	if err != nil {
+		t.Fatalf("hash CR fixture: %v", err)
+	}
+
+	if crlfHash != lfHash {
+		t.Fatalf("CRLF hash = %s, want LF hash %s", crlfHash, lfHash)
+	}
+	if crHash != lfHash {
+		t.Fatalf("CR hash = %s, want LF hash %s", crHash, lfHash)
+	}
+}
+
 func TestSyncExpectedMarkdownIgnoresGitIgnoredInputs(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
