@@ -143,3 +143,57 @@ func writeProcessJSON(t *testing.T, sessionDir string, pid int) {
 		t.Fatalf("write process.json: %v", err)
 	}
 }
+
+func TestRefreshAdoptedTargetsRetainsTerminalRemoteCompletion(t *testing.T) {
+	runtimeDir := t.TempDir()
+	sessionID := "cook-remote-terminal"
+	sessionDir := filepath.Join(runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionDir, "spawn.json"), []byte(`{"runtime":"devin"}`), 0o644); err != nil {
+		t.Fatalf("write spawn.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionDir, "meta.json"), []byte(`{"status":"completed"}`), 0o644); err != nil {
+		t.Fatalf("write meta.json: %v", err)
+	}
+
+	l := &Loop{
+		runtimeDir: runtimeDir,
+		cooks: cookTracker{
+			adoptedTargets:  map[string]string{"order-remote": sessionID},
+			adoptedSessions: []string{sessionID},
+		},
+	}
+	l.refreshAdoptedTargets()
+	if got := l.cooks.adoptedTargets["order-remote"]; got != sessionID {
+		t.Fatalf("terminal remote adopted target = %q, want retained %q", got, sessionID)
+	}
+}
+
+func TestRefreshAdoptedTargetsPrunesDeadRunningRemote(t *testing.T) {
+	runtimeDir := t.TempDir()
+	sessionID := "cook-remote-running"
+	sessionDir := filepath.Join(runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionDir, "spawn.json"), []byte(`{"runtime":"devin"}`), 0o644); err != nil {
+		t.Fatalf("write spawn.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionDir, "meta.json"), []byte(`{"status":"running"}`), 0o644); err != nil {
+		t.Fatalf("write meta.json: %v", err)
+	}
+
+	l := &Loop{
+		runtimeDir: runtimeDir,
+		cooks: cookTracker{
+			adoptedTargets:  map[string]string{"order-remote": sessionID},
+			adoptedSessions: []string{sessionID},
+		},
+	}
+	l.refreshAdoptedTargets()
+	if len(l.cooks.adoptedTargets) != 0 {
+		t.Fatalf("adoptedTargets = %d, want 0 without a remote heartbeat", len(l.cooks.adoptedTargets))
+	}
+}

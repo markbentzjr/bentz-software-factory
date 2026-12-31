@@ -16,6 +16,9 @@ func TestGenerateSkillContent(t *testing.T) {
 	if !strings.Contains(generated, "## Configuration") {
 		t.Fatal("generated skill missing Configuration section")
 	}
+	if !strings.Contains(generated, "claude | codex | devin") {
+		t.Fatal("generated skill missing supported provider guidance")
+	}
 }
 
 func TestGeneratedSkillContainsAllCommands(t *testing.T) {

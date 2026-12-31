@@ -40,6 +40,9 @@ func TestEnsureProjectStructureFreshDirectory(t *testing.T) {
 	if !strings.Contains(string(data), `mode = "supervised"`) {
 		t.Fatalf(".noodle.toml missing expected content, got:\n%s", data)
 	}
+	if !strings.Contains(string(data), `provider = "claude"  # claude | codex | devin`) {
+		t.Fatalf(".noodle.toml missing supported provider guidance, got:\n%s", data)
+	}
 
 	// Verify generated config is parseable
 	parsed, err := config.Parse(data)

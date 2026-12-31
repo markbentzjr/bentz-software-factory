@@ -12,12 +12,13 @@ import (
 )
 
 const (
-	defaultRoutingProvider = "claude"
-	defaultRoutingModel    = "claude-opus-4-6"
-	defaultMode            = string(state.RunModeSupervised)
-	defaultMaxConcurrency  = 4
-	defaultRuntimeName     = "process"
-	defaultServerPort      = 3000
+	defaultRoutingProvider   = "claude"
+	defaultRoutingModel      = "claude-opus-4-6"
+	defaultDevinRoutingModel = "swe-2-1"
+	defaultMode              = string(state.RunModeSupervised)
+	defaultMaxConcurrency    = 4
+	defaultRuntimeName       = "process"
+	defaultServerPort        = 3000
 )
 
 // Load reads and validates config from disk.
@@ -74,9 +75,6 @@ func applyDefaultsFromMetadata(config *Config, metadata toml.MetaData, diagnosti
 	if !metadata.IsDefined("routing", "defaults", "provider") {
 		config.Routing.Defaults.Provider = defaultRoutingProvider
 	}
-	if !metadata.IsDefined("routing", "defaults", "model") {
-		config.Routing.Defaults.Model = defaultRoutingModel
-	}
 
 	if !metadata.IsDefined("mode") {
 		config.Mode = defaultMode
@@ -88,6 +86,7 @@ func applyDefaultsFromMetadata(config *Config, metadata toml.MetaData, diagnosti
 
 	config.Runtime.spritesDefined = metadata.IsDefined("runtime", "sprites")
 	config.Runtime.cursorDefined = metadata.IsDefined("runtime", "cursor")
+	config.Runtime.devinDefined = metadata.IsDefined("runtime", "devin")
 	if !metadata.IsDefined("runtime", "default") {
 		config.Runtime.Default = defaultRuntimeName
 	}
@@ -99,6 +98,9 @@ func applyDefaultsFromMetadata(config *Config, metadata toml.MetaData, diagnosti
 	}
 	if !metadata.IsDefined("runtime", "cursor", "max_concurrent") {
 		config.Runtime.Cursor.MaxConcurrent = 10
+	}
+	if !metadata.IsDefined("runtime", "devin", "max_concurrent") {
+		config.Runtime.Devin.MaxConcurrent = 2
 	}
 
 	if !metadata.IsDefined("server", "port") {
@@ -233,7 +235,7 @@ func normalizeParsedValues(config *Config, metadata toml.MetaData, diagnostics *
 			)
 		}
 		config.Routing.Defaults.Provider = defaultRoutingProvider
-	case "claude", "codex":
+	case "claude", "codex", "devin":
 		config.Routing.Defaults.Provider = provider
 	default:
 		appendNormalizedValueDiagnostic(diagnostics, "routing.defaults.provider",
@@ -243,12 +245,16 @@ func normalizeParsedValues(config *Config, metadata toml.MetaData, diagnostics *
 	}
 
 	if strings.TrimSpace(config.Routing.Defaults.Model) == "" {
+		modelDefault := defaultRoutingModel
+		if config.Routing.Defaults.Provider == "devin" {
+			modelDefault = defaultDevinRoutingModel
+		}
 		if metadata.IsDefined("routing", "defaults", "model") {
 			appendNormalizedValueDiagnostic(diagnostics, "routing.defaults.model",
-				fmt.Sprintf("model not set; using %q", defaultRoutingModel),
+				fmt.Sprintf("model not set; using %q", modelDefault),
 			)
 		}
-		config.Routing.Defaults.Model = defaultRoutingModel
+		config.Routing.Defaults.Model = modelDefault
 	}
 
 	if config.Concurrency.MaxConcurrency <= 0 {
@@ -265,7 +271,7 @@ func normalizeParsedValues(config *Config, metadata toml.MetaData, diagnostics *
 	} else {
 		config.Runtime.Default = stringx.Normalize(config.Runtime.Default)
 		switch config.Runtime.Default {
-		case "process", "sprites", "cursor":
+		case "process", "sprites", "cursor", "devin":
 		default:
 			appendNormalizedValueDiagnostic(diagnostics, "runtime.default",
 				fmt.Sprintf("runtime.default %q unsupported; using %q", config.Runtime.Default, defaultRuntimeName),
@@ -293,6 +299,13 @@ func normalizeParsedValues(config *Config, metadata toml.MetaData, diagnostics *
 		metadata.IsDefined("runtime", "cursor", "max_concurrent"),
 		&config.Runtime.Cursor.MaxConcurrent,
 		10,
+		diagnostics,
+	)
+	normalizeRuntimeMaxConcurrent(
+		"runtime.devin.max_concurrent",
+		metadata.IsDefined("runtime", "devin", "max_concurrent"),
+		&config.Runtime.Devin.MaxConcurrent,
+		2,
 		diagnostics,
 	)
 

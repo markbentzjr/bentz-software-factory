@@ -24,4 +24,6 @@ factory-repos/
 
 # Obsidian
 brain/.obsidian/
-.worktrees/
+
+# Python
+__pycache__/

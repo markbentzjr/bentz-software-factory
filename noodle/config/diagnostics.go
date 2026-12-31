@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/poteto/noodle/internal/filex"
@@ -29,24 +28,77 @@ func Validate(config Config) ValidationResult {
 	} else if !isKnownProvider(config.Routing.Defaults.Provider) {
 		result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
 			FieldPath: "routing.defaults.provider",
-			Message:   fmt.Sprintf("unknown provider %q (valid: claude, codex)", config.Routing.Defaults.Provider),
+			Message:   fmt.Sprintf("unknown provider %q (valid: claude, codex, devin)", config.Routing.Defaults.Provider),
 			Severity:  DiagnosticSeverityFatal,
-			Fix:       "Set routing.defaults.provider to \"claude\" or \"codex\" in .noodle.toml.",
+			Fix:       "Set routing.defaults.provider to \"claude\", \"codex\", or \"devin\" in .noodle.toml.",
 			Code:      DiagnosticCodeProviderUnknown,
 		})
 	}
 
 	if rd := stringx.Normalize(config.Runtime.Default); rd != "" {
 		switch rd {
-		case "process", "sprites", "cursor":
-			// Known runtimes — ok.
+		case "process", "sprites", "cursor", "devin":
+			// Known runtimes are valid.
 		default:
 			result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
 				FieldPath: "runtime.default",
-				Message:   fmt.Sprintf("unknown runtime %q (valid: process, sprites, cursor)", config.Runtime.Default),
+				Message:   fmt.Sprintf("unknown runtime %q (valid: process, sprites, cursor, devin)", config.Runtime.Default),
 				Severity:  DiagnosticSeverityWarning,
-				Fix:       "Set runtime.default to \"process\", \"sprites\", or \"cursor\" in .noodle.toml.",
+				Fix:       "Set runtime.default to \"process\", \"sprites\", \"cursor\", or \"devin\" in .noodle.toml.",
 				Code:      DiagnosticCodeRuntimeDefaultUnknown,
+			})
+		}
+	}
+
+	if config.Runtime.devinDefined || stringx.Normalize(config.Runtime.Default) == "devin" {
+		devin := config.Runtime.Devin
+		if strings.TrimSpace(devin.OrgID) == "" {
+			result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
+				FieldPath: "runtime.devin.org_id",
+				Message:   "devin org_id is not configured",
+				Severity:  DiagnosticSeverityFatal,
+				Fix:       "Set runtime.devin.org_id in .noodle.toml.",
+				Code:      DiagnosticCodeRuntimeDevinOrgIDMissing,
+			})
+		}
+		if strings.TrimSpace(devin.Repository) == "" {
+			result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
+				FieldPath: "runtime.devin.repository",
+				Message:   "devin repository is not configured",
+				Severity:  DiagnosticSeverityFatal,
+				Fix:       "Set runtime.devin.repository in .noodle.toml.",
+				Code:      DiagnosticCodeRuntimeDevinRepositoryMissing,
+			})
+		}
+		if devin.Token() == "" {
+			tokenEnv := strings.TrimSpace(devin.TokenEnv)
+			if tokenEnv == "" {
+				tokenEnv = "DEVIN_API_TOKEN"
+			}
+			result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
+				FieldPath: "runtime.devin.token_env",
+				Message:   fmt.Sprintf("devin api token environment variable %s is not set", tokenEnv),
+				Severity:  DiagnosticSeverityFatal,
+				Fix:       fmt.Sprintf("Set %s or configure runtime.devin.token_env to an environment variable containing a Devin API token.", tokenEnv),
+				Code:      DiagnosticCodeRuntimeDevinTokenMissing,
+				Meta: map[string]string{
+					"env": tokenEnv,
+				},
+			})
+		}
+	}
+
+	if platform := stringx.Normalize(config.Runtime.Devin.Platform); platform != "" {
+		switch platform {
+		case "linux", "macos", "windows":
+			// Supported Devin Cloud platforms.
+		default:
+			result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
+				FieldPath: "runtime.devin.platform",
+				Message:   fmt.Sprintf("devin platform %q unsupported (valid: linux, macos, windows)", config.Runtime.Devin.Platform),
+				Severity:  DiagnosticSeverityWarning,
+				Fix:       "Set runtime.devin.platform to \"linux\", \"macos\", or \"windows\", or remove it in .noodle.toml.",
+				Code:      DiagnosticCodeRuntimePlatformUnsupported,
 			})
 		}
 	}
@@ -75,6 +127,7 @@ func Validate(config Config) ValidationResult {
 	}
 	appendAgentDirDiagnostic("agents.claude.path", config.Agents.Claude.Path)
 	appendAgentDirDiagnostic("agents.codex.path", config.Agents.Codex.Path)
+	appendAgentDirDiagnostic("agents.devin.path", config.Agents.Devin.Path)
 
 	if _, hasBacklog := config.Adapters["backlog"]; !hasBacklog {
 		result.Diagnostics = append(result.Diagnostics, ConfigDiagnostic{
@@ -153,12 +206,13 @@ func commandLooksPath(token string) bool {
 	}
 	return strings.HasPrefix(token, ".") ||
 		strings.HasPrefix(token, "/") ||
-		strings.Contains(token, string(filepath.Separator))
+		strings.Contains(token, "/") ||
+		strings.Contains(token, `\`)
 }
 
 func isKnownProvider(provider string) bool {
 	switch stringx.Normalize(provider) {
-	case "claude", "codex":
+	case "claude", "codex", "devin":
 		return true
 	}
 	return false

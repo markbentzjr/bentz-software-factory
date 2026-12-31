@@ -7,7 +7,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
+	"github.com/poteto/noodle/dispatcher"
+	"github.com/poteto/noodle/internal/filex"
 	"github.com/poteto/noodle/internal/stringx"
 )
 
@@ -67,7 +70,21 @@ func (l *Loop) buildAdoptedCook(targetID string, sessionID string, status string
 	return nil, false, nil
 }
 
+func (l *Loop) markSessionRecoveryComplete(sessionID string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return
+	}
+	payload, err := json.Marshal(map[string]string{"completed_at": time.Now().UTC().Format(time.RFC3339Nano)})
+	if err != nil {
+		return
+	}
+	path := filepath.Join(l.runtimeDir, "sessions", sessionID, dispatcher.SessionRecoveryCompleteFilename)
+	_ = filex.WriteFileAtomic(path, payload)
+}
+
 func (l *Loop) dropAdoptedTarget(targetID string, sessionID string) {
+	l.markSessionRecoveryComplete(sessionID)
 	delete(l.cooks.adoptedTargets, targetID)
 	filtered := l.cooks.adoptedSessions[:0]
 	for _, id := range l.cooks.adoptedSessions {

@@ -33,7 +33,7 @@ func EnsureProjectStructure(projectDir string, w io.Writer) error {
 			content: `mode = "supervised"
 
 [routing.defaults]
-provider = "claude"
+provider = "claude"  # claude | codex | devin
 model = "claude-opus-4-6"
 
 [skills]

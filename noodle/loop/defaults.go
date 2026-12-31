@@ -8,6 +8,7 @@ import (
 
 	"github.com/poteto/noodle/adapter"
 	"github.com/poteto/noodle/config"
+	"github.com/poteto/noodle/devinapi"
 	"github.com/poteto/noodle/dispatcher"
 	"github.com/poteto/noodle/internal/stringx"
 	"github.com/poteto/noodle/mise"
@@ -28,22 +29,13 @@ func (noOpWorktree) HasUnmergedCommits(string) (bool, error)       { return fals
 func defaultDependencies(projectDir, runtimeDir, noodleBin string, cfg config.Config, logger *slog.Logger, sink dispatcher.SessionEventSink) Dependencies {
 	resolver := skill.Resolver{SearchPaths: cfg.Skills.Paths}
 	local := dispatcher.NewProcessDispatcher(dispatcher.ProcessDispatcherConfig{
-		ProjectDir:    projectDir,
-		RuntimeDir:    runtimeDir,
-		NoodleBin:     noodleBin,
-		SkillResolver: resolver,
-		RuntimeKind:   "process",
-		Sink:          sink,
-		ProviderConfigs: dispatcher.ProviderConfigs{
-			Claude: dispatcher.ProviderConfig{
-				Path: cfg.Agents.Claude.Path,
-				Args: cfg.Agents.Claude.Args,
-			},
-			Codex: dispatcher.ProviderConfig{
-				Path: cfg.Agents.Codex.Path,
-				Args: cfg.Agents.Codex.Args,
-			},
-		},
+		ProjectDir:      projectDir,
+		RuntimeDir:      runtimeDir,
+		NoodleBin:       noodleBin,
+		SkillResolver:   resolver,
+		RuntimeKind:     "process",
+		Sink:            sink,
+		ProviderConfigs: providerConfigsFromConfig(cfg),
 	})
 	runtimes := map[string]loopruntime.Runtime{
 		"process": loopruntime.NewProcessRuntime(local, runtimeDir, cfg.Runtime.Process.MaxConcurrent),
@@ -68,6 +60,30 @@ func defaultDependencies(projectDir, runtimeDir, noodleBin string, cfg config.Co
 			runtimes["sprites"] = r
 		}
 	}
+	if runtimeEnabled(cfg.AvailableRuntimes(), "devin") {
+		api, err := devinapi.NewClient(devinapi.Config{
+			Token:   cfg.Runtime.Devin.Token(),
+			OrgID:   cfg.Runtime.Devin.OrgID,
+			BaseURL: cfg.Runtime.Devin.BaseURL,
+		})
+		if err != nil {
+			logger.Warn("devin runtime unavailable", "error", err)
+		} else {
+			cloud := dispatcher.NewDevinCloudDispatcher(dispatcher.DevinCloudDispatcherConfig{
+				ProjectDir:    projectDir,
+				RuntimeDir:    runtimeDir,
+				SkillResolver: resolver,
+				API:           api,
+				OrgID:         cfg.Runtime.Devin.OrgID,
+				Repository:    cfg.Runtime.Devin.Repository,
+				Platform:      cfg.Runtime.Devin.Platform,
+				DevinVersion:  cfg.Runtime.Devin.DevinVersion,
+				MaxACULimit:   cfg.Runtime.Devin.MaxACULimit,
+				Sink:          sink,
+			})
+			runtimes["devin"] = loopruntime.NewDevinCloudRuntime(cloud, runtimeDir, cfg.Runtime.Devin.MaxConcurrent)
+		}
+	}
 
 	wtApp, _ := worktree.NewApp()
 	var wt WorktreeManager
@@ -88,6 +104,23 @@ func defaultDependencies(projectDir, runtimeDir, noodleBin string, cfg config.Co
 		OrdersFile:     filepath.Join(runtimeDir, "orders.json"),
 		OrdersNextFile: filepath.Join(runtimeDir, "orders-next.json"),
 		StatusFile:     filepath.Join(runtimeDir, "status.json"),
+	}
+}
+
+func providerConfigsFromConfig(cfg config.Config) dispatcher.ProviderConfigs {
+	return dispatcher.ProviderConfigs{
+		Claude: dispatcher.ProviderConfig{
+			Path: cfg.Agents.Claude.Path,
+			Args: cfg.Agents.Claude.Args,
+		},
+		Codex: dispatcher.ProviderConfig{
+			Path: cfg.Agents.Codex.Path,
+			Args: cfg.Agents.Codex.Args,
+		},
+		Devin: dispatcher.ProviderConfig{
+			Path: cfg.Agents.Devin.Path,
+			Args: cfg.Agents.Devin.Args,
+		},
 	}
 }
 

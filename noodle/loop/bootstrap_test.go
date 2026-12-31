@@ -435,16 +435,19 @@ func TestLoopContinuesWithExhaustedBootstrap(t *testing.T) {
 func TestBootstrapPromptContainsHistoryDirForProvider(t *testing.T) {
 	cases := []struct {
 		provider string
-		expected string
+		expected []string
 	}{
-		{"claude", ".claude/"},
-		{"codex", ".codex/"},
-		{"other", ".claude/"},
+		{"claude", []string{".claude/"}},
+		{"codex", []string{".codex/"}},
+		{"devin", []string{`%APPDATA%\devin`, "~/.config/devin", "conversation/config"}},
+		{"other", []string{".claude/", ".codex/", "~/.config/devin"}},
 	}
 	for _, tc := range cases {
 		prompt := buildBootstrapPrompt(tc.provider)
-		if !strings.Contains(prompt, tc.expected) {
-			t.Fatalf("provider=%q: prompt missing %q", tc.provider, tc.expected)
+		for _, expected := range tc.expected {
+			if !strings.Contains(prompt, expected) {
+				t.Fatalf("provider=%q: prompt missing %q", tc.provider, expected)
+			}
 		}
 	}
 }

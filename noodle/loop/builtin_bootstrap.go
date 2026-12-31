@@ -20,7 +20,7 @@ Use Skill(skill-creator) to help write the skill file.
 
 2. Inspect the project to understand its shape:
    - Read ` + "`todos.md`" + ` if it exists (backlog items)
-   - Read conversation history from {{history_dirs}} to understand what the project does
+   - Inspect available agent conversation/config history from {{history_dirs}} to understand what the project does
    - Read ` + "`.noodle.toml`" + ` for project configuration
    - Skim the top-level directory structure
 
@@ -81,8 +81,10 @@ func buildBootstrapPrompt(provider string) string {
 		historyDirs = "`.codex/` (and `.claude/` if it exists)"
 	case "claude":
 		historyDirs = "`.claude/` (and `.codex/` if it exists)"
+	case "devin":
+		historyDirs = "Devin CLI conversation/config under `%APPDATA%\\devin` (Windows) or `~/.config/devin` (Unix), plus `.claude/` or `.codex/` if present"
 	default:
-		historyDirs = "`.claude/` and/or `.codex/` if they exist"
+		historyDirs = "`.claude/`, `.codex/`, or Devin CLI history under `%APPDATA%\\devin` (Windows) / `~/.config/devin` (Unix), if present"
 	}
 
 	return strings.ReplaceAll(bootstrapPrompt, "{{history_dirs}}", historyDirs)

@@ -53,6 +53,7 @@ type ProviderConfig struct {
 type AgentsConfig struct {
 	Claude ProviderConfig `toml:"claude"`
 	Codex  ProviderConfig `toml:"codex"`
+	Devin  ProviderConfig `toml:"devin"`
 }
 
 // RuntimeConfig controls the default runtime for spawned cook sessions.
@@ -61,9 +62,11 @@ type RuntimeConfig struct {
 	Process ProcessConfig `toml:"process"`
 	Sprites SpritesConfig `toml:"sprites"`
 	Cursor  CursorConfig  `toml:"cursor"`
+	Devin   DevinConfig   `toml:"devin"`
 
 	spritesDefined bool
 	cursorDefined  bool
+	devinDefined   bool
 }
 
 // MaxConcurrentFor returns the per-runtime concurrency cap for a given runtime name.
@@ -76,6 +79,8 @@ func (c RuntimeConfig) MaxConcurrentFor(name string) int {
 		return c.Sprites.MaxConcurrent
 	case "cursor":
 		return c.Cursor.MaxConcurrent
+	case "devin":
+		return c.Devin.MaxConcurrent
 	default:
 		return 0
 	}
@@ -98,6 +103,19 @@ type CursorConfig struct {
 	BaseURL       string `toml:"base_url"`
 	Repository    string `toml:"repository"`
 	MaxConcurrent int    `toml:"max_concurrent"`
+}
+
+// DevinConfig configures the Devin Cloud runtime. DevinVersion is a cloud
+// product version, not a local model slug.
+type DevinConfig struct {
+	OrgID         string `toml:"org_id"`
+	Repository    string `toml:"repository"`
+	TokenEnv      string `toml:"token_env"`
+	BaseURL       string `toml:"base_url"`
+	Platform      string `toml:"platform"`
+	DevinVersion  string `toml:"devin_version"`
+	MaxConcurrent int    `toml:"max_concurrent"`
+	MaxACULimit   int    `toml:"max_acu_limit"`
 }
 
 // ServerConfig controls the web UI server.
@@ -124,17 +142,21 @@ type ConfigDiagnostic struct {
 }
 
 const (
-	DiagnosticCodeRoutingDefaultsMissing = "routing_defaults_missing"
-	DiagnosticCodeAgentDirMissing        = "agent_dir_missing"
-	DiagnosticCodeAdapterSkillMissing    = "adapter_skill_missing"
-	DiagnosticCodeAdapterScriptEmpty     = "adapter_script_empty"
-	DiagnosticCodeAdapterScriptMissing   = "adapter_script_missing"
-	DiagnosticCodeProviderUnknown        = "provider_unknown"
-	DiagnosticCodeRuntimeDefaultUnknown  = "runtime_default_unknown"
-	DiagnosticCodeNoBacklogAdapter       = "no_backlog_adapter"
-	DiagnosticCodeConfigFieldRemoved     = "config_field_removed"
-	DiagnosticCodeConfigFieldUnknown     = "config_field_unknown"
-	DiagnosticCodeConfigValueNormalized  = "config_value_normalized"
+	DiagnosticCodeRoutingDefaultsMissing        = "routing_defaults_missing"
+	DiagnosticCodeAgentDirMissing               = "agent_dir_missing"
+	DiagnosticCodeAdapterSkillMissing           = "adapter_skill_missing"
+	DiagnosticCodeAdapterScriptEmpty            = "adapter_script_empty"
+	DiagnosticCodeAdapterScriptMissing          = "adapter_script_missing"
+	DiagnosticCodeProviderUnknown               = "provider_unknown"
+	DiagnosticCodeRuntimeDefaultUnknown         = "runtime_default_unknown"
+	DiagnosticCodeRuntimePlatformUnsupported    = "runtime_platform_unsupported"
+	DiagnosticCodeRuntimeDevinOrgIDMissing      = "runtime_devin_org_id_missing"
+	DiagnosticCodeRuntimeDevinRepositoryMissing = "runtime_devin_repository_missing"
+	DiagnosticCodeRuntimeDevinTokenMissing      = "runtime_devin_token_missing"
+	DiagnosticCodeNoBacklogAdapter              = "no_backlog_adapter"
+	DiagnosticCodeConfigFieldRemoved            = "config_field_removed"
+	DiagnosticCodeConfigFieldUnknown            = "config_field_unknown"
+	DiagnosticCodeConfigValueNormalized         = "config_value_normalized"
 )
 
 type ValidationResult struct {
@@ -190,6 +212,7 @@ func DefaultConfig() Config {
 			Process: ProcessConfig{MaxConcurrent: 4},
 			Sprites: SpritesConfig{MaxConcurrent: 50},
 			Cursor:  CursorConfig{MaxConcurrent: 10},
+			Devin:   DevinConfig{MaxConcurrent: 2},
 		},
 		Server: ServerConfig{
 			Port: 3000,
@@ -223,6 +246,12 @@ func (c Config) AvailableRuntimes() []string {
 	if c.Runtime.cursorDefined && c.Runtime.Cursor.APIKey() != "" {
 		available = append(available, "cursor")
 	}
+	if c.Runtime.devinDefined &&
+		strings.TrimSpace(c.Runtime.Devin.OrgID) != "" &&
+		strings.TrimSpace(c.Runtime.Devin.Repository) != "" &&
+		c.Runtime.Devin.Token() != "" {
+		available = append(available, "devin")
+	}
 	return available
 }
 
@@ -246,6 +275,14 @@ func (c CursorConfig) APIKey() string {
 	key := strings.TrimSpace(c.APIKeyEnv)
 	if key == "" {
 		key = "CURSOR_API_KEY"
+	}
+	return strings.TrimSpace(os.Getenv(key))
+}
+
+func (c DevinConfig) Token() string {
+	key := strings.TrimSpace(c.TokenEnv)
+	if key == "" {
+		key = "DEVIN_API_TOKEN"
 	}
 	return strings.TrimSpace(os.Getenv(key))
 }

@@ -209,3 +209,53 @@ func TestCompositeObserverDefaultsToLocalWhenSpawnMissing(t *testing.T) {
 		t.Fatalf("remote observer calls = %d, want 1", len(remoteObserver.calls))
 	}
 }
+
+func TestSessionAliveHonorsDevinCloudRemoteHeartbeat(t *testing.T) {
+	runtimeDir := t.TempDir()
+	sessionID := "cook-cloud"
+	sessionPath := filepath.Join(runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionPath, 0o755); err != nil {
+		t.Fatalf("mkdir session path: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionPath, "spawn.json"), []byte(`{"runtime":"devin"}`), 0o644); err != nil {
+		t.Fatalf("write spawn metadata: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionPath, "devin.json"), []byte(`{"cloud":true}`), 0o644); err != nil {
+		t.Fatalf("write devin metadata: %v", err)
+	}
+
+	now := time.Now().UTC()
+	payload, err := json.Marshal(map[string]any{
+		"timestamp":   now.Add(-10 * time.Second).Format(time.RFC3339Nano),
+		"ttl_seconds": 30,
+	})
+	if err != nil {
+		t.Fatalf("marshal heartbeat: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionPath, "heartbeat.json"), payload, 0o644); err != nil {
+		t.Fatalf("write heartbeat: %v", err)
+	}
+
+	if !SessionAlive(runtimeDir, sessionID) {
+		t.Fatal("expected fresh Devin Cloud heartbeat to keep session alive")
+	}
+}
+
+func TestSessionAliveDevinCloudRequiresHeartbeat(t *testing.T) {
+	runtimeDir := t.TempDir()
+	sessionID := "cook-cloud"
+	sessionPath := filepath.Join(runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionPath, 0o755); err != nil {
+		t.Fatalf("mkdir session path: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionPath, "spawn.json"), []byte(`{"runtime":"devin"}`), 0o644); err != nil {
+		t.Fatalf("write spawn metadata: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionPath, "devin.json"), []byte(`{"cloud":true}`), 0o644); err != nil {
+		t.Fatalf("write devin metadata: %v", err)
+	}
+
+	if SessionAlive(runtimeDir, sessionID) {
+		t.Fatal("expected missing Devin Cloud heartbeat to mean session is not alive")
+	}
+}

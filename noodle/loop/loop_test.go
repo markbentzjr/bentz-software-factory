@@ -1252,9 +1252,13 @@ func TestCycleCompletesAdoptedCookFromMetaState(t *testing.T) {
 		t.Fatalf("write prompt: %v", err)
 	}
 	worktreePath := filepath.Join(projectDir, ".worktrees", "42")
+	spawnMetadata, err := json.Marshal(map[string]string{"worktree_path": worktreePath})
+	if err != nil {
+		t.Fatalf("marshal spawn metadata: %v", err)
+	}
 	if err := os.WriteFile(
 		filepath.Join(runtimeDir, "sessions", sessionID, "spawn.json"),
-		[]byte(`{"worktree_path":"`+worktreePath+`"}`),
+		spawnMetadata,
 		0o644,
 	); err != nil {
 		t.Fatalf("write spawn metadata: %v", err)

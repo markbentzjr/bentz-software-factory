@@ -25,7 +25,7 @@ func TestDefaultConfigValues(t *testing.T) {
 	if config.Concurrency.MaxConcurrency != 4 {
 		t.Fatalf("concurrency.max_concurrency default = %d", config.Concurrency.MaxConcurrency)
 	}
-	if config.Agents.Claude.Path != "" || config.Agents.Codex.Path != "" {
+	if config.Agents.Claude.Path != "" || config.Agents.Codex.Path != "" || config.Agents.Devin.Path != "" {
 		t.Fatalf("agent path defaults should be empty: %#v", config.Agents)
 	}
 	if config.Runtime.Default != "process" {
@@ -39,6 +39,9 @@ func TestDefaultConfigValues(t *testing.T) {
 	}
 	if config.Runtime.Cursor.MaxConcurrent != 10 {
 		t.Fatalf("runtime.cursor.max_concurrent default = %d, want 10", config.Runtime.Cursor.MaxConcurrent)
+	}
+	if config.Runtime.Devin.MaxConcurrent != 2 {
+		t.Fatalf("runtime.devin.max_concurrent default = %d, want 2", config.Runtime.Devin.MaxConcurrent)
 	}
 
 	backlog, ok := config.Adapters["backlog"]
@@ -84,6 +87,10 @@ add = "gh issue create"
 done = "gh issue close"
 edit = "gh issue edit"
 
+[agents.devin]
+path = "/opt/devin"
+args = ["--verbose"]
+
 `
 
 	config, err := Parse([]byte(tomlPayload))
@@ -99,6 +106,63 @@ edit = "gh issue edit"
 	}
 	if config.Concurrency.MaxConcurrency != 2 {
 		t.Fatalf("concurrency.max_concurrency = %d", config.Concurrency.MaxConcurrency)
+	}
+	if config.Agents.Devin.Path != "/opt/devin" {
+		t.Fatalf("agents.devin.path = %q", config.Agents.Devin.Path)
+	}
+	if len(config.Agents.Devin.Args) != 1 || config.Agents.Devin.Args[0] != "--verbose" {
+		t.Fatalf("agents.devin.args = %#v", config.Agents.Devin.Args)
+	}
+}
+
+func TestParseDevinRuntimeConfig(t *testing.T) {
+	cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+
+[runtime]
+default = " DevIn "
+
+[runtime.devin]
+org_id = "org-123"
+repository = "example/repo"
+token_env = "NOODLE_DEVIN_TOKEN"
+base_url = "https://devin-api.example.test"
+platform = "linux"
+devin_version = "devin-2-5"
+max_concurrent = 3
+max_acu_limit = 25
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if cfg.Runtime.Default != "devin" {
+		t.Fatalf("runtime.default = %q, want devin", cfg.Runtime.Default)
+	}
+	if cfg.Runtime.Devin.OrgID != "org-123" {
+		t.Fatalf("runtime.devin.org_id = %q, want org-123", cfg.Runtime.Devin.OrgID)
+	}
+	if cfg.Runtime.Devin.Repository != "example/repo" {
+		t.Fatalf("runtime.devin.repository = %q, want example/repo", cfg.Runtime.Devin.Repository)
+	}
+	if cfg.Runtime.Devin.TokenEnv != "NOODLE_DEVIN_TOKEN" {
+		t.Fatalf("runtime.devin.token_env = %q, want NOODLE_DEVIN_TOKEN", cfg.Runtime.Devin.TokenEnv)
+	}
+	if cfg.Runtime.Devin.BaseURL != "https://devin-api.example.test" {
+		t.Fatalf("runtime.devin.base_url = %q, want https://devin-api.example.test", cfg.Runtime.Devin.BaseURL)
+	}
+	if cfg.Runtime.Devin.Platform != "linux" {
+		t.Fatalf("runtime.devin.platform = %q, want linux", cfg.Runtime.Devin.Platform)
+	}
+	if cfg.Runtime.Devin.DevinVersion != "devin-2-5" {
+		t.Fatalf("runtime.devin.devin_version = %q, want devin-2-5", cfg.Runtime.Devin.DevinVersion)
+	}
+	if cfg.Runtime.Devin.MaxConcurrent != 3 {
+		t.Fatalf("runtime.devin.max_concurrent = %d, want 3", cfg.Runtime.Devin.MaxConcurrent)
+	}
+	if cfg.Runtime.Devin.MaxACULimit != 25 {
+		t.Fatalf("runtime.devin.max_acu_limit = %d, want 25", cfg.Runtime.Devin.MaxACULimit)
 	}
 }
 
@@ -184,6 +248,140 @@ max_concurrency = 0
 				t.Fatalf("max_concurrency = %d, want %d", cfg.Concurrency.MaxConcurrency, test.wantMaxConcurrency)
 			}
 		})
+	}
+}
+
+func TestParseOmittedRoutingDefaultsStayOnClaude(t *testing.T) {
+	cfg, err := Parse([]byte(""))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if cfg.Routing.Defaults.Provider != "claude" {
+		t.Fatalf("provider = %q, want claude", cfg.Routing.Defaults.Provider)
+	}
+	if cfg.Routing.Defaults.Model != "claude-opus-4-6" {
+		t.Fatalf("model = %q, want claude-opus-4-6", cfg.Routing.Defaults.Model)
+	}
+}
+
+func TestParseDevinProviderSurvivesNormalization(t *testing.T) {
+	cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = " DevIn "
+model = "custom-devin-model"
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if cfg.Routing.Defaults.Provider != "devin" {
+		t.Fatalf("provider = %q, want devin", cfg.Routing.Defaults.Provider)
+	}
+	if cfg.Routing.Defaults.Model != "custom-devin-model" {
+		t.Fatalf("model = %q, want custom-devin-model", cfg.Routing.Defaults.Model)
+	}
+}
+
+func TestParseDevinProviderDefaultsToDevinModel(t *testing.T) {
+	cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = "devin"
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if cfg.Routing.Defaults.Provider != "devin" {
+		t.Fatalf("provider = %q, want devin", cfg.Routing.Defaults.Provider)
+	}
+	if cfg.Routing.Defaults.Model != "swe-2-1" {
+		t.Fatalf("model = %q, want swe-2-1", cfg.Routing.Defaults.Model)
+	}
+}
+
+func TestLoadDevinEmptyModelDiagnosticUsesDevinDefault(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "noodle.toml")
+	if err := os.WriteFile(path, []byte(`
+[routing.defaults]
+provider = "devin"
+model = ""
+`), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cfg, validation, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Routing.Defaults.Model != "swe-2-1" {
+		t.Fatalf("model = %q, want swe-2-1", cfg.Routing.Defaults.Model)
+	}
+	found := false
+	for _, diagnostic := range validation.Warnings() {
+		if diagnostic.FieldPath == "routing.defaults.model" && strings.Contains(diagnostic.Message, `using "swe-2-1"`) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected devin model normalization warning, got %#v", validation.Warnings())
+	}
+}
+
+func TestValidateDevinProviderAccepted(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Routing.Defaults.Provider = "devin"
+	cfg.Routing.Defaults.Model = "swe-2-1"
+
+	result := Validate(cfg)
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.Code == DiagnosticCodeProviderUnknown {
+			t.Fatalf("unexpected unknown provider diagnostic: %+v", diagnostic)
+		}
+	}
+}
+
+func TestValidateUnknownProviderListsDevin(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Routing.Defaults.Provider = "unknown-provider"
+
+	result := Validate(cfg)
+	found := false
+	for _, diagnostic := range result.Fatals() {
+		if diagnostic.Code != DiagnosticCodeProviderUnknown {
+			continue
+		}
+		found = true
+		if !strings.Contains(diagnostic.Message, "claude, codex, devin") {
+			t.Fatalf("provider diagnostic message = %q", diagnostic.Message)
+		}
+		if !strings.Contains(diagnostic.Fix, `"devin"`) {
+			t.Fatalf("provider diagnostic fix = %q", diagnostic.Fix)
+		}
+	}
+	if !found {
+		t.Fatal("expected unknown provider diagnostic")
+	}
+}
+
+func TestValidateDevinAgentPathDiagnostic(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Agents.Devin.Path = filepath.Join(t.TempDir(), "missing-devin")
+
+	result := Validate(cfg)
+	found := false
+	for _, diagnostic := range result.Fatals() {
+		if diagnostic.FieldPath == "agents.devin.path" {
+			found = true
+			if diagnostic.Code != DiagnosticCodeAgentDirMissing {
+				t.Fatalf("diagnostic code = %q, want %q", diagnostic.Code, DiagnosticCodeAgentDirMissing)
+			}
+			if diagnostic.Meta["path"] != cfg.Agents.Devin.Path {
+				t.Fatalf("diagnostic path meta = %q", diagnostic.Meta["path"])
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing expected fatal agents.devin.path diagnostic")
 	}
 }
 
@@ -288,6 +486,7 @@ func TestValidationRepairablesOnlyCanSpawn(t *testing.T) {
 	config := DefaultConfig()
 	config.Agents.Claude.Path = ""
 	config.Agents.Codex.Path = ""
+	config.Agents.Devin.Path = ""
 
 	result := Validate(config)
 	if !result.CanSpawn() {
@@ -521,6 +720,85 @@ sprite_name = "noodle-dev"
 	}
 }
 
+func TestAvailableRuntimesIncludesDevinWhenDefined(t *testing.T) {
+	t.Setenv("DEVIN_API_TOKEN", "token-value")
+
+	cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+
+[runtime.devin]
+org_id = "org-123"
+repository = "example/repo"
+`))
+	if err != nil {
+		t.Fatalf("parse config: %v", err)
+	}
+	if cfg.Runtime.Devin.MaxConcurrent != 2 {
+		t.Fatalf("runtime.devin.max_concurrent = %d, want default 2", cfg.Runtime.Devin.MaxConcurrent)
+	}
+
+	got := strings.Join(cfg.AvailableRuntimes(), ",")
+	if got != "process,devin" {
+		t.Fatalf("available runtimes = %q, want process,devin", got)
+	}
+}
+
+func TestAvailableRuntimesSkipsDevinWhenRequiredConfigMissing(t *testing.T) {
+	tests := []struct {
+		name    string
+		payload string
+		token   string
+	}{
+		{
+			name: "missing org_id",
+			payload: `
+[runtime.devin]
+repository = "example/repo"
+`,
+			token: "token-value",
+		},
+		{
+			name: "missing repository",
+			payload: `
+[runtime.devin]
+org_id = "org-123"
+`,
+			token: "token-value",
+		},
+		{
+			name: "missing token",
+			payload: `
+[runtime.devin]
+org_id = "org-123"
+repository = "example/repo"
+`,
+			token: "",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("DEVIN_API_TOKEN", test.token)
+
+			cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+` + test.payload))
+			if err != nil {
+				t.Fatalf("parse config: %v", err)
+			}
+
+			got := strings.Join(cfg.AvailableRuntimes(), ",")
+			if got != "process" {
+				t.Fatalf("available runtimes = %q, want process", got)
+			}
+		})
+	}
+}
+
 func TestSpritesTokenReadsCustomEnvVar(t *testing.T) {
 	oldA := os.Getenv("SPRITES_TOKEN")
 	oldB := os.Getenv("NOODLE_SPRITES_TOKEN")
@@ -541,6 +819,25 @@ func TestSpritesTokenReadsCustomEnvVar(t *testing.T) {
 	}
 }
 
+func TestDevinTokenReadsDefaultEnvVar(t *testing.T) {
+	t.Setenv("DEVIN_API_TOKEN", " chosen ")
+
+	cfg := DevinConfig{}
+	if got := cfg.Token(); got != "chosen" {
+		t.Fatalf("token = %q, want chosen", got)
+	}
+}
+
+func TestDevinTokenReadsCustomEnvVar(t *testing.T) {
+	t.Setenv("DEVIN_API_TOKEN", "ignored")
+	t.Setenv("NOODLE_DEVIN_TOKEN", "chosen")
+
+	cfg := DevinConfig{TokenEnv: "NOODLE_DEVIN_TOKEN"}
+	if got := cfg.Token(); got != "chosen" {
+		t.Fatalf("token = %q, want chosen", got)
+	}
+}
+
 func TestParsePerRuntimeMaxConcurrent(t *testing.T) {
 	cfg, err := Parse([]byte(`
 [routing.defaults]
@@ -553,6 +850,9 @@ max_concurrent = 8
 [runtime.sprites]
 max_concurrent = 100
 sprite_name = "test"
+
+[runtime.devin]
+max_concurrent = 5
 `))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
@@ -563,9 +863,12 @@ sprite_name = "test"
 	if cfg.Runtime.Sprites.MaxConcurrent != 100 {
 		t.Fatalf("runtime.sprites.max_concurrent = %d, want 100", cfg.Runtime.Sprites.MaxConcurrent)
 	}
-	// Cursor was not set — should get default.
+	// Cursor was not set and should get the default.
 	if cfg.Runtime.Cursor.MaxConcurrent != 10 {
 		t.Fatalf("runtime.cursor.max_concurrent = %d, want 10", cfg.Runtime.Cursor.MaxConcurrent)
+	}
+	if cfg.Runtime.Devin.MaxConcurrent != 5 {
+		t.Fatalf("runtime.devin.max_concurrent = %d, want 5", cfg.Runtime.Devin.MaxConcurrent)
 	}
 }
 
@@ -599,6 +902,259 @@ default = "tmux"
 	}
 	if !found {
 		t.Fatal("expected normalized runtime.default warning")
+	}
+}
+
+func TestValidateDevinRuntimeMissingRequiredConfigFatals(t *testing.T) {
+	t.Setenv("DEVIN_API_TOKEN", "")
+
+	cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+
+[runtime.devin]
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	result := Validate(cfg)
+	if result.CanSpawn() {
+		t.Fatal("CanSpawn should be false when required devin runtime config is missing")
+	}
+
+	want := []struct {
+		code      string
+		fieldPath string
+	}{
+		{DiagnosticCodeRuntimeDevinOrgIDMissing, "runtime.devin.org_id"},
+		{DiagnosticCodeRuntimeDevinRepositoryMissing, "runtime.devin.repository"},
+		{DiagnosticCodeRuntimeDevinTokenMissing, "runtime.devin.token_env"},
+	}
+	for _, wanted := range want {
+		found := false
+		for _, diagnostic := range result.Fatals() {
+			if diagnostic.Code != wanted.code {
+				continue
+			}
+			found = true
+			if diagnostic.FieldPath != wanted.fieldPath {
+				t.Errorf("diagnostic %s field path = %q, want %q", wanted.code, diagnostic.FieldPath, wanted.fieldPath)
+			}
+			if diagnostic.Message == "" {
+				t.Errorf("diagnostic %s should include a message", wanted.code)
+			}
+			if diagnostic.Fix == "" {
+				t.Errorf("diagnostic %s should include fix instructions", wanted.code)
+			}
+		}
+		if !found {
+			t.Errorf("missing expected fatal diagnostic %s", wanted.code)
+		}
+	}
+}
+
+func TestValidateDevinRuntimeRequiredConfigComplete(t *testing.T) {
+	t.Setenv("DEVIN_API_TOKEN", "token-value")
+
+	cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+
+[runtime.devin]
+org_id = "org-123"
+repository = "example/repo"
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	result := Validate(cfg)
+	for _, diagnostic := range result.Diagnostics {
+		switch diagnostic.Code {
+		case DiagnosticCodeRuntimeDevinOrgIDMissing,
+			DiagnosticCodeRuntimeDevinRepositoryMissing,
+			DiagnosticCodeRuntimeDevinTokenMissing:
+			t.Fatalf("unexpected missing devin config diagnostic: %+v", diagnostic)
+		}
+	}
+}
+
+func TestValidateDevinRuntimeTokenDiagnosticUsesCustomEnv(t *testing.T) {
+	t.Setenv("NOODLE_DEVIN_TOKEN", "")
+
+	cfg, err := Parse([]byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+
+[runtime.devin]
+org_id = "org-123"
+repository = "example/repo"
+token_env = "NOODLE_DEVIN_TOKEN"
+`))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+
+	result := Validate(cfg)
+	found := false
+	for _, diagnostic := range result.Fatals() {
+		if diagnostic.Code != DiagnosticCodeRuntimeDevinTokenMissing {
+			continue
+		}
+		found = true
+		if !strings.Contains(diagnostic.Message, "NOODLE_DEVIN_TOKEN") {
+			t.Fatalf("token diagnostic message = %q, want custom env var", diagnostic.Message)
+		}
+		if diagnostic.Meta["env"] != "NOODLE_DEVIN_TOKEN" {
+			t.Fatalf("token diagnostic env meta = %q, want NOODLE_DEVIN_TOKEN", diagnostic.Meta["env"])
+		}
+	}
+	if !found {
+		t.Fatal("expected fatal devin token diagnostic")
+	}
+}
+
+func TestValidateDevinRuntimeDefaultAccepted(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Runtime.Default = "devin"
+
+	result := Validate(cfg)
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.Code == DiagnosticCodeRuntimeDefaultUnknown {
+			t.Fatalf("unexpected unknown runtime diagnostic: %+v", diagnostic)
+		}
+	}
+}
+
+func TestValidateDevinRuntimeDefaultRequiresCloudConfig(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Runtime.Default = "devin"
+
+	result := Validate(cfg)
+	fatals := map[string]bool{}
+	for _, diagnostic := range result.Fatals() {
+		fatals[diagnostic.Code] = true
+	}
+	for _, code := range []string{
+		DiagnosticCodeRuntimeDevinOrgIDMissing,
+		DiagnosticCodeRuntimeDevinRepositoryMissing,
+		DiagnosticCodeRuntimeDevinTokenMissing,
+	} {
+		if !fatals[code] {
+			t.Fatalf("missing fatal diagnostic %s in %#v", code, result.Fatals())
+		}
+	}
+}
+
+func TestValidateDevinPlatformWarning(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Runtime.Devin.Platform = "freebsd"
+
+	result := Validate(cfg)
+	found := false
+	for _, diagnostic := range result.Warnings() {
+		if diagnostic.Code != DiagnosticCodeRuntimePlatformUnsupported {
+			continue
+		}
+		found = true
+		if diagnostic.FieldPath != "runtime.devin.platform" {
+			t.Fatalf("field path = %q, want runtime.devin.platform", diagnostic.FieldPath)
+		}
+		if diagnostic.Severity != DiagnosticSeverityWarning {
+			t.Fatalf("severity = %q, want warning", diagnostic.Severity)
+		}
+		if !strings.Contains(diagnostic.Message, "linux, macos, windows") {
+			t.Fatalf("platform diagnostic message = %q", diagnostic.Message)
+		}
+	}
+	if !found {
+		t.Fatal("expected unsupported devin platform warning")
+	}
+	if len(result.Fatals()) != 0 {
+		t.Fatalf("unsupported devin platform should not be fatal, got %#v", result.Fatals())
+	}
+}
+
+func TestValidateDevinPlatformAcceptedValues(t *testing.T) {
+	for _, platform := range []string{"linux", "macos", "windows", " Linux "} {
+		t.Run(platform, func(t *testing.T) {
+			cfg := DefaultConfig()
+			cfg.Runtime.Devin.Platform = platform
+
+			result := Validate(cfg)
+			for _, diagnostic := range result.Diagnostics {
+				if diagnostic.Code == DiagnosticCodeRuntimePlatformUnsupported {
+					t.Fatalf("unexpected unsupported platform diagnostic for %q: %+v", platform, diagnostic)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadWarnsOnUnsupportedDevinPlatform(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "noodle.toml")
+	if err := os.WriteFile(path, []byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+
+[runtime.devin]
+platform = "freebsd"
+`), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	_, validation, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	found := false
+	for _, diagnostic := range validation.Warnings() {
+		if diagnostic.FieldPath == "runtime.devin.platform" && diagnostic.Code == DiagnosticCodeRuntimePlatformUnsupported {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected runtime.devin.platform warning, got %#v", validation.Warnings())
+	}
+}
+
+func TestLoadNormalizesNegativeDevinMaxConcurrent(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "noodle.toml")
+	if err := os.WriteFile(path, []byte(`
+[routing.defaults]
+provider = "claude"
+model = "claude-sonnet-4-6"
+
+[runtime.devin]
+max_concurrent = -1
+`), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	cfg, validation, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Runtime.Devin.MaxConcurrent != 2 {
+		t.Fatalf("runtime.devin.max_concurrent = %d, want 2", cfg.Runtime.Devin.MaxConcurrent)
+	}
+	found := false
+	for _, diagnostic := range validation.Warnings() {
+		if diagnostic.FieldPath == "runtime.devin.max_concurrent" && diagnostic.Code == DiagnosticCodeConfigValueNormalized {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected runtime.devin.max_concurrent normalization warning, got %#v", validation.Warnings())
 	}
 }
 
@@ -673,6 +1229,7 @@ func TestMaxConcurrentForLookup(t *testing.T) {
 		Process: ProcessConfig{MaxConcurrent: 4},
 		Sprites: SpritesConfig{MaxConcurrent: 50},
 		Cursor:  CursorConfig{MaxConcurrent: 10},
+		Devin:   DevinConfig{MaxConcurrent: 2},
 	}
 	tests := []struct {
 		name string
@@ -683,6 +1240,8 @@ func TestMaxConcurrentForLookup(t *testing.T) {
 		{"sprites", 50},
 		{"SPRITES", 50},
 		{"cursor", 10},
+		{"devin", 2},
+		{"Devin", 2},
 		{"unknown", 0},
 	}
 	for _, tt := range tests {

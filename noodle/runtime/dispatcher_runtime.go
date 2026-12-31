@@ -72,6 +72,20 @@ func (r *DispatcherRuntime) watchDone(handle SessionHandle) {
 	r.mu.Unlock()
 }
 
+// Adopt registers an already-running dispatcher session with this runtime's
+// lifecycle and capacity accounting.
+func (r *DispatcherRuntime) Adopt(session dispatcher.Session) SessionHandle {
+	if r == nil || session == nil {
+		return nil
+	}
+	r.mu.Lock()
+	r.active++
+	r.mu.Unlock()
+	handle := dispatcherSessionHandle{session: session, runtimeDir: r.runtimeDir}
+	go r.watchDone(handle)
+	return handle
+}
+
 func (r *DispatcherRuntime) Terminate(handle SessionHandle) error {
 	if handle == nil {
 		return nil

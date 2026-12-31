@@ -13,6 +13,7 @@ import (
 	sprites "github.com/superfly/sprites-go"
 
 	"github.com/poteto/noodle/event"
+	"github.com/poteto/noodle/internal/filex"
 	"github.com/poteto/noodle/internal/shellx"
 	"github.com/poteto/noodle/skill"
 )
@@ -421,5 +422,5 @@ func writeSyncResult(runtimeDir, sessionID string, result SyncResult) error {
 	if err != nil {
 		return fmt.Errorf("encode spawn metadata: %w", err)
 	}
-	return os.WriteFile(path, encoded, 0o644)
+	return filex.WriteFileAtomic(path, encoded)
 }

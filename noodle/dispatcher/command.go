@@ -57,6 +57,18 @@ func codexBaseArgs(req DispatchRequest) []string {
 	return args
 }
 
+func devinBaseArgs(req DispatchRequest, cloud bool) []string {
+	args := []string{"acp"}
+	if cloud {
+		return append(args, "--cloud")
+	}
+	args = append(args, "--process-model", "in-process")
+	if strings.TrimSpace(req.Model) != "" {
+		args = append(args, "--model", req.Model)
+	}
+	return args
+}
+
 func generateSessionID(name string) (string, error) {
 	randBytes := make([]byte, 3)
 	if _, err := rand.Read(randBytes); err != nil {
@@ -94,7 +106,7 @@ func buildDispatchEnv(req DispatchRequest) []string {
 	env := make([]string, 0, len(os.Environ())+len(req.EnvVars)+4)
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
-		if strings.EqualFold(key, "CLAUDECODE") {
+		if strings.EqualFold(key, "CLAUDECODE") || strings.EqualFold(key, "ACP_BACKEND") {
 			continue
 		}
 		env = append(env, entry)
@@ -127,6 +139,8 @@ func composePrompts(provider, requestPrompt, preamble, skillSystemPrompt string)
 	if strings.EqualFold(provider, "codex") && strings.TrimSpace(preamble) != "" {
 		finalPrompt = requestPrompt + "\n\n---\n\n" + preamble
 	}
+	if strings.EqualFold(provider, "devin") && strings.TrimSpace(fullSystemPrompt) != "" {
+		finalPrompt = requestPrompt + "\n\n---\n\n" + fullSystemPrompt
+	}
 	return systemPrompt, finalPrompt
 }
-

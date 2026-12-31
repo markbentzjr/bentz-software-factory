@@ -11,6 +11,7 @@ import (
 func TestDiscoverRegistryExpandsHomeSkillPath(t *testing.T) {
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 
 	skillDir := filepath.Join(homeDir, ".noodle", "skills", "deploy")
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {

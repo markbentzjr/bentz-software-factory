@@ -66,6 +66,7 @@ func TestRuntimeCapabilities_EmptyCaps(t *testing.T) {
 func TestHelpers(t *testing.T) {
 	process := ProcessCaps
 	cursor := CursorCaps
+	devin := DevinCaps
 
 	if !CanSteer(process) {
 		t.Error("process should be steerable")
@@ -85,5 +86,18 @@ func TestHelpers(t *testing.T) {
 	}
 	if !NeedsRemoteSync(cursor) {
 		t.Error("cursor should need remote sync")
+	}
+
+	if !CanSteer(devin) {
+		t.Error("devin should be steerable")
+	}
+	if !NeedsPolling(devin) {
+		t.Error("devin should need polling")
+	}
+	if !NeedsRemoteSync(devin) {
+		t.Error("devin should need remote sync")
+	}
+	if devin.Has(CapHeartbeat) {
+		t.Error("devin should not need heartbeat")
 	}
 }
