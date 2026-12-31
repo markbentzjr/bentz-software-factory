@@ -39,10 +39,12 @@ func syncGitHubProjectBacklogWithSettings(
 	cache.Fingerprint = githubRepositorySyncFingerprint(cfg, settings, state)
 	verifiedSettings := settings
 	verifiedSettings.IssueSources = make([]githubrepo.Repository, 0, len(settings.IssueSources))
+	unverifiedSources := make(map[string]struct{}, len(settings.IssueSources))
 	var verificationWarnings []error
 	for _, source := range settings.IssueSources {
 		verified, err := (githubrepo.GHVerifier{Runner: cli}).VerifyWriteAccess(ctx, source.Name)
 		if err != nil {
+			unverifiedSources[githubRepositoryCacheKey(source.Name)] = struct{}{}
 			verificationWarnings = append(
 				verificationWarnings,
 				fmt.Errorf("skip linked repository %s after access verification failed: %w", source.Name, err),
@@ -50,6 +52,7 @@ func syncGitHubProjectBacklogWithSettings(
 			continue
 		}
 		if verified.Name != source.Name {
+			unverifiedSources[githubRepositoryCacheKey(source.Name)] = struct{}{}
 			verificationWarnings = append(
 				verificationWarnings,
 				fmt.Errorf(
@@ -63,21 +66,20 @@ func syncGitHubProjectBacklogWithSettings(
 		verifiedSettings.IssueSources = append(verifiedSettings.IssueSources, source)
 	}
 	reportGitHubSyncWarnings(verificationWarnings)
-	cacheAllowed := len(verificationWarnings) == 0
-	if cacheAllowed {
-		if cached, ok := readGitHubProjectSyncCache(cache); ok && time.Since(cached.FetchedAt) < cache.TTL {
-			_, err := io.WriteString(out, cached.Output)
-			return err
-		}
+	cached, hasCache := readGitHubProjectSyncCache(cache)
+	if hasCache && time.Since(cached.FetchedAt) < cache.TTL {
+		_, err := io.WriteString(out, filterUnverifiedRepositoryIssues(cached.Output, unverifiedSources))
+		return err
 	}
 
 	items, err := listGitHubProjectItems(ctx, cli, cfg)
 	if err != nil {
-		if cacheAllowed {
-			if cached, ok := readGitHubProjectSyncCache(cache); ok {
-				_, writeErr := io.WriteString(out, cached.Output)
-				return writeErr
-			}
+		if hasCache {
+			reportGitHubSyncWarnings([]error{
+				fmt.Errorf("GitHub Project item-list failed; using cached backlog: %w", err),
+			})
+			_, writeErr := io.WriteString(out, filterUnverifiedRepositoryIssues(cached.Output, unverifiedSources))
+			return writeErr
 		}
 		return err
 	}
@@ -92,11 +94,37 @@ func syncGitHubProjectBacklogWithSettings(
 			return err
 		}
 	}
-	if cacheAllowed && len(issueWarnings) == 0 {
+	if len(verificationWarnings) == 0 && len(issueWarnings) == 0 {
 		writeGitHubProjectSyncCache(cache, encoded.String())
 	}
 	_, err = out.Write(encoded.Bytes())
 	return err
+}
+
+func filterUnverifiedRepositoryIssues(output string, unverifiedSources map[string]struct{}) string {
+	if len(unverifiedSources) == 0 {
+		return output
+	}
+
+	var filtered strings.Builder
+	for _, line := range strings.SplitAfter(output, "\n") {
+		var item struct {
+			Source     string `json:"source"`
+			Repository string `json:"repository"`
+		}
+		if json.Unmarshal([]byte(line), &item) == nil &&
+			item.Source == "github-repository" {
+			if _, unverified := unverifiedSources[githubRepositoryCacheKey(item.Repository)]; unverified {
+				continue
+			}
+		}
+		filtered.WriteString(line)
+	}
+	return filtered.String()
+}
+
+func githubRepositoryCacheKey(repository string) string {
+	return strings.ToLower(strings.TrimSpace(repository))
 }
 
 func githubRepositorySyncFingerprint(

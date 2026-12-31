@@ -568,6 +568,7 @@ func TestSyncSkipsCachedLinkedIssuesAfterWriteAccessIsRevoked(t *testing.T) {
 		t.Fatalf("first sync: %v", err)
 	}
 
+	cache.TTL = time.Nanosecond
 	cli.permission = "READ"
 	cli.failOn = "item-list"
 	cli.calls = nil
