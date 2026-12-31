@@ -55,6 +55,7 @@
 - [[codebase/startup-auto-init-config-omits-backlog-adapter]]
 - [[codebase/tmux-shutdown-summary-buffer-race]]
 - [[codebase/unix-process-liveness-eperm]]
+- [[codebase/windows-atomic-rename-sharing]]
 - [[codebase/windows-cross-build-needs-os-specific-process-control]]
 - [[codebase/windows-ctrl-break-console-handler]]
 - [[codebase/worktree-gotchas]]
