@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -30,7 +31,11 @@ func TestCLIIntegrationStartScaffolds(t *testing.T) {
 	}
 
 	binDir := t.TempDir()
-	binPath := filepath.Join(binDir, "noodle")
+	binName := "noodle"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+	binPath := filepath.Join(binDir, binName)
 	build := exec.Command("go", "build", "-o", binPath, ".")
 	build.Dir = projectRoot
 	if out, err := build.CombinedOutput(); err != nil {
@@ -58,7 +63,7 @@ func TestCLIIntegrationStartScaffolds(t *testing.T) {
 	}
 	cmd := exec.Command(binPath, "start", "--once")
 	cmd.Dir = projectDir
-	cmd.Env = append(os.Environ(), "PATH="+binDir+":"+os.Getenv("PATH"))
+	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	output, err := cmd.CombinedOutput()
 	// start --once exits non-zero in a fresh project because skills haven't
@@ -66,7 +71,7 @@ func TestCLIIntegrationStartScaffolds(t *testing.T) {
 	// the failure is from missing skills, not from config or scaffolding.
 	if err != nil {
 		if !strings.Contains(string(output), "skill") {
-			t.Fatalf("noodle start --once failed for unexpected reason:\n%s", output)
+			t.Fatalf("noodle start --once failed for unexpected reason: %v\n%s", err, output)
 		}
 	}
 
@@ -100,11 +105,11 @@ func TestCLIIntegrationStartScaffolds(t *testing.T) {
 	// Run again — should be idempotent
 	cmd2 := exec.Command(binPath, "start", "--once")
 	cmd2.Dir = projectDir
-	cmd2.Env = append(os.Environ(), "PATH="+binDir+":"+os.Getenv("PATH"))
+	cmd2.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	output2, err := cmd2.CombinedOutput()
 	if err != nil {
 		if !strings.Contains(string(output2), "skill") {
-			t.Fatalf("second run failed for unexpected reason:\n%s", output2)
+			t.Fatalf("second run failed for unexpected reason: %v\n%s", err, output2)
 		}
 	}
 
