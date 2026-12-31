@@ -1,5 +1,5 @@
 ---
-priority: [115, 84, 88, 90, 118, 116, 117, 110, 96, 101, 100, 86, 111, 85, 69]
+priority: [115, 84, 88, 90, 118, 116, 117, 110, 96, 101, 100, 86, 111, 85]
 # Priority notes:
 #    codebase simplification program — root-cause-first execution of full audit
 #    deterministic completion detection — replace fragile completion heuristics
@@ -16,7 +16,6 @@ priority: [115, 84, 88, 90, 118, 116, 117, 110, 96, 101, 100, 86, 111, 85, 69]
 #   86 diffs integration — code-change review UX
 #   111 backlog-in-UI visibility — improve operator ergonomics
 #   85 .noodle.toml live reload — convenience, restart works fine
-#   69 cursor dispatcher — extended runtime, process+sprites cover launch
 ---
 
 # Todos
@@ -27,10 +26,6 @@ priority: [115, 84, 88, 90, 118, 116, 117, 110, 96, 101, 100, 86, 111, 85, 69]
 
 ## Onboarding & Getting Started
 
-
-## Remote Dispatchers
-
-69. [ ] Cursor dispatcher — implement CursorBackend (real HTTP client replacing stub), PollingDispatcher + pollingSession (deferred from plan 27 phase 4), webhook receiver endpoint on Noodle's HTTP server for status change notifications, factory wiring in loop/defaults.go. Flow: push worktree branch → launch Cursor Cloud Agent via API → agent pushes to target branch (no PR) → detect completion via webhook or polling → pull target branch back to worktree. [[plans/69-cursor-dispatcher/overview]]
 
 ## UI
 
