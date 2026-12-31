@@ -10,6 +10,9 @@ model = "claude-opus-4-6"
 [skills]
 paths = [".agents/skills"]
 
+[server]
+port = 8771
+
 [agents.claude]
 path = "~/.claude"
 args = ["--dangerously-skip-permissions", "--verbose"]
