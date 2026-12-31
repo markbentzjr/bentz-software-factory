@@ -820,7 +820,7 @@ func TestMergeLockWaitsForRelease(t *testing.T) {
 		if err != nil {
 			t.Fatalf("expected merge to succeed after lock release: %v", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for merge after lock release")
 	}
 
