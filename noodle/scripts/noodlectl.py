@@ -39,7 +39,7 @@ def windows_process_env() -> dict[str, str]:
 
 
 def noodle_executable() -> str:
-    candidates = [TOOL_ROOT / "bin" / "noodle.exe"]
+    candidates = [TOOL_ROOT / "bin" / "noodle", TOOL_ROOT / "bin" / "noodle.exe"]
     path_binary = shutil.which("noodle")
     if path_binary:
         candidates.append(Path(path_binary))
