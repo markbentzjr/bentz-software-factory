@@ -99,6 +99,7 @@ func TestRegistryErrorResetOnRebuild(t *testing.T) {
 	// Create a valid skill so discoverRegistry succeeds.
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 	skillDir := filepath.Join(homeDir, ".noodle", "skills", "execute")
 	if err := os.MkdirAll(skillDir, 0o755); err != nil {
 		t.Fatalf("create skill dir: %v", err)
@@ -141,6 +142,7 @@ func TestPrepareOrdersRescanRecoversMissingSkill(t *testing.T) {
 	// but a known stage alongside it should survive.
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 	projectDir := t.TempDir()
 	runtimeDir := filepath.Join(projectDir, ".noodle")
 	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
@@ -226,6 +228,7 @@ func TestPrepareOrdersRescanDropsGenuinelyUnknown(t *testing.T) {
 	// even after rebuild — should be dropped via auditOrders.
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 	projectDir := t.TempDir()
 	runtimeDir := filepath.Join(projectDir, ".noodle")
 	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
@@ -344,6 +347,7 @@ func TestEnsureSkillFreshExistingSkill(t *testing.T) {
 func TestEnsureSkillFreshMissingSkill(t *testing.T) {
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)
+	t.Setenv("USERPROFILE", homeDir)
 	projectDir := t.TempDir()
 	runtimeDir := filepath.Join(projectDir, ".noodle")
 	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
