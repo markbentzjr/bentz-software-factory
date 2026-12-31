@@ -19,8 +19,8 @@ var (
 	reTodoLine       = regexp.MustCompile(`^([0-9]+)\. \[([ xX])\] (.*)$`)
 	reTag            = regexp.MustCompile(`#[A-Za-z0-9_-]+`)
 	reEstimate       = regexp.MustCompile(`~(small|medium|large)`)
-	rePlanRef = regexp.MustCompile(`\[\[plans/([0-9]+-[^/]+)/overview\]\]`)
-	reSpaces  = regexp.MustCompile(`\s+`)
+	rePlanRef        = regexp.MustCompile(`\[\[plans/([0-9]+-[^/]+)/overview\]\]`)
+	reSpaces         = regexp.MustCompile(`\s+`)
 )
 
 type backlogPayload struct {
@@ -43,6 +43,14 @@ func main() {
 		err = backlogDone(arg(2))
 	case "backlog-edit":
 		err = backlogEdit(arg(2))
+	case "github-projects-sync":
+		err = githubProjectsSync()
+	case "github-projects-add":
+		err = githubProjectsAdd()
+	case "github-projects-done":
+		err = githubProjectsDone(arg(2))
+	case "github-projects-edit":
+		err = githubProjectsEdit(arg(2))
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -365,4 +373,3 @@ func envOrDefault(key, fallback string) string {
 	}
 	return value
 }
-
