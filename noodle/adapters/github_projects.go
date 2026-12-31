@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,15 +9,28 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	defaultGitHubProjectOwner  = "markbentzjr"
-	defaultGitHubProjectNumber = "2"
-	githubCommandTimeout       = 45 * time.Second
+	defaultGitHubProjectOwner        = "markbentzjr"
+	defaultGitHubProjectNumber       = "2"
+	githubCommandTimeout             = 45 * time.Second
+	defaultGitHubProjectSyncCacheTTL = 5 * time.Minute
 )
+
+type githubProjectSyncCache struct {
+	Path string
+	TTL  time.Duration
+}
+
+type githubProjectSyncCacheFile struct {
+	FetchedAt time.Time `json:"fetched_at"`
+	Output    string    `json:"output"`
+}
 
 var errGitHubProjectItemNotFound = errors.New("github project item not found")
 
@@ -99,39 +113,124 @@ func githubProjectConfigFromEnv() githubProjectConfig {
 func githubProjectsSync() error {
 	ctx, cancel := context.WithTimeout(context.Background(), githubCommandTimeout)
 	defer cancel()
-	return syncGitHubProjectBacklog(ctx, os.Stdout, githubCLIExec{}, githubProjectConfigFromEnv())
+	return syncGitHubProjectBacklog(ctx, os.Stdout, githubCLIExec{}, githubProjectConfigFromEnv(), defaultGitHubProjectSyncCache())
 }
 
 func githubProjectsAdd() error {
 	ctx, cancel := context.WithTimeout(context.Background(), githubCommandTimeout)
 	defer cancel()
-	return addGitHubProjectBacklogItem(ctx, os.Stdin, os.Stdout, githubCLIExec{}, githubProjectConfigFromEnv())
+	err := addGitHubProjectBacklogItem(ctx, os.Stdin, os.Stdout, githubCLIExec{}, githubProjectConfigFromEnv())
+	if err == nil {
+		invalidateGitHubProjectSyncCache(defaultGitHubProjectSyncCache())
+	}
+	return err
 }
 
 func githubProjectsDone(id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), githubCommandTimeout)
 	defer cancel()
-	return completeGitHubProjectBacklogItem(ctx, id, githubCLIExec{}, githubProjectConfigFromEnv())
+	err := completeGitHubProjectBacklogItem(ctx, id, githubCLIExec{}, githubProjectConfigFromEnv())
+	if err == nil {
+		invalidateGitHubProjectSyncCache(defaultGitHubProjectSyncCache())
+	}
+	return err
 }
 
 func githubProjectsEdit(id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), githubCommandTimeout)
 	defer cancel()
-	return editGitHubProjectBacklogItem(ctx, id, os.Stdin, githubCLIExec{}, githubProjectConfigFromEnv())
+	err := editGitHubProjectBacklogItem(ctx, id, os.Stdin, githubCLIExec{}, githubProjectConfigFromEnv())
+	if err == nil {
+		invalidateGitHubProjectSyncCache(defaultGitHubProjectSyncCache())
+	}
+	return err
 }
 
-func syncGitHubProjectBacklog(ctx context.Context, out io.Writer, cli githubCLI, cfg githubProjectConfig) error {
-	items, err := listGitHubProjectItems(ctx, cli, cfg)
-	if err != nil {
+func syncGitHubProjectBacklog(ctx context.Context, out io.Writer, cli githubCLI, cfg githubProjectConfig, cache githubProjectSyncCache) error {
+	if cached, ok := readGitHubProjectSyncCache(cache); ok && time.Since(cached.FetchedAt) < cache.TTL {
+		_, err := io.WriteString(out, cached.Output)
 		return err
 	}
-	encoder := json.NewEncoder(out)
+
+	items, err := listGitHubProjectItems(ctx, cli, cfg)
+	if err != nil {
+		if cached, ok := readGitHubProjectSyncCache(cache); ok {
+			_, writeErr := io.WriteString(out, cached.Output)
+			return writeErr
+		}
+		return err
+	}
+
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
 	for _, item := range items {
 		if err := encoder.Encode(githubProjectBacklogItem(item)); err != nil {
 			return err
 		}
 	}
-	return nil
+	writeGitHubProjectSyncCache(cache, encoded.String())
+	_, err = out.Write(encoded.Bytes())
+	return err
+}
+
+func defaultGitHubProjectSyncCache() githubProjectSyncCache {
+	return githubProjectSyncCache{
+		Path: envOrDefault("NOODLE_GITHUB_PROJECTS_CACHE_PATH", filepath.Join(".noodle", "cache", "github-projects-sync.json")),
+		TTL:  githubProjectSyncCacheTTLFromEnv(),
+	}
+}
+
+func githubProjectSyncCacheTTLFromEnv() time.Duration {
+	value := strings.TrimSpace(os.Getenv("NOODLE_GITHUB_PROJECTS_CACHE_TTL_SECONDS"))
+	if value == "" {
+		return defaultGitHubProjectSyncCacheTTL
+	}
+	seconds, err := strconv.Atoi(value)
+	if err != nil || seconds <= 0 {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+func readGitHubProjectSyncCache(cache githubProjectSyncCache) (githubProjectSyncCacheFile, bool) {
+	if strings.TrimSpace(cache.Path) == "" || cache.TTL <= 0 {
+		return githubProjectSyncCacheFile{}, false
+	}
+	content, err := os.ReadFile(cache.Path)
+	if err != nil {
+		return githubProjectSyncCacheFile{}, false
+	}
+	var cached githubProjectSyncCacheFile
+	if err := json.Unmarshal(content, &cached); err != nil {
+		return githubProjectSyncCacheFile{}, false
+	}
+	if cached.FetchedAt.IsZero() || cached.Output == "" {
+		return githubProjectSyncCacheFile{}, false
+	}
+	return cached, true
+}
+
+func writeGitHubProjectSyncCache(cache githubProjectSyncCache, output string) {
+	if strings.TrimSpace(cache.Path) == "" || cache.TTL <= 0 || output == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(cache.Path), 0o755); err != nil {
+		return
+	}
+	payload, err := json.Marshal(githubProjectSyncCacheFile{
+		FetchedAt: time.Now().UTC(),
+		Output:    output,
+	})
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(cache.Path, payload, 0o644)
+}
+
+func invalidateGitHubProjectSyncCache(cache githubProjectSyncCache) {
+	if strings.TrimSpace(cache.Path) != "" {
+		_ = os.Remove(cache.Path)
+	}
 }
 
 func listGitHubProjectItems(ctx context.Context, cli githubCLI, cfg githubProjectConfig) ([]githubProjectItem, error) {

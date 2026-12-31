@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fakeGitHubCLI struct {
@@ -67,7 +69,7 @@ const githubProjectItemsFixture = `{
 func TestSyncGitHubProjectBacklogMapsIssueMetadata(t *testing.T) {
 	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
 	var out bytes.Buffer
-	err := syncGitHubProjectBacklog(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"})
+	err := syncGitHubProjectBacklog(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubProjectSyncCache{})
 	if err != nil {
 		t.Fatalf("sync: %v", err)
 	}
@@ -91,6 +93,75 @@ func TestSyncGitHubProjectBacklogMapsIssueMetadata(t *testing.T) {
 	assertJSONValue(t, item, "project_item_id", "PVTI_ready")
 	assertJSONValue(t, item, "priority", "P1")
 	assertJSONValue(t, item, "body", "## Intent\nBuild it.")
+}
+
+func TestSyncGitHubProjectBacklogCachesSuccessfulOutput(t *testing.T) {
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  5 * time.Minute,
+	}
+	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
+	cfg := githubProjectConfig{Owner: "markbentzjr", Number: "2"}
+
+	var first bytes.Buffer
+	if err := syncGitHubProjectBacklog(context.Background(), &first, cli, cfg, cache); err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+	var second bytes.Buffer
+	if err := syncGitHubProjectBacklog(context.Background(), &second, cli, cfg, cache); err != nil {
+		t.Fatalf("second sync: %v", err)
+	}
+	if len(cli.calls) != 1 {
+		t.Fatalf("gh calls = %d, want 1: %#v", len(cli.calls), cli.calls)
+	}
+	if second.String() != first.String() {
+		t.Fatalf("cached output changed\nfirst: %q\nsecond: %q", first.String(), second.String())
+	}
+}
+
+func TestSyncGitHubProjectBacklogFreshCacheSkipsGitHub(t *testing.T) {
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  5 * time.Minute,
+	}
+	cachedOutput := "{\"id\":\"cached-item\"}\n"
+	writeGitHubProjectSyncCache(cache, cachedOutput)
+	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture, failOn: "item-list"}
+
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklog(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, cache)
+	if err != nil {
+		t.Fatalf("sync from fresh cache: %v", err)
+	}
+	if out.String() != cachedOutput {
+		t.Fatalf("cached output = %q, want %q", out.String(), cachedOutput)
+	}
+	if len(cli.calls) != 0 {
+		t.Fatalf("fresh cache called gh: %#v", cli.calls)
+	}
+}
+
+func TestSyncGitHubProjectBacklogFallsBackToStaleCache(t *testing.T) {
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  time.Nanosecond,
+	}
+	cachedOutput := "{\"id\":\"cached-item\"}\n"
+	writeGitHubProjectSyncCache(cache, cachedOutput)
+	time.Sleep(time.Millisecond)
+	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture, failOn: "item-list"}
+
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklog(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, cache)
+	if err != nil {
+		t.Fatalf("sync with stale cache fallback: %v", err)
+	}
+	if out.String() != cachedOutput {
+		t.Fatalf("fallback output = %q, want %q", out.String(), cachedOutput)
+	}
+	if len(cli.calls) != 1 {
+		t.Fatalf("gh calls = %d, want 1: %#v", len(cli.calls), cli.calls)
+	}
 }
 
 func assertJSONValue(t *testing.T, item map[string]any, key, want string) {
