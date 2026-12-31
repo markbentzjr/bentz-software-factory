@@ -51,6 +51,29 @@ func TestRunnerRunCapturesStderrOnError(t *testing.T) {
 	}
 }
 
+func TestRunnerSyncBacklogReturnsStderrWarnings(t *testing.T) {
+	runner := NewRunner(t.TempDir(), config.Config{
+		Adapters: map[string]config.AdapterConfig{
+			"backlog": {
+				Scripts: map[string]string{
+					"sync": `printf '%s\n' '{"id":"42","title":"valid","status":"open"}'; printf '%s\n' 'warning: linked feed skipped' >&2`,
+				},
+			},
+		},
+	})
+
+	items, warnings, err := runner.SyncBacklog(context.Background())
+	if err != nil {
+		t.Fatalf("sync backlog: %v", err)
+	}
+	if len(items) != 1 || items[0].ID != "42" {
+		t.Fatalf("items = %#v, want valid backlog item 42", items)
+	}
+	if len(warnings) != 1 || warnings[0] != "warning: linked feed skipped" {
+		t.Fatalf("warnings = %#v, want linked feed warning", warnings)
+	}
+}
+
 func TestParseBacklogItemsValidation(t *testing.T) {
 	items, warnings, err := ParseBacklogItems(`{"title":"Missing ID","status":"open"}`)
 	if err != nil {
