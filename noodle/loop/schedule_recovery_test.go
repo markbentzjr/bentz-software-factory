@@ -1,0 +1,359 @@
+package loop
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/poteto/noodle/config"
+	"github.com/poteto/noodle/mise"
+	loopruntime "github.com/poteto/noodle/runtime"
+)
+
+func newScheduleRecoveryTestLoop(t *testing.T, cfg config.Config, orders OrdersFile, now *time.Time) (*Loop, string) {
+	t.Helper()
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatalf("mkdir runtime: %v", err)
+	}
+	ordersPath := filepath.Join(runtimeDir, "orders.json")
+	if err := writeOrdersAtomic(ordersPath, orders); err != nil {
+		t.Fatalf("write orders: %v", err)
+	}
+	l := New(projectDir, "noodle", cfg, Dependencies{
+		Runtimes:   map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree:   &fakeWorktree{},
+		Adapter:    &fakeAdapterRunner{},
+		Mise:       &fakeMise{},
+		Monitor:    fakeMonitor{},
+		Registry:   testLoopRegistry(),
+		Now:        func() time.Time { return *now },
+		OrdersFile: ordersPath,
+	})
+	return l, ordersPath
+}
+
+func scheduleRecoveryConfig() config.Config {
+	cfg := config.DefaultConfig()
+	cfg.Routing.Defaults.Provider = "devin"
+	cfg.Routing.Defaults.Model = "swe-2-flash-medium"
+	cfg.Concurrency.MaxConcurrency = 1
+	return cfg
+}
+
+func TestScheduleFailureRecordsReasonAndBackoffMetadata(t *testing.T) {
+	start := time.Date(2026, 12, 31, 5, 38, 0, 0, time.UTC)
+	now := start
+	order := scheduleOrder(scheduleRecoveryConfig(), "")
+	order.Stages[0].Status = StageStatusActive
+	l, ordersPath := newScheduleRecoveryTestLoop(t, scheduleRecoveryConfig(), OrdersFile{Orders: []Order{order}}, &now)
+
+	eventsDir := filepath.Join(l.runtimeDir, "sessions", "schedule-session")
+	if err := os.MkdirAll(eventsDir, 0o755); err != nil {
+		t.Fatalf("mkdir session events: %v", err)
+	}
+	providerError := map[string]any{
+		"type": "action",
+		"payload": map[string]any{
+			"tool":    "Error",
+			"message": "Reached free model rate limit. Please switch to a different model. Your limit will reset in 1 minute.",
+		},
+		"timestamp":  start,
+		"session_id": "schedule-session",
+	}
+	eventData, err := json.Marshal(providerError)
+	if err != nil {
+		t.Fatalf("marshal provider error event: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(eventsDir, "events.ndjson"), append(eventData, '\n'), 0o644); err != nil {
+		t.Fatalf("write provider error event: %v", err)
+	}
+
+	failedCook := &cookHandle{
+		cookIdentity: cookIdentity{
+			orderID:    scheduleOrderID,
+			stageIndex: 0,
+			stage:      order.Stages[0],
+		},
+		session: &mockSession{
+			id:     "schedule-session",
+			status: "failed",
+			done:   make(chan struct{}),
+		},
+	}
+
+	if err := l.handleCompletion(context.Background(), failedCook, StageResultFailed, "failed"); err != nil {
+		t.Fatalf("handleCompletion: %v", err)
+	}
+
+	updated, err := readOrders(ordersPath)
+	if err != nil {
+		t.Fatalf("read orders: %v", err)
+	}
+	if len(updated.Orders) != 1 || len(updated.Orders[0].Stages) != 1 {
+		t.Fatalf("unexpected orders shape: %+v", updated.Orders)
+	}
+	stage := updated.Orders[0].Stages[0]
+	if updated.Orders[0].Status != OrderStatusFailed || stage.Status != StageStatusFailed {
+		t.Fatalf("order/stage status = %q/%q, want failed/failed", updated.Orders[0].Status, stage.Status)
+	}
+	reason := extraString(stage.Extra, "failure_reason")
+	if !strings.Contains(reason, "cook exited with status failed") {
+		t.Fatalf("failure_reason = %q, want cook exit reason", reason)
+	}
+	if !strings.Contains(reason, "Reached free model rate limit") {
+		t.Fatalf("failure_reason = %q, want provider rate-limit detail", reason)
+	}
+	retryAtRaw := extraString(stage.Extra, "schedule_retry_not_before")
+	if retryAtRaw == "" {
+		t.Fatal("schedule_retry_not_before missing after scheduler failure")
+	}
+	retryAt, err := time.Parse(time.RFC3339Nano, retryAtRaw)
+	if err != nil {
+		t.Fatalf("parse schedule_retry_not_before: %v", err)
+	}
+	if want := start.Add(2 * time.Minute); !retryAt.Equal(want) {
+		t.Fatalf("schedule_retry_not_before = %s, want %s", retryAt, want)
+	}
+	var attempts int
+	if err := json.Unmarshal(stage.Extra["schedule_retry_attempts"], &attempts); err != nil {
+		t.Fatalf("parse schedule_retry_attempts: %v", err)
+	}
+	if attempts != 1 {
+		t.Fatalf("schedule_retry_attempts = %d, want 1", attempts)
+	}
+}
+
+func TestFailedScheduleRequeuesOnlyAfterBackoff(t *testing.T) {
+	start := time.Date(2026, 12, 31, 5, 38, 0, 0, time.UTC)
+	now := start
+	cfg := scheduleRecoveryConfig()
+	order := scheduleOrder(cfg, "")
+	order.Status = OrderStatusFailed
+	order.Stages[0].Status = StageStatusFailed
+	l, ordersPath := newScheduleRecoveryTestLoop(t, cfg, OrdersFile{Orders: []Order{order}}, &now)
+
+	if _, shouldContinue, err := l.prepareOrdersForCycle(mise.Brief{}, nil, false); err != nil {
+		t.Fatalf("prepareOrdersForCycle initial: %v", err)
+	} else if !shouldContinue {
+		t.Fatal("prepareOrdersForCycle initial should continue")
+	}
+	updated, err := readOrders(ordersPath)
+	if err != nil {
+		t.Fatalf("read orders initial: %v", err)
+	}
+	if updated.Orders[0].Status != OrderStatusFailed || updated.Orders[0].Stages[0].Status != StageStatusFailed {
+		t.Fatalf("initial order/stage status = %q/%q, want failed/failed", updated.Orders[0].Status, updated.Orders[0].Stages[0].Status)
+	}
+	if retryAtRaw := extraString(updated.Orders[0].Stages[0].Extra, "schedule_retry_not_before"); retryAtRaw == "" {
+		t.Fatal("initial observation should arm schedule_retry_not_before")
+	}
+
+	now = start.Add(119 * time.Second)
+	if _, _, err := l.prepareOrdersForCycle(mise.Brief{}, nil, false); err != nil {
+		t.Fatalf("prepareOrdersForCycle before deadline: %v", err)
+	}
+	updated, err = readOrders(ordersPath)
+	if err != nil {
+		t.Fatalf("read orders before deadline: %v", err)
+	}
+	if updated.Orders[0].Status != OrderStatusFailed || updated.Orders[0].Stages[0].Status != StageStatusFailed {
+		t.Fatalf("before-deadline order/stage status = %q/%q, want failed/failed", updated.Orders[0].Status, updated.Orders[0].Stages[0].Status)
+	}
+
+	now = start.Add(121 * time.Second)
+	orders, shouldContinue, err := l.prepareOrdersForCycle(mise.Brief{}, nil, false)
+	if err != nil {
+		t.Fatalf("prepareOrdersForCycle after deadline: %v", err)
+	}
+	if !shouldContinue {
+		t.Fatal("prepareOrdersForCycle after deadline should continue")
+	}
+	if orders.Orders[0].Status != OrderStatusActive || orders.Orders[0].Stages[0].Status != StageStatusPending {
+		t.Fatalf("after-deadline order/stage status = %q/%q, want active/pending", orders.Orders[0].Status, orders.Orders[0].Stages[0].Status)
+	}
+
+	candidates, err := l.planCycleSpawns(orders, mise.Brief{}, 1)
+	if err != nil {
+		t.Fatalf("planCycleSpawns: %v", err)
+	}
+	if len(candidates) != 1 || candidates[0].OrderID != scheduleOrderID {
+		t.Fatalf("candidates = %+v, want one schedule candidate", candidates)
+	}
+
+	rt := l.deps.Runtimes["process"].(*mockRuntime)
+	if err := l.spawnPlannedCandidates(context.Background(), candidates, orders); err != nil {
+		t.Fatalf("spawnPlannedCandidates: %v", err)
+	}
+	if len(rt.calls) != 1 {
+		t.Fatalf("dispatch calls = %d, want 1", len(rt.calls))
+	}
+	if rt.calls[0].RetryCount != 1 {
+		t.Fatalf("retry count = %d, want 1", rt.calls[0].RetryCount)
+	}
+	if rt.calls[0].Provider != "devin" || rt.calls[0].Model != "swe-2-flash-medium" {
+		t.Fatalf("dispatch routing = %s/%s, want devin/swe-2-flash-medium", rt.calls[0].Provider, rt.calls[0].Model)
+	}
+}
+
+func TestFailedNonScheduleOrderDoesNotAutoRequeue(t *testing.T) {
+	start := time.Date(2026, 12, 31, 5, 38, 0, 0, time.UTC)
+	now := start
+	cfg := scheduleRecoveryConfig()
+	l, ordersPath := newScheduleRecoveryTestLoop(t, cfg, OrdersFile{Orders: []Order{{
+		ID:     "order-1",
+		Title:  "implementation work",
+		Status: OrderStatusFailed,
+		Stages: []Stage{{
+			TaskKey:  "execute",
+			Skill:    "execute",
+			Provider: "devin",
+			Model:    "swe-2-flash-medium",
+			Status:   StageStatusFailed,
+		}},
+	}}}, &now)
+
+	if _, _, err := l.prepareOrdersForCycle(mise.Brief{}, nil, false); err != nil {
+		t.Fatalf("prepareOrdersForCycle: %v", err)
+	}
+	updated, err := readOrders(ordersPath)
+	if err != nil {
+		t.Fatalf("read orders: %v", err)
+	}
+	if updated.Orders[0].Status != OrderStatusFailed || updated.Orders[0].Stages[0].Status != StageStatusFailed {
+		t.Fatalf("non-schedule order/stage status = %q/%q, want failed/failed", updated.Orders[0].Status, updated.Orders[0].Stages[0].Status)
+	}
+}
+
+func TestLatestSessionErrorMessageIgnoresRecoveredToolErrors(t *testing.T) {
+	start := time.Date(2026, 12, 31, 5, 38, 0, 0, time.UTC)
+	now := start
+	order := scheduleOrder(scheduleRecoveryConfig(), "")
+	l, _ := newScheduleRecoveryTestLoop(t, scheduleRecoveryConfig(), OrdersFile{Orders: []Order{order}}, &now)
+
+	sessionID := "recovered-error-session"
+	eventsDir := filepath.Join(l.runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(eventsDir, 0o755); err != nil {
+		t.Fatalf("mkdir session events: %v", err)
+	}
+	eventsPath := filepath.Join(eventsDir, "events.ndjson")
+	appendAction := func(at time.Time, tool string, message string) {
+		t.Helper()
+		line, err := json.Marshal(map[string]any{
+			"type":       "action",
+			"payload":    map[string]any{"tool": tool, "message": message},
+			"timestamp":  at,
+			"session_id": sessionID,
+		})
+		if err != nil {
+			t.Fatalf("marshal action event: %v", err)
+		}
+		f, err := os.OpenFile(eventsPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			t.Fatalf("open events: %v", err)
+		}
+		if _, err := f.Write(append(line, '\n')); err != nil {
+			_ = f.Close()
+			t.Fatalf("append event: %v", err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatalf("close events: %v", err)
+		}
+	}
+
+	appendAction(start, "Error", "Inspect target repository failed")
+	for i := 0; i < 6; i++ {
+		appendAction(start.Add(time.Duration(i+1)*time.Minute), "Bash", "recovered work continued")
+	}
+	if got := l.latestSessionErrorMessage(sessionID); got != "" {
+		t.Fatalf("latestSessionErrorMessage = %q, want recovered tool error ignored", got)
+	}
+
+	appendAction(start.Add(7*time.Minute), "Error", "Reached free model rate limit. Please switch to a different model.")
+	if got := l.latestSessionErrorMessage(sessionID); !strings.Contains(got, "Reached free model rate limit") {
+		t.Fatalf("latestSessionErrorMessage = %q, want terminal rate-limit detail", got)
+	}
+}
+
+func TestCycleBacklogSyncFailureDegradesAndContinues(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatalf("mkdir runtime: %v", err)
+	}
+	ordersPath := filepath.Join(runtimeDir, "orders.json")
+	if err := writeOrdersAtomic(ordersPath, OrdersFile{}); err != nil {
+		t.Fatalf("write orders: %v", err)
+	}
+
+	syncErr := &mise.SyncError{Err: errors.New("exec: device or resource busy")}
+	fake := &fakeMise{err: syncErr}
+	l := New(projectDir, "noodle", scheduleRecoveryConfig(), Dependencies{
+		Runtimes:   map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree:   &fakeWorktree{},
+		Adapter:    &fakeAdapterRunner{},
+		Mise:       fake,
+		Monitor:    fakeMonitor{},
+		Registry:   testLoopRegistry(),
+		Now:        time.Now,
+		OrdersFile: ordersPath,
+	})
+
+	if err := l.Cycle(context.Background()); err != nil {
+		t.Fatalf("Cycle returned hard error for transient backlog sync failure: %v", err)
+	}
+	if l.lastLoopFailure == nil {
+		t.Fatal("lastLoopFailure = nil, want degraded failure classification")
+	}
+	if l.lastLoopFailure.Class != CycleFailureClassDegradeContinue {
+		t.Fatalf("lastLoopFailure class = %q, want %q", l.lastLoopFailure.Class, CycleFailureClassDegradeContinue)
+	}
+
+	if err := l.Cycle(context.Background()); err != nil {
+		t.Fatalf("second Cycle returned hard error for transient backlog sync failure: %v", err)
+	}
+	if fake.calls != 2 {
+		t.Fatalf("mise build calls = %d, want 2", fake.calls)
+	}
+	events := readNDJSON(t, filepath.Join(runtimeDir, "loop-events.ndjson"))
+	if got := len(findEvents(events, LoopEventSyncDegraded)); got != 1 {
+		t.Fatalf("sync.degraded events = %d, want 1 throttled event for repeated identical failure", got)
+	}
+}
+
+func TestCycleNonSyncMiseFailureRemainsHard(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatalf("mkdir runtime: %v", err)
+	}
+	ordersPath := filepath.Join(runtimeDir, "orders.json")
+	if err := writeOrdersAtomic(ordersPath, OrdersFile{}); err != nil {
+		t.Fatalf("write orders: %v", err)
+	}
+
+	l := New(projectDir, "noodle", scheduleRecoveryConfig(), Dependencies{
+		Runtimes:   map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree:   &fakeWorktree{},
+		Adapter:    &fakeAdapterRunner{},
+		Mise:       &fakeMise{err: errors.New("tickets state corrupt")},
+		Monitor:    fakeMonitor{},
+		Registry:   testLoopRegistry(),
+		Now:        time.Now,
+		OrdersFile: ordersPath,
+	})
+
+	err := l.Cycle(context.Background())
+	if err == nil {
+		t.Fatal("Cycle = nil, want hard error for non-sync mise failure")
+	}
+	if l.lastLoopFailure == nil || l.lastLoopFailure.Class != CycleFailureClassSystemHard {
+		t.Fatalf("lastLoopFailure = %+v, want system-hard classification", l.lastLoopFailure)
+	}
+}

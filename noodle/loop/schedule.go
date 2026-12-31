@@ -18,63 +18,6 @@ const scheduleBootstrapOrderID = "oops-bootstrap-schedule"
 const scheduleSkillExamplePath = "https://github.com/poteto/noodle/tree/main/.agents/skills/schedule/"
 const scheduleSkillExampleHint = "github.com/poteto/noodle/.agents/skills/schedule/"
 
-func isScheduleStage(stage Stage) bool {
-	return strings.EqualFold(strings.TrimSpace(stage.TaskKey), scheduleOrderID)
-}
-
-func isScheduleOrder(order Order) bool {
-	return strings.EqualFold(strings.TrimSpace(order.ID), scheduleOrderID)
-}
-
-func isScheduleBootstrapOrder(order Order) bool {
-	return strings.EqualFold(strings.TrimSpace(order.ID), scheduleBootstrapOrderID)
-}
-
-func hasNonScheduleOrders(orders OrdersFile) bool {
-	for _, order := range orders.Orders {
-		if !isScheduleOrder(order) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasScheduleOrder(orders OrdersFile) bool {
-	for _, order := range orders.Orders {
-		if isScheduleOrder(order) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasScheduleBootstrapOrder(orders OrdersFile) bool {
-	for _, order := range orders.Orders {
-		if isScheduleBootstrapOrder(order) {
-			return true
-		}
-	}
-	return false
-}
-
-func (l *Loop) hasTaskType(taskKey string) bool {
-	_, ok := l.registry.ByKey(strings.TrimSpace(taskKey))
-	return ok
-}
-
-func prependOrder(orders *OrdersFile, order Order) {
-	orders.Orders = append([]Order{order}, orders.Orders...)
-}
-
-func (l *Loop) hasActiveScheduleCook() bool {
-	for _, cook := range l.cooks.activeCooksByOrder {
-		if isScheduleStage(cook.stage) {
-			return true
-		}
-	}
-	return false
-}
-
 func bootstrapScheduleOrder(cfg config.Config) OrdersFile {
 	return OrdersFile{
 		Orders: []Order{
@@ -138,6 +81,11 @@ func (l *Loop) spawnSchedule(ctx context.Context, order Order, attempt int, resu
 		return fmt.Errorf("schedule order has no active or pending stage")
 	}
 	stage := *stagePtr
+	if attempt == 0 {
+		if retryAttempt := extraInt(stage.Extra, scheduleRetryAttemptsKey); retryAttempt > 0 {
+			attempt = retryAttempt
+		}
+	}
 
 	skillName := nonEmpty(stage.Skill, "schedule")
 	if _, ok := l.registry.ByKey(skillName); !ok && l.bootstrapInFlight != nil {
@@ -264,8 +212,8 @@ func (l *Loop) spawnBootstrapIfNeeded(ctx context.Context, order Order) error {
 		cookIdentity: cookIdentity{
 			orderID: order.ID,
 			stage: Stage{
-				TaskKey: scheduleOrderID,
-				Skill:   "bootstrap",
+				TaskKey:  scheduleOrderID,
+				Skill:    "bootstrap",
 				Provider: provider,
 				Model:    model,
 				Runtime:  "process",

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,6 +16,29 @@ import (
 	"github.com/poteto/noodle/config"
 	"github.com/poteto/noodle/event"
 )
+
+type SyncError struct {
+	Err error
+}
+
+func (e *SyncError) Error() string {
+	if e == nil || e.Err == nil {
+		return "backlog sync failed"
+	}
+	return "backlog sync failed: " + e.Err.Error()
+}
+
+func (e *SyncError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+func IsSyncError(err error) bool {
+	var syncErr *SyncError
+	return errors.As(err, &syncErr)
+}
 
 type Builder struct {
 	projectDir  string
@@ -50,7 +74,7 @@ func (b *Builder) Build(ctx context.Context, activeSummary ActiveSummary, recent
 				if isMissingSyncScriptError(err) {
 					warnings = append(warnings, "backlog sync script missing; returning empty backlog")
 				} else {
-					return Brief{}, warnings, false, err
+					return Brief{}, warnings, false, &SyncError{Err: err}
 				}
 			} else {
 				warnings = append(warnings, parseWarnings...)

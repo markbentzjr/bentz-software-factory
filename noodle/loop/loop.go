@@ -493,6 +493,22 @@ func (l *Loop) Cycle(ctx context.Context) error {
 	l.lastMiseWarnings = nil
 	brief, warnings, running, miseChanged, err := l.buildCycleBrief(ctx)
 	if err != nil {
+		if mise.IsSyncError(err) {
+			l.classifyDegrade(
+				"build.brief.backlog_sync",
+				"backlog sync degraded; skipping scheduling cycle",
+				err,
+			)
+			l.emitSyncDegradedThrottled(err.Error())
+			if stampErr := l.stampStatus(); stampErr != nil {
+				return l.classifySystemHard(
+					"persist.status_stamp",
+					formatCycleFailureMessage("persist.status_stamp", "stamp status"),
+					stampErr,
+				)
+			}
+			return nil
+		}
 		return l.classifySystemHard(
 			"build.brief",
 			formatCycleFailureMessage("build.brief", "build cycle brief"),

@@ -280,6 +280,10 @@ func (l *Loop) prepareOrdersForCycle(brief mise.Brief, warnings []string, miseCh
 
 	l.emitSyncWarnings(warnings)
 
+	if err := l.requeueDueFailedSchedule(&orders); err != nil {
+		return OrdersFile{}, false, err
+	}
+
 	idle, err := l.ensureScheduleIfNeeded(brief, &orders, miseChanged)
 	if err != nil {
 		return OrdersFile{}, false, err
@@ -367,10 +371,21 @@ func (l *Loop) emitSyncWarnings(warnings []string) {
 	if !hasSyncWarnings(warnings) {
 		return
 	}
-	failureMetadata := eventFailureMetadataForLoop(CycleFailureClassDegradeContinue, "", nil)
 	l.logger.Warn("sync script issue, continuing with empty backlog", "warnings", strings.Join(warnings, "; "))
+	l.emitSyncDegradedThrottled(strings.Join(warnings, "; "))
+}
+
+func (l *Loop) emitSyncDegradedThrottled(reason string) {
+	reason = strings.TrimSpace(reason)
+	now := timeNowUTC(l.deps.Now)
+	if reason != "" && reason == l.lastSyncDegradedReason && now.Sub(l.lastSyncDegradedAt) < time.Minute {
+		return
+	}
+	l.lastSyncDegradedReason = reason
+	l.lastSyncDegradedAt = now
+	failureMetadata := eventFailureMetadataForLoop(CycleFailureClassDegradeContinue, "", nil)
 	_ = l.events.Emit(LoopEventSyncDegraded, SyncDegradedPayload{
-		Reason:  strings.Join(warnings, "; "),
+		Reason:  reason,
 		Failure: &failureMetadata,
 	})
 }

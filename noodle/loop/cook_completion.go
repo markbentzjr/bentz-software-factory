@@ -241,6 +241,9 @@ func (l *Loop) handleStageFailure(ctx context.Context, cook *cookHandle, resultS
 	if resultStatus == StageResultCancelled {
 		reason = "cook cancelled with status " + status
 	}
+	if detail := l.terminalFailureDetail(cook); detail != "" && !strings.Contains(reason, detail) {
+		reason += ": " + detail
+	}
 	return l.failStage(nil, cook, reason)
 }
 
