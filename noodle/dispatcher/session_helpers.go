@@ -74,9 +74,13 @@ func eventFromCanonical(sessionID string, canonical parse.CanonicalEvent) (event
 			SessionID: sessionID,
 		}, true
 	case parse.EventComplete:
+		outcome := "completed"
+		if isCancelledCompleteMessage(canonical.Message) {
+			outcome = "cancelled"
+		}
 		return event.Event{
 			Type:      event.EventExited,
-			Payload:   makePayload(map[string]any{"message": canonical.Message, "outcome": "completed"}),
+			Payload:   makePayload(map[string]any{"message": canonical.Message, "outcome": outcome}),
 			Timestamp: timestamp,
 			SessionID: sessionID,
 		}, true
