@@ -25,13 +25,13 @@ Do not look for the item in `brain/todos.md`; the GitHub issue is the backlog so
 
 You start in the root of an isolated factory worktree. Do not create another Noodle worktree.
 
-1. Clone the target repository into `factory-repos/<owner>-<repo>` inside that worktree. If the clone already exists, verify it is a git repository rooted at that path (`git -C <path> rev-parse --show-toplevel`) before fetching/syncing it; a plain directory can make Git commands resolve to the outer factory repo. Re-clone or replace invalid scratch directories instead of trusting them.
+1. Resolve the primary factory checkout as `../..` from the current worktree root. Clone the target repository into `<primary factory checkout>/factory-repos/<owner>-<repo>`. If the clone already exists, verify it is a git repository rooted at that path (`git -C <path> rev-parse --show-toplevel`) before fetching/syncing it; a plain directory can make Git commands resolve to the outer factory repo. Re-clone or replace invalid scratch directories instead of trusting them. If another active order is using that clone, use an order-specific sibling directory instead and record why in the delivery record.
 2. Determine the target repository's default branch.
 3. Create or reuse branch `noodle/<order-id>` from the default branch. Never force-push. For rework, prefer adding commits to the same branch and draft PR.
 4. When the issue depends on another unmerged `noodle/` branch in the same target repository (for example, the default branch lacks an earlier delivery's code), base `noodle/<order-id>` on that sibling branch instead of the default branch. Record the base branch and required merge order in the delivery record and PR body so reviewers sequence the stack correctly.
 5. Read the target repository's own instructions (`AGENTS.md`, `CLAUDE.md`, README, contributing docs, project skills, and relevant specs/plans) before editing.
 
-`factory-repos/` is scratch space. Do not commit the clone into the factory repository.
+`factory-repos/` is primary-checkout scratch space and is already ignored by Git. Do not commit the clone into the factory repository. Never clone target repositories inside `.worktrees/`; the extra nesting can push target toolchains over the Windows legacy path-length limit and make otherwise valid builds or GUI tests fail.
 
 ## Implement
 
