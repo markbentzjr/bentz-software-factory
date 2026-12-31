@@ -28,7 +28,8 @@ You start in the root of an isolated factory worktree. Do not create another Noo
 1. Clone the target repository into `factory-repos/<owner>-<repo>` inside that worktree. If the clone already exists, fetch and sync it instead of cloning again.
 2. Determine the target repository's default branch.
 3. Create or reuse branch `noodle/<order-id>` from the default branch. Never force-push. For rework, prefer adding commits to the same branch and draft PR.
-4. Read the target repository's own instructions (`AGENTS.md`, `CLAUDE.md`, README, contributing docs, project skills, and relevant specs/plans) before editing.
+4. When the issue depends on another unmerged `noodle/` branch in the same target repository (for example, the default branch lacks an earlier delivery's code), base `noodle/<order-id>` on that sibling branch instead of the default branch. Record the base branch and required merge order in the delivery record and PR body so reviewers sequence the stack correctly.
+5. Read the target repository's own instructions (`AGENTS.md`, `CLAUDE.md`, README, contributing docs, project skills, and relevant specs/plans) before editing.
 
 `factory-repos/` is scratch space. Do not commit the clone into the factory repository.
 

@@ -9,6 +9,7 @@ Validation scattered throughout a codebase is noisy, redundant, and gives a fals
 ## The Pattern
 
 - **At boundaries** (CLI args, TOML config, external APIs, NDJSON protocol): validate, return `error`, handle defensively.
+- **Enumeration must fail closed.** When boundary discovery feeds an ambiguity decision (dedup, uniqueness, "exactly one match"), a swallowed error — e.g. an `onerror` that ignores permission failures — can silently narrow an ambiguous set into one false answer. Surface the error or treat it as ambiguous; never let a hidden failure resolve ambiguity.
 - **Inside the system**: typed data, `return err` propagation, no re-validation. Trust the types.
 
 ## Applications
