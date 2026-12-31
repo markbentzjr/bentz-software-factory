@@ -119,9 +119,15 @@ def send_ctrl_break(pid: int) -> None:
         raise ctypes.WinError()
 
     try:
-        # Ignore the control event in this helper while it is attached to the
-        # target console. Noodle receives CTRL_BREAK_EVENT as os.Interrupt.
-        kernel32.SetConsoleCtrlHandler(None, True)
+        # CTRL_BREAK ignores the NULL-handler opt-out, which only covers CTRL+C.
+        handler_type = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_ulong)
+
+        def ignore_control_event(control_type: int) -> bool:
+            return control_type in {signal.CTRL_C_EVENT, signal.CTRL_BREAK_EVENT}
+
+        handler = handler_type(ignore_control_event)
+        if not kernel32.SetConsoleCtrlHandler(handler, True):
+            raise ctypes.WinError()
         os.kill(pid, signal.CTRL_BREAK_EVENT)
         time.sleep(0.25)
     finally:
