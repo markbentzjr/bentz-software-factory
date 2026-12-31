@@ -227,11 +227,11 @@ func (l *Loop) handleCookDispatchFailure(cand dispatchCandidate, stage Stage, wo
 	}
 	l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil)
 	l.emitEvent(ingest.EventStageFailed, map[string]any{
-		"order_id":    cand.OrderID,
-		"stage_index": cand.StageIndex,
-		"attempt_id":  attemptID,
+		"order_id":      cand.OrderID,
+		"stage_index":   cand.StageIndex,
+		"attempt_id":    attemptID,
 		"worktree_name": worktreeName,
-		"error":       reason,
+		"error":         reason,
 	})
 	l.forwardToScheduler(cook, "dispatch_failed", reason, nil)
 	l.classifyOrderHard(
@@ -274,9 +274,19 @@ func (l *Loop) ensureWorktree(name string) (bool, error) {
 		if !info.IsDir() {
 			return false, fmt.Errorf("worktree path %s is not a directory", path)
 		}
-		return false, nil
-	}
-	if !os.IsNotExist(err) {
+		_, validateErr := worktree.ValidateLinkedCheckout(path)
+		if validateErr == nil {
+			return false, nil
+		}
+		if !shouldQuarantineInvalidWorktree(path) {
+			return false, fmt.Errorf("existing worktree %s is not a valid linked checkout: %w", path, validateErr)
+		}
+		quarantined, quarantineErr := l.quarantineInvalidWorktree(path)
+		if quarantineErr != nil {
+			return false, fmt.Errorf("quarantine invalid worktree %s: %w", path, quarantineErr)
+		}
+		l.logger.Warn("quarantined invalid managed worktree", "path", path, "quarantined_to", quarantined, "error", validateErr)
+	} else if !os.IsNotExist(err) {
 		return false, fmt.Errorf("stat worktree path %s: %w", path, err)
 	}
 
@@ -287,6 +297,58 @@ func (l *Loop) ensureWorktree(name string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+func shouldQuarantineInvalidWorktree(path string) bool {
+	markerPath := filepath.Join(path, ".git")
+	info, err := os.Lstat(markerPath)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	if info.IsDir() {
+		return true
+	}
+	if !info.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(markerPath)
+	if err != nil {
+		return false
+	}
+	content := strings.TrimSpace(string(data))
+	if !strings.HasPrefix(content, "gitdir:") {
+		return true
+	}
+	target := strings.TrimSpace(strings.TrimPrefix(content, "gitdir:"))
+	if target == "" {
+		return true
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(path, target)
+	}
+	_, err = os.Stat(target)
+	return os.IsNotExist(err)
+}
+
+func (l *Loop) quarantineInvalidWorktree(path string) (string, error) {
+	stamp := timeNowUTC(l.deps.Now).Format("20060102-150405")
+	base := path + ".invalid-" + stamp
+	for i := 0; i < 100; i++ {
+		candidate := base
+		if i > 0 {
+			candidate = fmt.Sprintf("%s-%d", base, i)
+		}
+		if _, err := os.Stat(candidate); err == nil {
+			continue
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+		if err := os.Rename(path, candidate); err != nil {
+			return "", err
+		}
+		return candidate, nil
+	}
+	return "", fmt.Errorf("quarantine path unavailable for %s", path)
 }
 
 func dispatchAttemptID(orderID string, stageIndex, attempt int) string {
