@@ -344,6 +344,125 @@ func TestSyncGitHubBacklogProjectExclusionDoesNotDisableLinkedIssueSource(t *tes
 	}
 }
 
+func TestSyncContinuesWhenLinkedRepositoryIssueListFails(t *testing.T) {
+	cli := &fakeGitHubCLI{
+		itemList: githubProjectItemsWithRepositoriesFixture,
+		issues:   linkedRepositoryIssuesFixture,
+		failOn:   "issue list --repo broken/repo",
+	}
+	settings := githubrepo.Settings{
+		IssueSources: []githubrepo.Repository{
+			{Name: "broken/repo", Permission: "WRITE"},
+			{Name: "contributor/repo", Permission: "WRITE"},
+		},
+	}
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubProjectSyncCache{},
+		settings,
+		githubrepo.IssueState{},
+	)
+	if err != nil {
+		t.Fatalf("sync should keep healthy sources after one feed fails: %v", err)
+	}
+
+	items := decodeBacklogOutput(t, out.String())
+	issueURLs := make(map[string]bool, len(items))
+	for _, item := range items {
+		issueURLs[item["issue_url"].(string)] = true
+	}
+	if !issueURLs["https://github.com/markbentzjr/project-dashboard/issues/4"] {
+		t.Fatal("Project board issue was lost after a linked feed failed")
+	}
+	if !issueURLs["https://github.com/contributor/repo/issues/8"] {
+		t.Fatal("healthy linked repository issue was lost after another feed failed")
+	}
+}
+
+func TestSyncContinuesWhenLinkedRepositoryAccessCheckFails(t *testing.T) {
+	cli := &fakeGitHubCLI{
+		itemList: githubProjectItemsWithRepositoriesFixture,
+		issues:   linkedRepositoryIssuesFixture,
+		failOn:   "repo view blocked/repo",
+	}
+	settings := githubrepo.Settings{
+		IssueSources: []githubrepo.Repository{
+			{Name: "blocked/repo", Permission: "WRITE"},
+			{Name: "contributor/repo", Permission: "WRITE"},
+		},
+	}
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubProjectSyncCache{},
+		settings,
+		githubrepo.IssueState{},
+	)
+	if err != nil {
+		t.Fatalf("sync should keep healthy sources after an access check fails: %v", err)
+	}
+
+	items := decodeBacklogOutput(t, out.String())
+	issueURLs := make(map[string]bool, len(items))
+	for _, item := range items {
+		issueURLs[item["issue_url"].(string)] = true
+	}
+	if !issueURLs["https://github.com/markbentzjr/project-dashboard/issues/4"] {
+		t.Fatal("Project board issue was lost after an access check failed")
+	}
+	if !issueURLs["https://github.com/contributor/repo/issues/8"] {
+		t.Fatal("healthy linked repository issue was lost after another access check failed")
+	}
+}
+
+func TestSyncSkipsMalformedLinkedIssueAndKeepsValidItems(t *testing.T) {
+	cli := &fakeGitHubCLI{
+		itemList: githubProjectItemsWithRepositoriesFixture,
+		issues: `[
+  {"number":0,"title":"","url":""},
+  {"number":9,"title":"Valid issue","body":"Keep this issue.","url":"https://github.com/contributor/repo/issues/9"}
+]`,
+	}
+	settings := githubrepo.Settings{
+		IssueSources: []githubrepo.Repository{{
+			Name:       "contributor/repo",
+			Permission: "WRITE",
+		}},
+	}
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubProjectSyncCache{},
+		settings,
+		githubrepo.IssueState{},
+	)
+	if err != nil {
+		t.Fatalf("sync should skip malformed issues without losing valid items: %v", err)
+	}
+
+	items := decodeBacklogOutput(t, out.String())
+	issueURLs := make(map[string]bool, len(items))
+	for _, item := range items {
+		issueURLs[item["issue_url"].(string)] = true
+	}
+	if !issueURLs["https://github.com/contributor/repo/issues/9"] {
+		t.Fatal("valid linked issue was lost after a malformed issue")
+	}
+	if issueURLs["https://github.com/contributor/repo/issues/0"] {
+		t.Fatal("malformed linked issue was returned")
+	}
+}
+
 func TestRepositorySettingsChangeDoesNotReuseStaleCache(t *testing.T) {
 	cache := githubProjectSyncCache{
 		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
@@ -460,14 +579,21 @@ func TestSyncSkipsCachedLinkedIssuesAfterWriteAccessIsRevoked(t *testing.T) {
 		cache,
 		settings,
 		githubrepo.IssueState{},
-	); err == nil {
-		t.Fatal("sync accepted a linked repository after write access was revoked")
+	); err != nil {
+		t.Fatalf("sync should retain board items after linked access is revoked: %v", err)
 	}
-	if second.Len() != 0 {
-		t.Fatalf("sync returned cached issues after write access was revoked: %q", second.String())
+	items := decodeBacklogOutput(t, second.String())
+	if len(items) != 3 {
+		t.Fatalf("sync returned %d board items after access revocation, want 3: %#v", len(items), items)
 	}
-	if len(cli.calls) != 1 || cli.calls[0][0] != "repo" || cli.calls[0][1] != "view" {
-		t.Fatalf("GitHub calls after permission revocation = %#v, want only a write-access check", cli.calls)
+	for _, item := range items {
+		if item["issue_url"] == "https://github.com/contributor/repo/issues/8" {
+			t.Fatal("sync returned cached linked issues after write access was revoked")
+		}
+	}
+	if len(cli.calls) != 2 || cli.calls[0][0] != "repo" || cli.calls[0][1] != "view" ||
+		cli.calls[1][0] != "project" || cli.calls[1][1] != "item-list" {
+		t.Fatalf("GitHub calls after permission revocation = %#v, want access check and Project item-list", cli.calls)
 	}
 }
 
