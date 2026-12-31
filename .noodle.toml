@@ -2,7 +2,7 @@ mode = "auto"
 
 [routing.defaults]
 provider = "devin"
-model = "swe-2-1"
+model = "swe-2-1-max"
 
 [skills]
 paths = ["noodle/.agents/skills"]
