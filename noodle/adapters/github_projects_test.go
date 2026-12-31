@@ -569,6 +569,7 @@ func TestSyncSkipsCachedLinkedIssuesAfterWriteAccessIsRevoked(t *testing.T) {
 	}
 
 	cli.permission = "READ"
+	cli.failOn = "item-list"
 	cli.calls = nil
 	var second bytes.Buffer
 	if err := syncGitHubProjectBacklogWithSettings(
