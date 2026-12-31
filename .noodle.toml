@@ -21,10 +21,10 @@ path = "~/.codex"
 skill = "todo"
 
 [adapters.backlog.scripts]
-sync = "go -C noodle run ./adapters github-projects-sync"
-add = "go -C noodle run ./adapters github-projects-add"
-done = "go -C noodle run ./adapters github-projects-done"
-edit = "go -C noodle run ./adapters github-projects-edit"
+sync = "noodle/bin/noodle-adapters github-projects-sync"
+add = "noodle/bin/noodle-adapters github-projects-add"
+done = "noodle/bin/noodle-adapters github-projects-done"
+edit = "noodle/bin/noodle-adapters github-projects-edit"
 
 [runtime]
 default = "process"
