@@ -194,7 +194,7 @@ func (d *ProcessDispatcher) startSessionProcess(
 		return nil, nil, fmt.Errorf("build command: %w", err)
 	}
 	cmd.Dir = req.WorktreePath
-	cmd.Env = append(buildDispatchEnv(req), "NOODLE_SESSION_ID="+sessionID)
+	cmd.Env = append(buildDispatchEnv(req, d.noodleBin), "NOODLE_SESSION_ID="+sessionID)
 
 	process, err := StartProcess(cmd)
 	if err != nil {

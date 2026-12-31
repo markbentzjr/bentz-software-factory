@@ -28,6 +28,7 @@
 
 ## Codebase
 - [[codebase/adopted-session-reconciliation]]
+- [[codebase/agent-sessions-use-local-noodle-binary]]
 - [[codebase/backlog-sync-parse-errors-are-recoverable-warnings]]
 - [[codebase/claude-code-ndjson-protocol]]
 - [[codebase/claude-print-flag-gotchas]]

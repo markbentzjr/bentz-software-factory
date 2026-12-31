@@ -102,8 +102,8 @@ func resolveTemplateVars(tmpl string, vars map[string]string) string {
 	return result
 }
 
-func buildDispatchEnv(req DispatchRequest) []string {
-	env := make([]string, 0, len(os.Environ())+len(req.EnvVars)+4)
+func buildDispatchEnv(req DispatchRequest, noodleBin string) []string {
+	env := make([]string, 0, len(os.Environ())+len(req.EnvVars)+6)
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
 		if strings.EqualFold(key, "CLAUDECODE") || strings.EqualFold(key, "ACP_BACKEND") {
@@ -111,12 +111,16 @@ func buildDispatchEnv(req DispatchRequest) []string {
 		}
 		env = append(env, entry)
 	}
+	env = prependNoodleBinToPath(env, noodleBin)
 
 	env = append(env, "NOODLE_WORKTREE="+req.WorktreePath)
 	env = append(env, "NOODLE_PROVIDER="+req.Provider)
 	env = append(env, "NOODLE_MODEL="+req.Model)
 	if req.ReasoningLevel != "" {
 		env = append(env, "NOODLE_REASONING_LEVEL="+req.ReasoningLevel)
+	}
+	if strings.TrimSpace(noodleBin) != "" {
+		env = append(env, "NOODLE_BIN="+noodleBin)
 	}
 	for key, value := range req.EnvVars {
 		key = strings.TrimSpace(key)
@@ -126,6 +130,30 @@ func buildDispatchEnv(req DispatchRequest) []string {
 		env = append(env, key+"="+value)
 	}
 	return env
+}
+
+func prependNoodleBinToPath(env []string, noodleBin string) []string {
+	noodleBin = strings.TrimSpace(noodleBin)
+	if noodleBin == "" {
+		return env
+	}
+	binDir := filepath.Dir(noodleBin)
+	if binDir == "." || binDir == "" {
+		return env
+	}
+	for i, entry := range env {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok || !strings.EqualFold(key, "PATH") {
+			continue
+		}
+		if value == "" {
+			env[i] = key + "=" + binDir
+		} else {
+			env[i] = key + "=" + binDir + string(os.PathListSeparator) + value
+		}
+		return env
+	}
+	return append(env, "PATH="+binDir)
 }
 
 func composePrompts(provider, requestPrompt, preamble, skillSystemPrompt string) (systemPrompt, finalPrompt string) {
