@@ -39,6 +39,7 @@ You start in the root of an isolated factory worktree. Do not create another Noo
 - Make the smallest complete implementation. Do not work on unrelated issues.
 - Prefer test-driven changes when the target repository has test infrastructure.
 - Run the strongest relevant verification available in the target repository and record exact commands and results.
+- Make evidence reviewable: prefer committed tests/fixtures, CI run links, or saved artifacts for acceptance-critical claims. Local temporary scripts or caches may supplement that evidence, but cannot be the sole proof for externally sourced semantics.
 - Commit implementation changes only in the target clone, using the target repository's commit conventions.
 
 ## Deliver as a Draft PR

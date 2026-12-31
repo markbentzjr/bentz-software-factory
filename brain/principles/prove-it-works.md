@@ -30,6 +30,12 @@ After completing any task, ask: **"How do I prove this actually works?"**
 - If you can run it, run it
 - Prefer automated verification over manual inspection
 
+### External data semantics
+
+- Prove externally sourced semantics against source-native artifacts end to end: captured input, normalized output, and negative invariants (fields that must stay blank or untranslated).
+- Synthetic regression tests lock the behavior, but cannot alone prove a live external source interpretation.
+- Audit evidence must be durable and reviewable. A local temporary script or cache can supplement committed tests, fixtures, or CI artifacts; it cannot be the sole proof.
+
 ### Delegation: trust artifacts, not self-reports
 
 When verifying delegated work, inspect the actual output artifact (`git diff --stat`, file contents, runtime behavior) — never the delegate's summary of what they claim to have done. Agents report what they intended, not always what happened. Scope violations and silent failures are invisible in self-reports but obvious in artifacts.

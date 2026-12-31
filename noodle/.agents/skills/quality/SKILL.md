@@ -23,10 +23,13 @@ Run in order. Stop early and reject on any high-severity finding.
 When the prompt references `factory/deliveries/<order-id>.md`, the review target is the linked cross-repository draft PR, not the factory repo's local diff:
 
 - Read the delivery record first. It contains the issue, target repository, branch, draft PR, verification evidence, and notes.
-- Review the issue acceptance criteria against the draft PR using `gh pr view` and `gh pr diff`. Clone or fetch the target repository under `factory-repos/` only when inspection or verification requires it.
-- Judge whether the verification evidence is strong enough for the target repository. Do not require Noodle's Go checks unless factory orchestration code changed.
+- Review the issue acceptance criteria against the draft PR using `gh pr view`, `gh pr diff`, and `gh pr checks`. Clone or fetch the target repository under `factory-repos/` only when inspection or verification requires it.
+- Inspect check status as evidence. Classify each failing check as introduced, pre-existing, or unrelated with evidence (for example, compare recent default-branch runs); unclassified failing checks are blocking. Treat pending checks as unresolved evidence, not success.
+- Judge whether the verification evidence is strong enough for the target repository and durable enough for audit. Committed tests/fixtures, CI run links, or saved artifacts can carry proof; local temporary scripts or caches are supplemental only and cannot be the sole proof for externally sourced semantics. Do not require Noodle's Go checks unless factory orchestration code changed.
+- List other open draft PRs whose head branches start with `noodle/` in the same target repository. Compare file ownership and shared contracts with parallel sibling work; unresolved overlap or semantic conflict is blocking.
 - Never merge the PR, close the issue, or update the GitHub Project item.
 - Reject when implementation or required verification is missing, when the agent claims success without a draft PR, or when the PR merges unrelated scope.
+- Before yielding, append a `## Quality Review` section to `factory/deliveries/<order-id>.md` with the verdict, evidence inspected, check classification, adjacent-PR assessment, and non-blocking concerns. Commit only that record update in the outer factory worktree so the reflect stage and maintainer have a durable audit trail.
 
 For ordinary local orders, continue with the standard pipeline below.
 

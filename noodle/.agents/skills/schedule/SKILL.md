@@ -52,8 +52,10 @@ Backlog items always have `id` and `title`. Other fields are adapter-defined and
 
 - `factory-issue` stage prompt: include the order ID, target `repository_url`, `issue_url`, `issue_number`, `factory_stage`, labels, priority when present, full title, and the complete unmodified `body`. Put the body in `prompt`, not `extra_prompt` — `extra_prompt` truncates around 1000 chars.
 - `factory-issue` stage `extra_prompt`: concise delivery constraints — clone target repo, implement acceptance criteria, push branch, create/reuse draft PR, never merge, write `factory/deliveries/<order-id>.md`.
-- `quality` stage prompt or `extra_prompt`: read the merged `factory/deliveries/<order-id>.md`, review the linked draft PR and verification evidence in the target repository, and never merge the PR.
+- `quality` stage prompt or `extra_prompt`: read the merged `factory/deliveries/<order-id>.md`, review the linked draft PR and verification evidence in the target repository, never merge the PR, and leave a durable quality-review section in the delivery record.
 - `reflect` stage: capture durable factory-orchestration lessons, not target-repo implementation details unless they generalize.
+
+**Adjacent target-repo items:** Use `active_summary.orders` and backlog `repository_url` to identify sibling factory work. Parallelize only when ownership is explicitly disjoint (files/modules, generated artifacts, external state) and shared contracts are stable. Put the boundary in the `factory-issue` stage `extra_prompt`: in-scope subsystem/files plus active sibling issue scopes to avoid. If ownership or contract stability is uncertain, serialize rather than filling a free slot.
 
 Use the backlog item ID as the order ID. The `factory-issue` skill owns target-repo cloning, branch creation, draft PR delivery, and the factory completion record.
 
