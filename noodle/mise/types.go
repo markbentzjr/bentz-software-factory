@@ -7,11 +7,22 @@ import (
 	"github.com/poteto/noodle/event"
 )
 
+type ActiveOrderSummary struct {
+	OrderID      string `json:"order_id"`
+	SessionID    string `json:"session_id,omitempty"`
+	TaskKey      string `json:"task_key"`
+	StageIndex   int    `json:"stage_index"`
+	Runtime      string `json:"runtime,omitempty"`
+	Status       string `json:"status"`
+	WorktreeName string `json:"worktree_name,omitempty"`
+}
+
 type ActiveSummary struct {
-	Total     int            `json:"total"`
-	ByTaskKey map[string]int `json:"by_task_key,omitempty"`
-	ByStatus  map[string]int `json:"by_status,omitempty"`
-	ByRuntime map[string]int `json:"by_runtime,omitempty"`
+	Total     int                  `json:"total"`
+	ByTaskKey map[string]int       `json:"by_task_key,omitempty"`
+	ByStatus  map[string]int       `json:"by_status,omitempty"`
+	ByRuntime map[string]int       `json:"by_runtime,omitempty"`
+	Orders    []ActiveOrderSummary `json:"orders,omitempty"`
 }
 
 type ResourceSnapshot struct {

@@ -26,6 +26,12 @@ Each stage has a `do` field (task key, must match a registered task type) and ru
 
 A typical order pipeline: execute, then quality, then reflect — all as stages of one order.
 
+## Active Order Visibility
+
+`active_summary.orders` is the authoritative list of active or adopted order IDs, current task keys, stage indexes, runtimes, sessions, and worktree names. Use it to avoid duplicate or contradictory orders. Do not infer active order identity from filesystem paths.
+
+Existing active orders persist when omitted from `orders-next.json`. By default, omit them rather than trying to reconstruct their prompts. Re-emit an active order only when intentionally amending its remaining stages, and include the complete desired pipeline. The active `schedule` session itself appears in this list and occupies one concurrency slot until you exit; account for that slot being released when deciding how much new work can start.
+
 ## Task Types
 
 Read `task_types` from mise to discover every schedulable task type and its `schedule` hint. Any registered task type can be a stage within an order. Use `do` on each stage to bind it to a task type.

@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/poteto/noodle/internal/stringx"
@@ -151,6 +152,60 @@ func (l *Loop) snapshotActiveSummary() mise.ActiveSummary {
 	for k, v := range l.activeSummary.ByRuntime {
 		summary.ByRuntime[k] = v
 	}
+
+	activeOrders := make([]mise.ActiveOrderSummary, 0, len(l.cooks.activeCooksByOrder)+len(l.cooks.adoptedTargets))
+	seen := make(map[string]bool, len(l.cooks.activeCooksByOrder))
+	for orderID, cook := range l.cooks.activeCooksByOrder {
+		if cook == nil {
+			continue
+		}
+		seen[orderID] = true
+		sessionID := ""
+		if cook.session != nil {
+			sessionID = cook.session.ID()
+		}
+		taskKey := strings.TrimSpace(cook.stage.TaskKey)
+		if taskKey == "" {
+			taskKey = "unknown"
+		}
+		runtimeName := stringx.Normalize(cook.dispatchedRuntime)
+		if runtimeName == "" {
+			runtimeName = stringx.Normalize(cook.stage.Runtime)
+		}
+		if runtimeName == "" {
+			runtimeName = stringx.Normalize(l.config.Runtime.Default)
+		}
+		if runtimeName == "" {
+			runtimeName = "process"
+		}
+		activeOrders = append(activeOrders, mise.ActiveOrderSummary{
+			OrderID:      orderID,
+			SessionID:    sessionID,
+			TaskKey:      taskKey,
+			StageIndex:   cook.stageIndex,
+			Runtime:      runtimeName,
+			Status:       "active",
+			WorktreeName: cook.worktreeName,
+		})
+	}
+	for orderID, sessionID := range l.cooks.adoptedTargets {
+		if seen[orderID] {
+			continue
+		}
+		activeOrders = append(activeOrders, mise.ActiveOrderSummary{
+			OrderID:   orderID,
+			SessionID: sessionID,
+			TaskKey:   "unknown",
+			Status:    "adopted",
+		})
+	}
+	sort.Slice(activeOrders, func(i, j int) bool {
+		if activeOrders[i].OrderID != activeOrders[j].OrderID {
+			return activeOrders[i].OrderID < activeOrders[j].OrderID
+		}
+		return activeOrders[i].StageIndex < activeOrders[j].StageIndex
+	})
+	summary.Orders = activeOrders
 	return summary
 }
 

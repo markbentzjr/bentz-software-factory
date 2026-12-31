@@ -65,6 +65,9 @@ func TestRenderPromptJSONMiseIncludesBacklogPlan(t *testing.T) {
 	if !strings.Contains(out, `"available_runtimes": [`) {
 		t.Fatalf("missing routing.available_runtimes in mise prompt schema: %q", out)
 	}
+	if !strings.Contains(out, `"order_id"`) || !strings.Contains(out, `"worktree_name"`) {
+		t.Fatalf("missing active order identity fields in mise prompt schema: %q", out)
+	}
 }
 
 func TestRenderUnknownTargetReturnsError(t *testing.T) {
