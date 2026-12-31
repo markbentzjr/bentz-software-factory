@@ -37,41 +37,53 @@ func syncGitHubProjectBacklogWithSettings(
 	state githubrepo.IssueState,
 ) error {
 	cache.Fingerprint = githubRepositorySyncFingerprint(cfg, settings, state)
+	verifiedSettings := settings
+	verifiedSettings.IssueSources = make([]githubrepo.Repository, 0, len(settings.IssueSources))
+	var verificationWarnings []error
 	for _, source := range settings.IssueSources {
 		verified, err := (githubrepo.GHVerifier{Runner: cli}).VerifyWriteAccess(ctx, source.Name)
 		if err != nil {
-			return fmt.Errorf("verify linked repository %s before issue sync: %w", source.Name, err)
+			verificationWarnings = append(
+				verificationWarnings,
+				fmt.Errorf("skip linked repository %s after access verification failed: %w", source.Name, err),
+			)
+			continue
 		}
 		if verified.Name != source.Name {
-			return fmt.Errorf(
-				"linked repository %s is now named %s; update the repository scope before issue sync",
-				source.Name,
-				verified.Name,
+			verificationWarnings = append(
+				verificationWarnings,
+				fmt.Errorf(
+					"skip linked repository %s because it is now named %s; update the repository scope",
+					source.Name,
+					verified.Name,
+				),
 			)
+			continue
 		}
+		verifiedSettings.IssueSources = append(verifiedSettings.IssueSources, source)
 	}
-	if cached, ok := readGitHubProjectSyncCache(cache); ok && time.Since(cached.FetchedAt) < cache.TTL {
-		_, err := io.WriteString(out, cached.Output)
-		return err
+	reportGitHubSyncWarnings(verificationWarnings)
+	cacheAllowed := len(verificationWarnings) == 0
+	if cacheAllowed {
+		if cached, ok := readGitHubProjectSyncCache(cache); ok && time.Since(cached.FetchedAt) < cache.TTL {
+			_, err := io.WriteString(out, cached.Output)
+			return err
+		}
 	}
 
 	items, err := listGitHubProjectItems(ctx, cli, cfg)
 	if err != nil {
-		if cached, ok := readGitHubProjectSyncCache(cache); ok {
-			_, writeErr := io.WriteString(out, cached.Output)
-			return writeErr
+		if cacheAllowed {
+			if cached, ok := readGitHubProjectSyncCache(cache); ok {
+				_, writeErr := io.WriteString(out, cached.Output)
+				return writeErr
+			}
 		}
 		return err
 	}
 
-	backlogItems, err := githubRepositoryBacklogItems(ctx, cli, items, settings, state)
-	if err != nil {
-		if cached, ok := readGitHubProjectSyncCache(cache); ok {
-			_, writeErr := io.WriteString(out, cached.Output)
-			return writeErr
-		}
-		return err
-	}
+	backlogItems, issueWarnings := githubRepositoryBacklogItems(ctx, cli, items, verifiedSettings, state)
+	reportGitHubSyncWarnings(issueWarnings)
 
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
@@ -80,7 +92,9 @@ func syncGitHubProjectBacklogWithSettings(
 			return err
 		}
 	}
-	writeGitHubProjectSyncCache(cache, encoded.String())
+	if cacheAllowed && len(issueWarnings) == 0 {
+		writeGitHubProjectSyncCache(cache, encoded.String())
+	}
 	_, err = out.Write(encoded.Bytes())
 	return err
 }
@@ -112,7 +126,7 @@ func githubRepositoryBacklogItems(
 	projectItems []githubProjectItem,
 	settings githubrepo.Settings,
 	state githubrepo.IssueState,
-) ([]map[string]any, error) {
+) ([]map[string]any, []error) {
 	completed := make(map[string]struct{}, len(state.CompletedIssueIDs))
 	for _, id := range state.CompletedIssueIDs {
 		completed[id] = struct{}{}
@@ -120,6 +134,7 @@ func githubRepositoryBacklogItems(
 	seenIDs := make(map[string]struct{})
 	seenIssueURLs := make(map[string]struct{})
 	backlogItems := make([]map[string]any, 0, len(projectItems))
+	var warnings []error
 	for _, item := range projectItems {
 		repository := repositoryName(item)
 		if githubrepo.IsProjectRepositoryExcluded(settings, repository) {
@@ -144,12 +159,14 @@ func githubRepositoryBacklogItems(
 	for _, source := range settings.IssueSources {
 		issues, err := listGitHubRepositoryIssues(ctx, cli, source.Name)
 		if err != nil {
-			return nil, err
+			warnings = append(warnings, fmt.Errorf("skip linked repository %s issue feed: %w", source.Name, err))
+			continue
 		}
 		for _, issue := range issues {
 			id, backlogItem, err := githubRepositoryIssueBacklogItem(source.Name, issue)
 			if err != nil {
-				return nil, err
+				warnings = append(warnings, fmt.Errorf("skip malformed issue from linked repository %s: %w", source.Name, err))
+				continue
 			}
 			if _, done := completed[id]; done {
 				continue
@@ -168,7 +185,7 @@ func githubRepositoryBacklogItems(
 			backlogItems = append(backlogItems, backlogItem)
 		}
 	}
-	return backlogItems, nil
+	return backlogItems, warnings
 }
 
 func projectItemRepositoryIssueID(item githubProjectItem) (string, error) {

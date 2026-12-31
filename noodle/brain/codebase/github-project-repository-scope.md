@@ -9,3 +9,4 @@
 - Direct issue completion is local in `.noodle/github-repository-issues.json`; it does not close GitHub issues.
 - Unlinking a source clears its local completion markers. If Noodle cannot clear those markers, the API restores the source instead of reporting a partial unlink.
 - The dashboard page is `/repositories`. **Re-scan** clears completion markers for one linked source.
+- Failures in one linked feed should not discard Project-board items or healthy feeds. Report them on stderr so the backlog runner carries them into scheduler warnings, and never cache partial results or reuse cache after access verification fails.

@@ -372,7 +372,7 @@ func (l *Loop) emitSyncWarnings(warnings []string) {
 	if !hasSyncWarnings(warnings) {
 		return
 	}
-	l.logger.Warn("sync script issue, continuing with empty backlog", "warnings", strings.Join(warnings, "; "))
+	l.logger.Warn("backlog sync reported warnings; continuing with available items", "warnings", strings.Join(warnings, "; "))
 	l.emitSyncDegradedThrottled(strings.Join(warnings, "; "))
 }
 
