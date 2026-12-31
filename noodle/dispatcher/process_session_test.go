@@ -237,6 +237,65 @@ func TestProcessSessionResolveAndMarkDoneCancellationWithoutCompletion(t *testin
 	}
 }
 
+func TestProcessSessionResolveAndMarkDoneCancelledCompleteIsCancelled(t *testing.T) {
+	cmd := exec.Command("echo", "noop")
+	process, err := StartProcess(cmd)
+	if err != nil {
+		t.Fatalf("StartProcess: %v", err)
+	}
+	<-process.Done()
+
+	session := newProcessSession(processSessionConfig{
+		id:            "session-a",
+		process:       process,
+		canonicalPath: filepath.Join(t.TempDir(), "canonical.ndjson"),
+		stampedPath:   filepath.Join(t.TempDir(), "raw.ndjson"),
+	})
+
+	session.processHook(parse.CanonicalEvent{Type: parse.EventComplete, Message: "cancelled", Timestamp: nowUTC()})
+	session.closeStreamDone()
+	session.resolveAndMarkDone(0, false)
+
+	if got := session.Status(); got != "cancelled" {
+		t.Fatalf("status = %q, want cancelled", got)
+	}
+	outcome := session.Outcome()
+	if outcome.Status != StatusCancelled {
+		t.Fatalf("outcome status = %q, want %q", outcome.Status, StatusCancelled)
+	}
+	if outcome.HasDeliverable {
+		t.Fatal("cancelled completion should not count as a deliverable")
+	}
+}
+
+func TestProcessSessionResolveAndMarkDoneSuccessfulCompleteWinsOverCancellation(t *testing.T) {
+	cmd := exec.Command("echo", "noop")
+	process, err := StartProcess(cmd)
+	if err != nil {
+		t.Fatalf("StartProcess: %v", err)
+	}
+	<-process.Done()
+
+	session := newProcessSession(processSessionConfig{
+		id:            "session-a",
+		process:       process,
+		canonicalPath: filepath.Join(t.TempDir(), "canonical.ndjson"),
+		stampedPath:   filepath.Join(t.TempDir(), "raw.ndjson"),
+	})
+
+	session.processHook(parse.CanonicalEvent{Type: parse.EventComplete, Message: "task complete", Timestamp: nowUTC()})
+	session.closeStreamDone()
+	session.resolveAndMarkDone(0, true)
+
+	if got := session.Status(); got != "completed" {
+		t.Fatalf("status = %q, want completed", got)
+	}
+	outcome := session.Outcome()
+	if outcome.Status != StatusCompleted {
+		t.Fatalf("outcome status = %q, want %q", outcome.Status, StatusCompleted)
+	}
+}
+
 func TestProcessSessionResolveAndMarkDoneCompletionWinsOverCancellation(t *testing.T) {
 	cmd := exec.Command("echo", "noop")
 	process, err := StartProcess(cmd)

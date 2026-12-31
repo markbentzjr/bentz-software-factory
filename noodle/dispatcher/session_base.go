@@ -50,11 +50,12 @@ type sessionBase struct {
 	promptLogged bool
 	sink         SessionEventSink
 
-	trackerMu   sync.Mutex
-	sawInit     bool
-	sawAction   bool
-	sawResult   bool
-	sawComplete bool
+	trackerMu             sync.Mutex
+	sawInit               bool
+	sawAction             bool
+	sawResult             bool
+	sawSuccessfulComplete bool
+	sawCancelledComplete  bool
 
 	lastHeartbeat time.Time
 }
@@ -175,7 +176,11 @@ func (s *sessionBase) observeCanonicalEvent(ce parse.CanonicalEvent) {
 	case parse.EventResult:
 		s.sawResult = true
 	case parse.EventComplete:
-		s.sawComplete = true
+		if isCancelledCompleteMessage(ce.Message) {
+			s.sawCancelledComplete = true
+		} else {
+			s.sawSuccessfulComplete = true
+		}
 	}
 	s.trackerMu.Unlock()
 }
@@ -228,19 +233,24 @@ func (s *sessionBase) resolveAndMarkDone(exitCode int, ctxCancelled bool) {
 
 func (s *sessionBase) resolveOutcome(exitCode int, ctxCancelled bool) SessionOutcome {
 	s.trackerMu.Lock()
-	sawComplete := s.sawComplete
+	sawSuccessfulComplete := s.sawSuccessfulComplete
+	sawCancelledComplete := s.sawCancelledComplete
 	sawResult := s.sawResult
 	sawAction := s.sawAction
 	sawInit := s.sawInit
 	s.trackerMu.Unlock()
 
+	hasCompletion := sawSuccessfulComplete || sawResult
 	outcome := SessionOutcome{
 		ExitCode:       exitCode,
-		HasDeliverable: sawComplete || sawResult,
+		HasDeliverable: hasCompletion,
 	}
 
 	switch {
-	case sawComplete || sawResult:
+	case sawCancelledComplete && !hasCompletion:
+		outcome.Status = StatusCancelled
+		outcome.Reason = "cancelled before completion"
+	case hasCompletion:
 		outcome.Status = StatusCompleted
 		outcome.Reason = "completion event observed"
 	case ctxCancelled:
@@ -261,6 +271,16 @@ func (s *sessionBase) resolveOutcome(exitCode int, ctxCancelled bool) SessionOut
 	}
 
 	return outcome
+}
+
+func isCancelledCompleteMessage(message string) bool {
+	normalized := strings.NewReplacer("-", "_", " ", "_").Replace(strings.ToLower(strings.TrimSpace(message)))
+	switch normalized {
+	case "cancelled", "canceled", "aborted", "interrupt", "interrupted", "user_cancelled", "user_canceled":
+		return true
+	default:
+		return false
+	}
 }
 
 func (s *sessionBase) closeEventsWhenDone() {
