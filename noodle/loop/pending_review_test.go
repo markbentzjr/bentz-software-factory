@@ -2,6 +2,7 @@ package loop
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -67,19 +68,18 @@ func TestLoadPendingReviewHydratesLoopState(t *testing.T) {
 		t.Fatalf("mkdir runtime: %v", err)
 	}
 
-	payload := `{
-  "items": [
-    {
-      "order_id": "42",
-      "task_key": "execute",
-      "title": "Implement fix",
-      "worktree_name": "42",
-      "worktree_path": "` + filepath.Join(projectDir, ".worktrees", "42") + `",
-      "session_id": "sess-42"
-    }
-  ]
-}`
-	if err := os.WriteFile(filepath.Join(runtimeDir, "pending-review.json"), []byte(payload), 0o644); err != nil {
+	payload, err := json.Marshal(pendingReviewFile{Items: []PendingReviewItem{{
+		OrderID:      "42",
+		TaskKey:      "execute",
+		Title:        "Implement fix",
+		WorktreeName: "42",
+		WorktreePath: filepath.Join(projectDir, ".worktrees", "42"),
+		SessionID:    "sess-42",
+	}}})
+	if err != nil {
+		t.Fatalf("marshal pending review: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(runtimeDir, "pending-review.json"), payload, 0o644); err != nil {
 		t.Fatalf("write pending review: %v", err)
 	}
 

@@ -301,6 +301,14 @@ func TestValidationRepairablesOnlyCanSpawn(t *testing.T) {
 	}
 }
 
+func TestCommandLooksPathRecognizesBothSeparators(t *testing.T) {
+	for _, command := range []string{"adapters/backlog-sync", `adapters\backlog-sync`} {
+		if !commandLooksPath(command) {
+			t.Errorf("commandLooksPath(%q) = false, want true", command)
+		}
+	}
+}
+
 func TestValidateExpandsHomeInAgentPath(t *testing.T) {
 	homeDir := t.TempDir()
 	t.Setenv("HOME", homeDir)

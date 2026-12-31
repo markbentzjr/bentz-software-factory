@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -141,6 +142,9 @@ func TestLoadSkillBundleMissingSkillIsWarning(t *testing.T) {
 }
 
 func TestLoadSkillBundleFilesystemErrorIsHardFail(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not enforce POSIX directory permission bits")
+	}
 	// Remove read+execute permission from the search path so stat on
 	// candidates returns a permission error, not ErrNotFound.
 	dir := t.TempDir()

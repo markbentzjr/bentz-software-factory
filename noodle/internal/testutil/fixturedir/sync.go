@@ -1,6 +1,7 @@
 package fixturedir
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -143,7 +144,7 @@ func computeFixtureInputHash(fixtureRoot string) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("read fixture input %s: %w", path, err)
 		}
-		if _, err := hash.Write(data); err != nil {
+		if _, err := hash.Write(normalizeFixtureInputLineEndings(data)); err != nil {
 			return "", fmt.Errorf("hash file %s: %w", normalized, err)
 		}
 		if _, err := hash.Write([]byte{0}); err != nil {
@@ -151,6 +152,11 @@ func computeFixtureInputHash(fixtureRoot string) (string, error) {
 		}
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+func normalizeFixtureInputLineEndings(data []byte) []byte {
+	normalized := bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	return bytes.ReplaceAll(normalized, []byte("\r"), []byte("\n"))
 }
 
 func listAllFixtureInputs(fixtureRoot string) ([]string, error) {

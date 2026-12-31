@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/poteto/noodle/internal/filex"
@@ -153,7 +152,7 @@ func commandLooksPath(token string) bool {
 	}
 	return strings.HasPrefix(token, ".") ||
 		strings.HasPrefix(token, "/") ||
-		strings.Contains(token, string(filepath.Separator))
+		strings.ContainsAny(token, `/\`)
 }
 
 func isKnownProvider(provider string) bool {

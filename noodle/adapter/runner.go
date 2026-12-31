@@ -29,22 +29,27 @@ func NewRunner(projectDir string, cfg config.Config) *Runner {
 }
 
 func (r *Runner) Run(ctx context.Context, adapterName, action string, options RunOptions) (string, error) {
+	stdout, _, err := r.run(ctx, adapterName, action, options)
+	return stdout, err
+}
+
+func (r *Runner) run(ctx context.Context, adapterName, action string, options RunOptions) (string, string, error) {
 	adapterName = strings.TrimSpace(adapterName)
 	action = strings.TrimSpace(action)
 	if adapterName == "" {
-		return "", fmt.Errorf("adapter name is required")
+		return "", "", fmt.Errorf("adapter name is required")
 	}
 	if action == "" {
-		return "", fmt.Errorf("adapter action is required")
+		return "", "", fmt.Errorf("adapter action is required")
 	}
 
 	adapterConfig, ok := r.config.Adapters[adapterName]
 	if !ok {
-		return "", fmt.Errorf("adapter %q is not configured", adapterName)
+		return "", "", fmt.Errorf("adapter %q is not configured", adapterName)
 	}
 	command := strings.TrimSpace(adapterConfig.Scripts[action])
 	if command == "" {
-		return "", fmt.Errorf("adapter %q action %q script is not configured", adapterName, action)
+		return "", "", fmt.Errorf("adapter %q action %q script is not configured", adapterName, action)
 	}
 
 	dir := r.projectDir
@@ -69,7 +74,7 @@ func (r *Runner) Run(ctx context.Context, adapterName, action string, options Ru
 		if stderrText == "" {
 			stderrText = "no stderr"
 		}
-		return "", fmt.Errorf(
+		return "", stderr.String(), fmt.Errorf(
 			"run adapter %s.%s command %q: %s: %w",
 			adapterName,
 			action,
@@ -79,15 +84,24 @@ func (r *Runner) Run(ctx context.Context, adapterName, action string, options Ru
 		)
 	}
 
-	return stdout.String(), nil
+	return stdout.String(), stderr.String(), nil
 }
 
 func (r *Runner) SyncBacklog(ctx context.Context) ([]BacklogItem, []string, error) {
-	output, err := r.Run(ctx, "backlog", "sync", RunOptions{})
+	output, stderr, err := r.run(ctx, "backlog", "sync", RunOptions{})
 	if err != nil {
 		return nil, nil, err
 	}
-	return ParseBacklogItems(output)
+	items, warnings, err := ParseBacklogItems(output)
+	if err != nil {
+		return items, warnings, err
+	}
+	for _, warning := range strings.Split(stderr, "\n") {
+		if warning = strings.TrimSpace(warning); warning != "" {
+			warnings = append(warnings, warning)
+		}
+	}
+	return items, warnings, nil
 }
 
 func commandWithArgs(command string, args []string) string {

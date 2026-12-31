@@ -268,15 +268,15 @@ func TestControlRequestChangesNotInPendingReview(t *testing.T) {
 func TestControlRejectKeepsPendingOnWriteFailure(t *testing.T) {
 	l := newControlTestLoop(t, &fakeWorktree{}, newMockRuntime())
 
-	// Make the runtime dir unwritable so writeOrdersState fails.
-	if err := os.Chmod(l.runtimeDir, 0o444); err != nil {
-		t.Fatalf("chmod runtime dir: %v", err)
+	brokenRuntimePath := filepath.Join(l.projectDir, "runtime-file")
+	if err := os.WriteFile(brokenRuntimePath, []byte("not-a-directory"), 0o644); err != nil {
+		t.Fatalf("write broken runtime path: %v", err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(l.runtimeDir, 0o755) })
+	l.runtimeDir = brokenRuntimePath
 
 	err := l.controlReject("42")
 	if err == nil {
-		t.Fatal("expected reject to fail when runtime dir is unwritable")
+		t.Fatal("expected reject to fail when runtime state cannot be written")
 	}
 	if _, ok := l.cooks.pendingReview["42"]; !ok {
 		t.Fatal("pending review item should remain when reject fails")

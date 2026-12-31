@@ -120,12 +120,13 @@ func TestBuildSchedulePromptIncludesOrdersSchema(t *testing.T) {
 	taskTypes := buildOrderTaskTypesPrompt([]TaskType{
 		{Key: "execute", Schedule: "When ready"},
 	})
-	prompt := buildSchedulePrompt("schedule", taskTypes, order, "", "/tmp/test/.noodle", "", nil, nil)
+	runtimeDir := filepath.Join(t.TempDir(), ".noodle")
+	prompt := buildSchedulePrompt("schedule", taskTypes, order, "", runtimeDir, "", nil, nil)
 
-	if !strings.Contains(prompt, "/tmp/test/.noodle/orders-next.json") {
+	if !strings.Contains(prompt, filepath.Join(runtimeDir, "orders-next.json")) {
 		t.Fatal("prompt should reference absolute path to orders-next.json")
 	}
-	if !strings.Contains(prompt, "/tmp/test/.noodle/mise.json") {
+	if !strings.Contains(prompt, filepath.Join(runtimeDir, "mise.json")) {
 		t.Fatal("prompt should reference absolute path to mise.json")
 	}
 	if strings.Contains(prompt, "recovery pipeline") {

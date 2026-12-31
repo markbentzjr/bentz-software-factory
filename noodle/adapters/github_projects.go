@@ -136,6 +136,12 @@ func githubProjectsSync() error {
 	)
 }
 
+func reportGitHubSyncWarnings(warnings []error) {
+	for _, warning := range warnings {
+		_, _ = fmt.Fprintf(os.Stderr, "warning: %v\n", warning)
+	}
+}
+
 func githubProjectsAdd() error {
 	ctx, cancel := context.WithTimeout(context.Background(), githubCommandTimeout)
 	defer cancel()
