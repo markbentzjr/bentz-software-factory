@@ -173,8 +173,8 @@ func TestBuildSchedulePromptIncludesReconciledFailures(t *testing.T) {
 	}
 	prompt := buildSchedulePrompt("schedule", taskTypes, order, "", "/tmp/test/.noodle", "", failures, nil)
 
-	if !strings.Contains(prompt, "Orders failed in a previous session") {
-		t.Fatal("prompt should mention archived failures")
+	if !strings.Contains(prompt, "Failed orders needing a scheduling decision") {
+		t.Fatal("prompt should explain how to handle failed orders")
 	}
 	if !strings.Contains(prompt, "abc-123") {
 		t.Fatal("prompt should include first failed order ID")
@@ -188,7 +188,7 @@ func TestBuildSchedulePromptIncludesReconciledFailures(t *testing.T) {
 
 	// No failures — specific failures section should be absent.
 	promptClean := buildSchedulePrompt("schedule", taskTypes, order, "", "/tmp/test/.noodle", "", nil, nil)
-	if strings.Contains(promptClean, "Orders failed in a previous session") {
+	if strings.Contains(promptClean, "Failed orders needing a scheduling decision") {
 		t.Fatal("prompt should not include failures section when none exist")
 	}
 }

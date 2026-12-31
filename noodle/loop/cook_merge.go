@@ -165,9 +165,8 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 		return err
 	}
 	reason := "merge failed: " + err.Error()
-	schedulerHint := reason + ". Use Skill(schedule) and create a new order to fix this issue before retrying."
-	l.logger.Warn("merge failed, forwarding to scheduler", "order", cook.orderID, "reason", reason)
-	l.forwardToScheduler(cook, "merge_failed", schedulerHint, nil)
+	schedulerHint := mergeFailureSchedulerHint(cook, reason)
+	l.logger.Warn("merge failed, requesting scheduler recovery", "order", cook.orderID, "reason", reason)
 	if err := l.ensureCanonicalOrderFromOrders(cook.orderID); err != nil {
 		return err
 	}
@@ -188,6 +187,9 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 		return err
 	}
 	l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil)
+	if err := l.queueSchedulerAfterMergeFailure(cook, reason, schedulerHint); err != nil {
+		return err
+	}
 	l.classifyOrderHard(
 		"cycle.merge_terminal",
 		OrderFailureClassStageTerminal,
@@ -198,4 +200,74 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 	)
 	l.cleanupCookWorktree(cook)
 	return nil
+}
+
+func mergeFailureSchedulerHint(cook *cookHandle, reason string) string {
+	orderID := ""
+	stageKey := ""
+	if cook != nil {
+		orderID = cook.orderID
+		stageKey = cook.stage.TaskKey
+	}
+	return fmt.Sprintf(
+		"Order %q stage %q completed but failed during merge: %s. Use Skill(schedule) and create a new order to fix this issue before retrying. Do not blindly repeat completed implementation work. Check the session evidence for an existing PR and continue safe review work if one exists. Never commit, stash, reset, or overwrite dirty root-checkout changes to bypass the merge guard.",
+		orderID,
+		stageKey,
+		reason,
+	)
+}
+
+func (l *Loop) queueSchedulerAfterMergeFailure(cook *cookHandle, reason, hint string) error {
+	if cook == nil {
+		return nil
+	}
+
+	failure := reconciledFailure{
+		OrderID: cook.orderID,
+		TaskKey: cook.stage.TaskKey,
+		Reason:  reason,
+	}
+	orders, err := l.currentOrders()
+	if err != nil {
+		return err
+	}
+	for _, order := range orders.Orders {
+		if order.ID == cook.orderID {
+			failure.Title = order.Title
+			break
+		}
+	}
+	alreadyQueued := false
+	for _, existing := range l.reconciledFailures {
+		if existing.OrderID == failure.OrderID && existing.TaskKey == failure.TaskKey && existing.Reason == failure.Reason {
+			alreadyQueued = true
+			break
+		}
+	}
+	if !alreadyQueued {
+		l.reconciledFailures = append(l.reconciledFailures, failure)
+	}
+
+	if l.hasActiveScheduleCook() {
+		l.forwardToScheduler(cook, "merge_failed", hint, nil)
+	}
+
+	return l.mutateOrdersState(func(orders *OrdersFile) (bool, error) {
+		for i := range orders.Orders {
+			if !isScheduleOrder(orders.Orders[i]) {
+				continue
+			}
+			rationale := strings.TrimSpace(orders.Orders[i].Rationale)
+			if strings.Contains(rationale, hint) {
+				return false, nil
+			}
+			if rationale != "" {
+				rationale += "\n\n"
+			}
+			orders.Orders[i].Rationale = rationale + hint
+			return true, nil
+		}
+		orders.Orders = append(orders.Orders, scheduleOrder(l.config, hint))
+		return true, nil
+	})
 }

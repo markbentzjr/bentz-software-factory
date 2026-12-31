@@ -239,7 +239,7 @@ func buildSchedulePrompt(skillName, taskTypesPrompt string, order Order, resumeP
 		"Operate fully autonomously. Only ask the user a question when backlog is empty and no actionable work exists; ask whether to schedule an order that creates a backlog adapter.",
 		"You may synthesize orders for task types that don't require backlog items, based on workflow rules in the skill and the task types list below.",
 		"Each order is a pipeline of stages. Group related stages into one order.",
-		"Failed orders are archived on startup and their details are included below (if any). Use control commands (advance, add-stage, park-review) to manage recovery.",
+		"Failed orders needing scheduler attention are included below. Diagnose the recorded failure before re-queueing, preserve completed work, and never bypass a dirty-root merge guard by changing user files.",
 		ordersSchemaPrompt(),
 		taskTypesPrompt,
 	}
@@ -251,7 +251,7 @@ func buildSchedulePrompt(skillName, taskTypesPrompt string, order Order, resumeP
 	}
 	if len(failures) > 0 {
 		var fb strings.Builder
-		fb.WriteString("Orders failed in a previous session and were archived on startup. Decide whether to re-queue from backlog:")
+		fb.WriteString("Failed orders needing a scheduling decision. Diagnose the cause before scheduling recovery. Do not repeat completed implementation work blindly. For dirty-root merge failures, do not commit, stash, reset, or overwrite root changes. Check session evidence for an existing PR and schedule safe follow-up work when possible:")
 		for _, f := range failures {
 			fb.WriteString("\n- order " + fmt.Sprintf("%q", f.OrderID))
 			if f.Title != "" {

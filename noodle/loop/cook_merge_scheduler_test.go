@@ -69,16 +69,24 @@ func TestMergeFailureQueuesSchedulerWhenNoSchedulerIsActive(t *testing.T) {
 	if queuedSchedule == nil {
 		t.Fatal("merge failure did not queue a scheduler order")
 	}
-	if got := queuedSchedule.Stages[0].Status; got != StageStatusPending {
-		t.Fatalf("scheduler stage status = %q, want pending", got)
+	if got := queuedSchedule.Stages[0].Status; got != StageStatusActive {
+		t.Fatalf("scheduler stage status = %q, want active", got)
 	}
 	if !strings.Contains(queuedSchedule.Rationale, "root checkout has uncommitted changes") {
 		t.Fatalf("scheduler rationale omits merge failure: %q", queuedSchedule.Rationale)
 	}
-	if !strings.Contains(queuedSchedule.Rationale, "Do not commit, stash, reset, or overwrite") {
+	if !strings.Contains(queuedSchedule.Rationale, "Never commit, stash, reset, or overwrite") {
 		t.Fatalf("scheduler rationale omits root-change safety guidance: %q", queuedSchedule.Rationale)
 	}
-	if len(l.reconciledFailures) != 1 || l.reconciledFailures[0].OrderID != "42" {
-		t.Fatalf("scheduler failure context = %#v, want order 42", l.reconciledFailures)
+	runtime.mu.Lock()
+	defer runtime.mu.Unlock()
+	if len(runtime.calls) != 2 || runtime.calls[1].Skill != "schedule" {
+		t.Fatalf("dispatch calls = %#v, want worker followed by scheduler", runtime.calls)
+	}
+	if !strings.Contains(runtime.calls[1].Prompt, "root checkout has uncommitted changes") {
+		t.Fatalf("scheduler prompt omits merge failure: %q", runtime.calls[1].Prompt)
+	}
+	if !strings.Contains(runtime.calls[1].Prompt, "Never commit, stash, reset, or overwrite") {
+		t.Fatalf("scheduler prompt omits root-change safety guidance: %q", runtime.calls[1].Prompt)
 	}
 }

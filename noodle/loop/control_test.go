@@ -51,7 +51,7 @@ func newControlTestLoop(t *testing.T, wt *fakeWorktree, rt *mockRuntime) *Loop {
 	return l
 }
 
-func TestControlMergeMarksOrderFailedOnMergeFailure(t *testing.T) {
+func TestControlMergeQueuesSchedulerRecoveryOnFailure(t *testing.T) {
 	l := newControlTestLoop(t, &fakeWorktree{mergeErr: errors.New("merge failed")}, newMockRuntime())
 
 	if err := l.controlMerge("42"); err != nil {
@@ -64,14 +64,26 @@ func TestControlMergeMarksOrderFailedOnMergeFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read orders: %v", err)
 	}
-	if len(orders.Orders) != 1 {
-		t.Fatalf("orders count = %d, want 1", len(orders.Orders))
+	if len(orders.Orders) != 2 {
+		t.Fatalf("orders count = %d, want failed order plus scheduler recovery", len(orders.Orders))
 	}
-	if orders.Orders[0].Status != OrderStatusFailed {
-		t.Fatalf("order status = %q, want %q", orders.Orders[0].Status, OrderStatusFailed)
+	var failedOrder, scheduleOrder *Order
+	for i := range orders.Orders {
+		switch orders.Orders[i].ID {
+		case "42":
+			failedOrder = &orders.Orders[i]
+		case scheduleOrderID:
+			scheduleOrder = &orders.Orders[i]
+		}
 	}
-	if got := orders.Orders[0].Stages[0].Status; got != StageStatusFailed {
+	if failedOrder == nil || failedOrder.Status != OrderStatusFailed {
+		t.Fatalf("failed order = %#v, want order 42 failed", failedOrder)
+	}
+	if got := failedOrder.Stages[0].Status; got != StageStatusFailed {
 		t.Fatalf("stage status = %q, want %q", got, StageStatusFailed)
+	}
+	if scheduleOrder == nil || !strings.Contains(scheduleOrder.Rationale, "merge failed") {
+		t.Fatalf("scheduler recovery order = %#v, want merge failure context", scheduleOrder)
 	}
 }
 
