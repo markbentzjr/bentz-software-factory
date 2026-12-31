@@ -368,7 +368,7 @@ func (l *Loop) emitSyncWarnings(warnings []string) {
 		return
 	}
 	failureMetadata := eventFailureMetadataForLoop(CycleFailureClassDegradeContinue, "", nil)
-	l.logger.Warn("sync script issue, continuing with empty backlog", "warnings", strings.Join(warnings, "; "))
+	l.logger.Warn("backlog sync reported warnings; continuing with available items", "warnings", strings.Join(warnings, "; "))
 	_ = l.events.Emit(LoopEventSyncDegraded, SyncDegradedPayload{
 		Reason:  strings.Join(warnings, "; "),
 		Failure: &failureMetadata,
