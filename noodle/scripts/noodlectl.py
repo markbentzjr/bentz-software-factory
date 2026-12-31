@@ -17,6 +17,7 @@ from pathlib import Path
 TOOL_ROOT = Path(__file__).resolve().parents[1]
 ROOT = Path(os.environ.get("NOODLE_PROJECT_DIR", str(TOOL_ROOT.parent))).resolve()
 LOCK_PATH = ROOT / ".noodle" / "noodle.lock"
+LAUNCHER_PID_PATH = ROOT / ".noodle" / "launcher.pid"
 LAUNCHER_LOG_PATH = ROOT / ".noodle" / "noodle-launcher.log"
 STOP_TIMEOUT_SECONDS = 20
 
@@ -73,9 +74,9 @@ def configured_port() -> int:
     return 3000
 
 
-def read_lock_pid() -> int | None:
+def read_pid_file(path: Path) -> int | None:
     try:
-        first_line = LOCK_PATH.read_text(encoding="utf-8").splitlines()[0].strip()
+        first_line = path.read_text(encoding="utf-8").splitlines()[0].strip()
     except (OSError, IndexError):
         return None
     try:
@@ -83,6 +84,13 @@ def read_lock_pid() -> int | None:
     except ValueError:
         return None
     return pid if pid > 0 else None
+
+
+def read_managed_pid() -> int | None:
+    launcher_pid = read_pid_file(LAUNCHER_PID_PATH)
+    if launcher_pid is not None:
+        return launcher_pid
+    return read_pid_file(LOCK_PATH)
 
 
 def process_running(pid: int | None) -> bool:
@@ -149,7 +157,7 @@ def send_ctrl_break(pid: int) -> None:
 
 
 def start() -> int:
-    pid = read_lock_pid()
+    pid = read_managed_pid()
     if process_running(pid):
         print(f"Noodle is already running (PID {pid}).")
         print(f"Web UI: http://localhost:{configured_port()}")
@@ -184,6 +192,8 @@ def start() -> int:
         print(f"Noodle did not start: {exc}")
         return 1
 
+    LAUNCHER_PID_PATH.write_text(str(process.pid) + "\n", encoding="utf-8")
+
     time.sleep(1)
     if process.poll() is not None:
         print(f"Noodle exited during startup with code {process.returncode}.")
@@ -197,7 +207,7 @@ def start() -> int:
 
 
 def stop() -> int:
-    pid = read_lock_pid()
+    pid = read_managed_pid()
     if not process_running(pid):
         print("Noodle is not running.")
         return 0
@@ -213,6 +223,7 @@ def stop() -> int:
 
     wait_seconds = STOP_TIMEOUT_SECONDS if signalled else 2
     if wait_until_stopped(pid, wait_seconds):
+        LAUNCHER_PID_PATH.unlink(missing_ok=True)
         print("Noodle stopped.")
         return 0
 
@@ -225,6 +236,7 @@ def stop() -> int:
         check=False,
     )
     if result.returncode == 0 or not process_running(pid):
+        LAUNCHER_PID_PATH.unlink(missing_ok=True)
         print("Noodle stopped.")
         return 0
 
@@ -234,7 +246,7 @@ def stop() -> int:
 
 
 def status() -> int:
-    pid = read_lock_pid()
+    pid = read_managed_pid()
     if process_running(pid):
         print(f"Noodle is running (PID {pid}).")
         print(f"Web UI: http://localhost:{configured_port()}")
