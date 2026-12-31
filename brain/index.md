@@ -23,6 +23,9 @@
 - [[principles/subtract-before-you-add]]
 - [[principles/prove-it-works]]
 
+## Preferences
+- [[workflow-preferences]]
+
 ## Codebase
 - [[codebase/adopted-session-reconciliation]]
 - [[codebase/backlog-sync-parse-errors-are-recoverable-warnings]]
@@ -52,6 +55,7 @@
 - [[codebase/tmux-shutdown-summary-buffer-race]]
 - [[codebase/unix-process-liveness-eperm]]
 - [[codebase/windows-cross-build-needs-os-specific-process-control]]
+- [[codebase/windows-ctrl-break-console-handler]]
 - [[codebase/worktree-gotchas]]
 - [[codebase/worktree-create-errors-must-include-git-stderr]]
 - [[codebase/worktree-prune-patch-equivalence]]
