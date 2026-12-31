@@ -36,6 +36,7 @@
 - [[codebase/codex-temp-gomodcache-can-break-go-resolution]]
 - [[codebase/failed-target-auto-repair-for-requeued-orders]]
 - [[codebase/fixture-directories]]
+- [[codebase/github-project-repository-scope]]
 - [[codebase/loop-test-overlap-matrix]]
 - [[codebase/merge-recovery-synthetic-cooks-must-preserve-task-key]]
 - [[codebase/nested-project-worktree-root-assumption]]
