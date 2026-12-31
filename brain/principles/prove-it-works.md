@@ -36,6 +36,7 @@ After completing any task, ask: **"How do I prove this actually works?"**
 - For source-scope/restriction corrections, define the object being scoped (agency operations, public portal/database, or pack artifact) and map each acceptance-critical claim to exact authoritative URL(s) with access or verification dates. When different pages establish different claims, cite each one and reconcile apparent contradictions instead of cherry-picking.
 - Synthetic regression tests lock the behavior, but cannot alone prove a live external source interpretation.
 - Audit evidence must be durable and reviewable. A local temporary script or cache can supplement committed tests, fixtures, or CI artifacts; it cannot be the sole proof.
+- When the authoritative source is unavailable or uncommitted, tests prove the reconstruction's behavior, not its fidelity to the missing source. Isolate the reconstruction, disclose provenance and exclusions, and state the residual review risk.
 
 ### Delegation: trust artifacts, not self-reports
 
