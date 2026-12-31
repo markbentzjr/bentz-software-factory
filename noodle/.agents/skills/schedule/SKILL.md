@@ -26,6 +26,12 @@ Each stage has a `do` field (task key, must match a registered task type) and ru
 
 A typical order pipeline: execute, then quality, then reflect — all as stages of one order.
 
+## Active Order Visibility
+
+`active_summary.orders` is the authoritative list of active or adopted order IDs, current task keys, stage indexes, runtimes, sessions, and worktree names. Use it to avoid duplicate or contradictory orders. Do not infer active order identity from filesystem paths.
+
+Existing active orders persist when omitted from `orders-next.json`. By default, omit them rather than trying to reconstruct their prompts. Re-emit an active order only when intentionally amending its remaining stages, and include the complete desired pipeline. The active `schedule` session itself appears in this list and occupies one concurrency slot until you exit; account for that slot being released when deciding how much new work can start.
+
 ## Task Types
 
 Read `task_types` from mise to discover every schedulable task type and its `schedule` hint. Any registered task type can be a stage within an order. Use `do` on each stage to bind it to a task type.
@@ -41,6 +47,17 @@ Backlog items always have `id` and `title`. Other fields are adapter-defined and
 **Items with plans:** When a backlog item has a `plan` field (a relative path like `brain/plans/29-foo/overview.md`), read the plan overview and phase files to understand the work. Schedule one order with a stage per remaining unfinished phase (each unchecked `- [ ]` item). Populate `order.plan` with the plan path(s). Use `extra_prompt` on each stage to inject plan context: the phase brief and any cross-phase dependencies.
 
 **Parallelizing phases:** Read the plan to identify dependencies between phases. Phases that depend on earlier phases' output (shared types, APIs, schemas) must be sequential stages. Phases that touch independent areas of the codebase (separate packages, unrelated features, docs vs code) can be parallel stages within the same order. When in doubt, sequential is safer — but don't serialize work that has no real dependency.
+
+**GitHub issue factory items:** Items with `repository_url` and `issue_url` are cross-repository factory work, whether they came from the Project board or a linked open-issue source. They are not local `brain/todos.md` work. Their adapter status means: `open` = actionable Inbox/Ready/Rework, `in_progress` = already Building/Verifying, `blocked` = Explore/Needs You/Parked, and `done` = complete. Schedule only `open` items. Prefer lower numeric Priority (`P0` before `P1`, and so on). When Priority is absent, order stages as `Rework` first, then `Ready`, then `Inbox`; preserve source order within the same stage. Do not use ordinary `execute` or plan-first orders for these items. Schedule one order as `factory-issue` → `quality` → `reflect`:
+
+- `factory-issue` stage prompt: include the order ID, target `repository_url`, `issue_url`, `issue_number`, `factory_stage`, labels, priority when present, full title, and the complete unmodified `body`. Put the body in `prompt`, not `extra_prompt` — `extra_prompt` truncates around 1000 chars.
+- `factory-issue` stage `extra_prompt`: concise delivery constraints — clone target repo, implement acceptance criteria, push branch, create/reuse draft PR, never merge, write `factory/deliveries/<order-id>.md`.
+- `quality` stage prompt or `extra_prompt`: read the merged `factory/deliveries/<order-id>.md`, review the linked draft PR and verification evidence in the target repository, never merge the PR, and leave a durable quality-review section in the delivery record.
+- `reflect` stage: capture durable factory-orchestration lessons, not target-repo implementation details unless they generalize.
+
+**Adjacent target-repo items:** Use `active_summary.orders` and backlog `repository_url` to identify sibling factory work. Parallelize only when ownership is explicitly disjoint (files/modules, generated artifacts, external state) and shared contracts are stable. Put the boundary in the `factory-issue` stage `extra_prompt`: in-scope subsystem/files plus active sibling issue scopes to avoid. If ownership or contract stability is uncertain, serialize those siblings rather than filling the slot with another same-repository item. Stage priority orders candidates; it does not require unsafe parallelism. Spare capacity may go to the highest-priority actionable item in an independent repository, including an Inbox item, when its ownership boundary is clean. Record that priority-versus-serialization rationale in the order prompt.
+
+Use the backlog item ID as the order ID. The `factory-issue` skill owns target-repo cloning, branch creation, draft PR delivery, and the factory completion record. Completing a linked-repository issue marks it complete in Noodle's local issue-state file; it does not close the GitHub issue.
 
 **Items without plans:** Assess complexity before scheduling. If the item is straightforward (single concern, clear scope, small change), schedule as a simple execute task using the backlog item's title and description as the prompt. If the item is complex (multi-file, cross-cutting, ambiguous scope, or you'd want to see an architecture sketch before coding), schedule a plan-first order: a `prompt`-only stage (no `do`) that invokes `/plan`, followed by an `adversarial-review` stage to challenge the plan. No quality or reflect stages — planning output is a design document, not code. **Do NOT use `"do": "execute"` for plan-first stages** — the execute skill tells the agent to implement, which conflicts with the plan skill's "stop after planning" instruction. The plan skill will write phased plans to `brain/plans/`; on the next scheduling cycle, the item will have a `plan` field and can be scheduled normally with the standard execute → quality → reflect pipeline.
 
@@ -70,7 +87,7 @@ Don't react mechanically to every event. Use judgment: a single stage failure in
 
 ## Scheduling Heuristics
 
-- **Cheapest mode**: Prefer the lowest-cost provider/model that can handle the task.
+- **Configured routing first**: Use the provider and model from `routing.defaults` unless a task explicitly requires otherwise; then prefer the lowest-cost capable option among installed, authenticated providers.
 - **Explicit rationale**: Every order must cite which principle or rule drove its placement.
 - **Timebox failures**: If an item has failed 2+ times in `recent_history`, deschedule or split it.
 

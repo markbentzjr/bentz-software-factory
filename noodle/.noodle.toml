@@ -24,10 +24,10 @@ path = "~/.codex"
 skill = "todo"
 
 [adapters.backlog.scripts]
-sync = "go run adapters/main.go backlog-sync"
-add = "go run adapters/main.go backlog-add"
-done = "go run adapters/main.go backlog-done"
-edit = "go run adapters/main.go backlog-edit"
+sync = "go run ./adapters backlog-sync"
+add = "go run ./adapters backlog-add"
+done = "go run ./adapters backlog-done"
+edit = "go run ./adapters backlog-edit"
 
 [runtime]
 # "process" | "sprites"
