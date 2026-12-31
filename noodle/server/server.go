@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/poteto/noodle/config"
+	"github.com/poteto/noodle/internal/githubrepo"
 	"github.com/poteto/noodle/internal/snapshot"
 	"github.com/poteto/noodle/internal/stringx"
 	"github.com/poteto/noodle/loop"
@@ -28,14 +29,15 @@ var placeholderHTML []byte
 
 // Options configures the HTTP server.
 type Options struct {
-	RuntimeDir        string
-	Addr              string // host:port, defaults to "127.0.0.1:0"
-	Now               func() time.Time
-	UI                fs.FS          // embedded SPA assets; nil = placeholder only
-	Config            *config.Config // project config; nil = zero config
-	LoopStateProvider LoopStateProvider
-	Warnings          []string
-	Broker            *SessionEventBroker
+	RuntimeDir         string
+	Addr               string // host:port, defaults to "127.0.0.1:0"
+	Now                func() time.Time
+	UI                 fs.FS          // embedded SPA assets; nil = placeholder only
+	Config             *config.Config // project config; nil = zero config
+	LoopStateProvider  LoopStateProvider
+	Warnings           []string
+	Broker             *SessionEventBroker
+	RepositoryVerifier githubrepo.AccessVerifier
 }
 
 type LoopStateProvider interface {
@@ -44,19 +46,21 @@ type LoopStateProvider interface {
 
 // Server serves the web UI API.
 type Server struct {
-	runtimeDir      string
-	now             func() time.Time
-	httpServer      *http.Server
-	listener        net.Listener
-	ws              *wsHub
-	modelChangeMu   sync.Mutex
-	modelCommandSeq uint64
-	configMu        sync.RWMutex
-	config          config.Config
-	baseModel       string
-	provider        LoopStateProvider
-	warnings        []string
-	ready           chan struct{}
+	runtimeDir         string
+	now                func() time.Time
+	httpServer         *http.Server
+	listener           net.Listener
+	ws                 *wsHub
+	modelChangeMu      sync.Mutex
+	modelCommandSeq    uint64
+	repositoryMu       sync.Mutex
+	configMu           sync.RWMutex
+	config             config.Config
+	baseModel          string
+	provider           LoopStateProvider
+	repositoryVerifier githubrepo.AccessVerifier
+	warnings           []string
+	ready              chan struct{}
 }
 
 // New creates a Server but does not start it.
@@ -83,16 +87,21 @@ func New(opts Options) *Server {
 	if broker == nil {
 		broker = NewSessionEventBroker()
 	}
+	repositoryVerifier := opts.RepositoryVerifier
+	if repositoryVerifier == nil {
+		repositoryVerifier = githubrepo.GHVerifier{}
+	}
 
 	s := &Server{
-		runtimeDir: runtimeDir,
-		now:        now,
-		ws:         newWSHub(broker),
-		config:     cfg,
-		baseModel:  cfg.Routing.Defaults.Model,
-		provider:   opts.LoopStateProvider,
-		warnings:   opts.Warnings,
-		ready:      make(chan struct{}),
+		runtimeDir:         runtimeDir,
+		now:                now,
+		ws:                 newWSHub(broker),
+		config:             cfg,
+		baseModel:          cfg.Routing.Defaults.Model,
+		provider:           opts.LoopStateProvider,
+		repositoryVerifier: repositoryVerifier,
+		warnings:           opts.Warnings,
+		ready:              make(chan struct{}),
 	}
 
 	mux := http.NewServeMux()
@@ -102,6 +111,9 @@ func New(opts Options) *Server {
 	mux.HandleFunc("POST /api/control", s.handleControl)
 	mux.HandleFunc("GET /api/config", s.handleConfig)
 	mux.HandleFunc("POST /api/config/model", s.handleSetDefaultModel)
+	mux.HandleFunc("GET /api/repositories", s.handleGetRepositories)
+	mux.HandleFunc("PUT /api/repositories", s.handleUpdateRepository)
+	mux.HandleFunc("POST /api/repositories/rescan", s.handleRescanRepositoryIssues)
 	mux.HandleFunc("GET /api/reviews/{id}/diff", s.handleReviewDiff)
 	mux.Handle("GET /", uiOrPlaceholder(opts.UI))
 

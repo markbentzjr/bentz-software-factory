@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/poteto/noodle/internal/filex"
+	"github.com/poteto/noodle/internal/githubrepo"
 )
 
 const (
@@ -23,13 +25,15 @@ const (
 )
 
 type githubProjectSyncCache struct {
-	Path string
-	TTL  time.Duration
+	Path        string
+	TTL         time.Duration
+	Fingerprint string
 }
 
 type githubProjectSyncCacheFile struct {
-	FetchedAt time.Time `json:"fetched_at"`
-	Output    string    `json:"output"`
+	FetchedAt   time.Time `json:"fetched_at"`
+	Fingerprint string    `json:"fingerprint"`
+	Output      string    `json:"output"`
 }
 
 var errGitHubProjectItemNotFound = errors.New("github project item not found")
@@ -113,7 +117,23 @@ func githubProjectConfigFromEnv() githubProjectConfig {
 func githubProjectsSync() error {
 	ctx, cancel := context.WithTimeout(context.Background(), githubCommandTimeout)
 	defer cancel()
-	return syncGitHubProjectBacklog(ctx, os.Stdout, githubCLIExec{}, githubProjectConfigFromEnv(), defaultGitHubProjectSyncCache())
+	settings, err := githubrepo.ReadSettings(githubrepo.SettingsPath(".noodle"))
+	if err != nil {
+		return err
+	}
+	state, err := githubrepo.ReadIssueState(githubrepo.IssueStatePath(".noodle"))
+	if err != nil {
+		return err
+	}
+	return syncGitHubProjectBacklogWithSettings(
+		ctx,
+		os.Stdout,
+		githubCLIExec{},
+		githubProjectConfigFromEnv(),
+		defaultGitHubProjectSyncCache(),
+		settings,
+		state,
+	)
 }
 
 func githubProjectsAdd() error {
@@ -129,7 +149,13 @@ func githubProjectsAdd() error {
 func githubProjectsDone(id string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), githubCommandTimeout)
 	defer cancel()
-	err := completeGitHubProjectBacklogItem(ctx, id, githubCLIExec{}, githubProjectConfigFromEnv())
+	err := completeGitHubBacklogItem(
+		ctx,
+		id,
+		githubCLIExec{},
+		githubProjectConfigFromEnv(),
+		githubrepo.IssueStatePath(".noodle"),
+	)
 	if err == nil {
 		invalidateGitHubProjectSyncCache(defaultGitHubProjectSyncCache())
 	}
@@ -143,33 +169,6 @@ func githubProjectsEdit(id string) error {
 	if err == nil {
 		invalidateGitHubProjectSyncCache(defaultGitHubProjectSyncCache())
 	}
-	return err
-}
-
-func syncGitHubProjectBacklog(ctx context.Context, out io.Writer, cli githubCLI, cfg githubProjectConfig, cache githubProjectSyncCache) error {
-	if cached, ok := readGitHubProjectSyncCache(cache); ok && time.Since(cached.FetchedAt) < cache.TTL {
-		_, err := io.WriteString(out, cached.Output)
-		return err
-	}
-
-	items, err := listGitHubProjectItems(ctx, cli, cfg)
-	if err != nil {
-		if cached, ok := readGitHubProjectSyncCache(cache); ok {
-			_, writeErr := io.WriteString(out, cached.Output)
-			return writeErr
-		}
-		return err
-	}
-
-	var encoded bytes.Buffer
-	encoder := json.NewEncoder(&encoded)
-	for _, item := range items {
-		if err := encoder.Encode(githubProjectBacklogItem(item)); err != nil {
-			return err
-		}
-	}
-	writeGitHubProjectSyncCache(cache, encoded.String())
-	_, err = out.Write(encoded.Bytes())
 	return err
 }
 
@@ -207,6 +206,9 @@ func readGitHubProjectSyncCache(cache githubProjectSyncCache) (githubProjectSync
 	if cached.FetchedAt.IsZero() || cached.Output == "" {
 		return githubProjectSyncCacheFile{}, false
 	}
+	if cached.Fingerprint != cache.Fingerprint {
+		return githubProjectSyncCacheFile{}, false
+	}
 	return cached, true
 }
 
@@ -214,17 +216,15 @@ func writeGitHubProjectSyncCache(cache githubProjectSyncCache, output string) {
 	if strings.TrimSpace(cache.Path) == "" || cache.TTL <= 0 || output == "" {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(cache.Path), 0o755); err != nil {
-		return
-	}
 	payload, err := json.Marshal(githubProjectSyncCacheFile{
-		FetchedAt: time.Now().UTC(),
-		Output:    output,
+		FetchedAt:   time.Now().UTC(),
+		Fingerprint: cache.Fingerprint,
+		Output:      output,
 	})
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(cache.Path, payload, 0o644)
+	_ = filex.WriteFileAtomic(cache.Path, payload)
 }
 
 func invalidateGitHubProjectSyncCache(cache githubProjectSyncCache) {
@@ -248,145 +248,6 @@ func listGitHubProjectItems(ctx context.Context, cli githubCLI, cfg githubProjec
 		return nil, fmt.Errorf("parse github project items: %w", err)
 	}
 	return response.Items, nil
-}
-
-func githubProjectBacklogItem(item githubProjectItem) map[string]any {
-	title := firstNonEmpty(item.Title, item.Content.Title)
-	stage := strings.TrimSpace(item.FactoryStage)
-	repository := repositoryName(item)
-	itemID := githubProjectBacklogID(item)
-
-	out := map[string]any{
-		"id":              itemID,
-		"title":           title,
-		"status":          githubProjectBacklogStatus(stage, item.Status),
-		"factory_stage":   stage,
-		"project_item_id": item.ID,
-	}
-	if stage != "" {
-		out["section"] = stage
-	}
-	if len(item.Labels) > 0 {
-		out["tags"] = item.Labels
-	}
-	if repository != "" {
-		out["repository"] = repository
-	}
-	if repositoryURL := firstNonEmpty(item.Repository, repositoryURL(repository)); repositoryURL != "" {
-		out["repository_url"] = repositoryURL
-	}
-	if item.Content.Number > 0 {
-		out["issue_number"] = item.Content.Number
-	}
-	if item.Content.URL != "" {
-		out["issue_url"] = item.Content.URL
-		out["url"] = item.Content.URL
-	}
-	if item.Content.Type != "" {
-		out["content_type"] = item.Content.Type
-	}
-	if item.Content.Body != "" {
-		out["body"] = item.Content.Body
-	}
-	if item.Priority != "" {
-		out["priority"] = item.Priority
-	}
-	return out
-}
-
-func githubProjectBacklogStatus(stage, projectStatus string) string {
-	switch strings.ToLower(strings.TrimSpace(stage)) {
-	case "inbox", "ready", "rework":
-		return "open"
-	case "building", "verifying":
-		return "in_progress"
-	case "done":
-		return "done"
-	case "explore", "needs you", "parked":
-		return "blocked"
-	}
-
-	switch strings.ToLower(strings.TrimSpace(projectStatus)) {
-	case "done":
-		return "done"
-	case "in progress":
-		return "in_progress"
-	default:
-		return "open"
-	}
-}
-
-func githubProjectBacklogID(item githubProjectItem) string {
-	if item.Content.Number > 0 {
-		if repository := repositoryName(item); repository != "" {
-			owner, repo := splitRepositoryName(repository)
-			if owner != "" && repo != "" {
-				return fmt.Sprintf("gh-%s-%s-%d", sanitizeGitHubToken(owner), sanitizeGitHubToken(repo), item.Content.Number)
-			}
-		}
-	}
-	return "gh-item-" + sanitizeGitHubToken(item.ID)
-}
-
-func repositoryName(item githubProjectItem) string {
-	if repository := strings.TrimSpace(item.Content.Repository); repository != "" {
-		return repository
-	}
-	owner, repo := splitRepositoryName(item.Repository)
-	if owner == "" || repo == "" {
-		return ""
-	}
-	return owner + "/" + repo
-}
-
-func repositoryURL(repository string) string {
-	owner, repo := splitRepositoryName(repository)
-	if owner == "" || repo == "" {
-		return ""
-	}
-	return "https://github.com/" + owner + "/" + repo
-}
-
-func splitRepositoryName(value string) (string, string) {
-	value = strings.TrimSpace(value)
-	value = strings.TrimPrefix(value, "https://github.com/")
-	value = strings.TrimPrefix(value, "http://github.com/")
-	value = strings.TrimPrefix(value, "git@github.com:")
-	value = strings.TrimSuffix(value, ".git")
-	value = strings.Trim(value, "/")
-	parts := strings.Split(value, "/")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return "", ""
-	}
-	return parts[0], parts[1]
-}
-
-func sanitizeGitHubToken(value string) string {
-	value = strings.ToLower(strings.TrimSpace(value))
-	var b strings.Builder
-	lastDash := false
-	for _, r := range value {
-		valid := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
-		if valid {
-			b.WriteRune(r)
-			lastDash = false
-			continue
-		}
-		if !lastDash && b.Len() > 0 {
-			b.WriteByte('-')
-			lastDash = true
-		}
-	}
-	return strings.Trim(b.String(), "-")
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return strings.TrimSpace(value)
-		}
-	}
-	return ""
 }
 
 func addGitHubProjectBacklogItem(ctx context.Context, in io.Reader, out io.Writer, cli githubCLI, cfg githubProjectConfig) error {
@@ -445,6 +306,13 @@ func completeGitHubProjectBacklogItem(ctx context.Context, backlogID string, cli
 		return fmt.Errorf("set Status Done: %w", err)
 	}
 	return nil
+}
+
+func completeGitHubBacklogItem(ctx context.Context, backlogID string, cli githubCLI, cfg githubProjectConfig, issueStatePath string) error {
+	if _, _, ok := githubrepo.ParseIssueID(backlogID); ok {
+		return githubrepo.MarkIssueCompleted(ctx, issueStatePath, backlogID)
+	}
+	return completeGitHubProjectBacklogItem(ctx, backlogID, cli, cfg)
 }
 
 func editGitHubProjectBacklogItem(ctx context.Context, backlogID string, in io.Reader, cli githubCLI, cfg githubProjectConfig) error {

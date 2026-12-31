@@ -1,11 +1,26 @@
 package githubrepo
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/poteto/noodle/internal/lockfile"
 )
+
+type fakeCommandRunner struct {
+	output []byte
+	args   []string
+	err    error
+}
+
+func (f *fakeCommandRunner) Run(_ context.Context, args ...string) ([]byte, error) {
+	f.args = append([]string(nil), args...)
+	return f.output, f.err
+}
 
 func TestNormalizeRepositoryName(t *testing.T) {
 	got, err := NormalizeRepositoryName("  MarkBentzJr/Project-Dashboard ")
@@ -89,15 +104,19 @@ func TestCompletedIssueStateIsIdempotentAndRepositoryScoped(t *testing.T) {
 	second, _ := IssueID("owner/two", 2)
 
 	for range 2 {
-		if err := MarkIssueCompleted(path, first); err != nil {
+		if err := MarkIssueCompleted(context.Background(), path, first); err != nil {
 			t.Fatalf("MarkIssueCompleted(first): %v", err)
 		}
 	}
-	if err := MarkIssueCompleted(path, second); err != nil {
+	if err := MarkIssueCompleted(context.Background(), path, second); err != nil {
 		t.Fatalf("MarkIssueCompleted(second): %v", err)
 	}
-	if err := ResetCompletedIssuesForRepository(path, "OWNER/ONE"); err != nil {
+	cleared, err := ResetCompletedIssuesForRepository(context.Background(), path, "OWNER/ONE")
+	if err != nil {
 		t.Fatalf("ResetCompletedIssuesForRepository: %v", err)
+	}
+	if cleared != 1 {
+		t.Fatalf("cleared markers = %d, want 1", cleared)
 	}
 
 	state, err := ReadIssueState(path)
@@ -109,6 +128,29 @@ func TestCompletedIssueStateIsIdempotentAndRepositoryScoped(t *testing.T) {
 	}
 }
 
+func TestIssueStateMutationWaitsForExclusiveWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "github-repository-issues.json")
+	id, err := IssueID("owner/repo", 1)
+	if err != nil {
+		t.Fatalf("IssueID: %v", err)
+	}
+	lock, err := lockfile.TryLock(path + ".lock")
+	if err != nil {
+		t.Fatalf("hold issue state lock: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Millisecond)
+	defer cancel()
+	if err := MarkIssueCompleted(ctx, path, id); err == nil {
+		t.Fatal("MarkIssueCompleted succeeded while another writer held the lock")
+	}
+	if err := lock.Close(); err != nil {
+		t.Fatalf("release issue state lock: %v", err)
+	}
+	if err := MarkIssueCompleted(context.Background(), path, id); err != nil {
+		t.Fatalf("MarkIssueCompleted after lock release: %v", err)
+	}
+}
+
 func TestReadSettingsRejectsMalformedJSON(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "github-repositories.json")
 	if err := os.WriteFile(path, []byte(`{"issue_sources":`), 0o644); err != nil {
@@ -116,5 +158,51 @@ func TestReadSettingsRejectsMalformedJSON(t *testing.T) {
 	}
 	if _, err := ReadSettings(path); err == nil {
 		t.Fatal("ReadSettings accepted malformed JSON")
+	}
+}
+
+func TestGHVerifierRequiresWriteAccess(t *testing.T) {
+	for _, permission := range []string{"READ", "TRIAGE"} {
+		runner := &fakeCommandRunner{
+			output: []byte(`{"nameWithOwner":"owner/repo","viewerPermission":"` + permission + `"}`),
+		}
+		if _, err := (GHVerifier{Runner: runner}).VerifyWriteAccess(context.Background(), "owner/repo"); err == nil {
+			t.Errorf("VerifyWriteAccess with %s permission succeeded, want error", permission)
+		}
+	}
+
+	for _, permission := range []string{"WRITE", "MAINTAIN", "ADMIN"} {
+		runner := &fakeCommandRunner{
+			output: []byte(`{"nameWithOwner":"owner/repo","viewerPermission":"` + permission + `"}`),
+		}
+		if _, err := (GHVerifier{Runner: runner}).VerifyWriteAccess(context.Background(), "owner/repo"); err != nil {
+			t.Errorf("VerifyWriteAccess with %s permission: %v", permission, err)
+		}
+	}
+}
+
+func TestGHVerifierValidatesInputBeforeCallingCLI(t *testing.T) {
+	runner := &fakeCommandRunner{}
+	if _, err := (GHVerifier{Runner: runner}).VerifyWriteAccess(context.Background(), "owner/repo;echo unsafe"); err == nil {
+		t.Fatal("VerifyWriteAccess accepted malformed repository name")
+	}
+	if len(runner.args) != 0 {
+		t.Fatalf("CLI called for invalid repository: %#v", runner.args)
+	}
+}
+
+func TestGHVerifierUsesCanonicalRepositoryReturnedByGitHub(t *testing.T) {
+	runner := &fakeCommandRunner{
+		output: []byte(`{"nameWithOwner":"NewOwner/Repo","viewerPermission":"WRITE"}`),
+	}
+	got, err := (GHVerifier{Runner: runner}).VerifyWriteAccess(context.Background(), "oldowner/repo")
+	if err != nil {
+		t.Fatalf("VerifyWriteAccess: %v", err)
+	}
+	if got.Name != "newowner/repo" || got.Permission != "WRITE" {
+		t.Fatalf("verified repository = %#v, want newowner/repo with WRITE", got)
+	}
+	if !reflect.DeepEqual(runner.args, []string{"repo", "view", "oldowner/repo", "--json", "nameWithOwner,viewerPermission"}) {
+		t.Fatalf("gh arguments = %#v", runner.args)
 	}
 }

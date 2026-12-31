@@ -1,5 +1,14 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fetchSnapshot, fetchConfig, fetchReviewDiff, sendControl, setDefaultModel } from "./api";
+import {
+  fetchSnapshot,
+  fetchConfig,
+  fetchRepositories,
+  fetchReviewDiff,
+  rescanRepositoryIssues,
+  sendControl,
+  setDefaultModel,
+  setRepositorySelection,
+} from "./api";
 
 const mockFetch = vi.fn();
 vi.stubGlobal("fetch", mockFetch);
@@ -75,6 +84,83 @@ describe("setDefaultModel", () => {
   it("surfaces model selection errors", async () => {
     mockFetch.mockResolvedValue(jsonResponse({}, 400));
     await expect(setDefaultModel("unknown-model")).rejects.toThrow("setDefaultModel: 400");
+  });
+});
+
+describe("repository settings API", () => {
+  it("fetches the linked repository scope", async () => {
+    const data = {
+      issue_sources: [{ name: "collaborator/repo", permission: "WRITE" }],
+      excluded_project_repositories: ["skip/repo"],
+      project_repositories: ["board/repo"],
+    };
+    mockFetch.mockResolvedValue(jsonResponse(data));
+
+    await expect(fetchRepositories()).resolves.toEqual(data);
+    expect(mockFetch).toHaveBeenCalledWith("/api/repositories");
+  });
+
+  it("rejects malformed repository data from the API boundary", async () => {
+    mockFetch.mockResolvedValue(
+      jsonResponse({
+        issue_sources: [{ name: "owner/repo", permission: "READ" }],
+        excluded_project_repositories: [],
+        project_repositories: [],
+      }),
+    );
+
+    await expect(fetchRepositories()).rejects.toThrow("repository settings response is invalid");
+  });
+
+  it("updates repository inclusion through the settings API", async () => {
+    const data = {
+      issue_sources: [],
+      excluded_project_repositories: ["skip/repo"],
+      project_repositories: ["board/repo"],
+    };
+    mockFetch.mockResolvedValue(jsonResponse(data));
+
+    const result = await setRepositorySelection({
+      repository: "board/repo",
+      source: "project",
+      enabled: false,
+    });
+
+    expect(result).toEqual(data);
+    expect(mockFetch).toHaveBeenCalledWith("/api/repositories", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        repository: "board/repo",
+        source: "project",
+        enabled: false,
+      }),
+    });
+  });
+
+  it("shows access-check errors when linking a repository", async () => {
+    mockFetch.mockResolvedValue(new Response("owner/repo requires write access", { status: 422 }));
+    await expect(
+      setRepositorySelection({
+        repository: "owner/repo",
+        source: "issues",
+        enabled: true,
+      }),
+    ).rejects.toThrow("owner/repo requires write access");
+  });
+
+  it("clears local completion markers to rescan linked issues", async () => {
+    const data = { repository: "collaborator/service", completed_markers_cleared: 2 };
+    mockFetch.mockResolvedValue(jsonResponse(data));
+
+    const result = await rescanRepositoryIssues("collaborator/service");
+
+    expect(result).toEqual(data);
+    expect(mockFetch).toHaveBeenCalledWith("/api/repositories/rescan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repository: "collaborator/service" }),
+    });
   });
 });
 

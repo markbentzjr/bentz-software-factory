@@ -6,7 +6,10 @@ Other projects using Noodle write their own adapters (conventionally at `adapter
 
 ## GitHub Projects backlog adapter
 
-This checkout also contains the Bentz Software Factory adapter in `github_projects.go`. It syncs GitHub Projects v2 items from project `2` owned by `markbentzjr` by default. Override with `NOODLE_GITHUB_PROJECT_OWNER` and `NOODLE_GITHUB_PROJECT_NUMBER` when testing another board.
+This checkout also contains the Bentz Software Factory adapter in `github_projects.go`,
+`github_project_items.go`, and `github_repository_issues.go`. It syncs GitHub Projects v2
+items from project `2` owned by `markbentzjr` by default. Override
+`NOODLE_GITHUB_PROJECT_OWNER` and `NOODLE_GITHUB_PROJECT_NUMBER` when testing another board.
 
 Commands:
 
@@ -16,3 +19,16 @@ Commands:
 - `github-projects-edit` — edits the underlying issue title, or the draft item title for draft items.
 
 The adapter uses the authenticated `gh` CLI; it does not store a token itself.
+
+Use the dashboard's **Repositories** page to configure repository scope. Project-board
+repositories are included by default. Exclusions apply only to board items, so an
+explicitly linked feed remains active. Noodle checks linked repositories with
+`gh repo view` before saving and before each backlog sync. It accepts `WRITE`, `MAINTAIN`,
+or `ADMIN` access without requiring ownership. Noodle stores the selection in
+`.noodle/github-repositories.json`.
+
+The adapter reads linked feeds with `gh issue list --state open` and checks up to 100
+issues per repository. It deduplicates Project-board and linked items by issue ID and
+normalized issue URL. Noodle stores completion markers in
+`.noodle/github-repository-issues.json` without closing GitHub issues. **Re-scan** clears
+one repository's markers so Noodle can consider its open issues again.

@@ -1,12 +1,12 @@
 ---
 name: factory-issue
-description: Implement a GitHub Projects factory item in its target repository and deliver a draft pull request without merging. Use when the prompt includes a target repository URL and issue URL.
-schedule: "Primary stage for GitHub Projects backlog items with repository_url and issue_url. Follow with quality and reflect. Do not use ordinary execute for these external-repository items."
+description: Implement a GitHub issue backlog item in its target repository and deliver a draft pull request without merging. Use when the prompt includes a target repository URL and issue URL.
+schedule: "Primary stage for GitHub issue backlog items with repository_url and issue_url. Follow with quality and reflect. Do not use ordinary execute for these external-repository items."
 ---
 
 # Factory Issue
 
-Implement one cross-repository GitHub Project item end to end. Operate autonomously. Never ask the user, never merge the pull request, never close the issue manually, and never bypass endpoint protection or repository protections.
+Implement one cross-repository GitHub issue item end to end. Operate autonomously. Never ask the user, never merge the pull request, never close the issue manually, and never bypass endpoint protection or repository protections.
 
 ## Input Contract
 

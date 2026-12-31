@@ -19,6 +19,7 @@ import {
   X,
   Square,
   ChevronRight,
+  GitBranch,
 } from "lucide-react";
 import { OverflowTooltip } from "./OverflowTooltip";
 
@@ -346,6 +347,12 @@ export function Sidebar() {
           label="Topology"
           active={pathname === "/topology"}
           icon={<Network className="nav-icon" size={16} strokeWidth={1.5} />}
+        />
+        <NavLink
+          to="/repositories"
+          label="Repositories"
+          active={pathname === "/repositories"}
+          icon={<GitBranch className="nav-icon" size={16} strokeWidth={1.5} />}
         />
         <NavLink
           to="/reviews"

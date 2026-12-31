@@ -14,6 +14,11 @@ export type {
   ConfigDefaults,
   ModelOption,
   ModelSelectionResult,
+  GitHubPermission,
+  GitHubRepository,
+  RepositorySettings,
+  RepositorySelectionChange,
+  RepositoryRescanResult,
   DiffResponse,
   ChannelId,
   TraceFilter,
@@ -28,6 +33,9 @@ export {
   sendControl,
   fetchConfig,
   setDefaultModel,
+  fetchRepositories,
+  setRepositorySelection,
+  rescanRepositoryIssues,
 } from "./api";
 export {
   connectWS,
@@ -47,4 +55,9 @@ export {
   useWSStatus,
 } from "./hooks";
 export { useConfig, useSetDefaultModel } from "./config";
+export {
+  useRepositories,
+  useSetRepositorySelection,
+  useRescanRepositoryIssues,
+} from "./repositories";
 export { middleTruncate, formatCost, formatDuration } from "./format";

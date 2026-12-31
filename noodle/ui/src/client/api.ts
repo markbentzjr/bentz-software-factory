@@ -5,6 +5,11 @@ import type {
   ControlAck,
   ConfigDefaults,
   ModelSelectionResult,
+  GitHubPermission,
+  GitHubRepository,
+  RepositorySelectionChange,
+  RepositoryRescanResult,
+  RepositorySettings,
   DiffResponse,
 } from "./types";
 
@@ -13,6 +18,62 @@ import type {
 // an earned boundary assertion rather than a blind trust of unknown data.
 async function jsonBody<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isGitHubPermission(value: unknown): value is GitHubPermission {
+  return value === "WRITE" || value === "MAINTAIN" || value === "ADMIN";
+}
+
+function isRepositoryName(value: unknown): value is string {
+  return typeof value === "string" && /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(value);
+}
+
+function isGitHubRepository(value: unknown): value is GitHubRepository {
+  return isRecord(value) && isRepositoryName(value.name) && isGitHubPermission(value.permission);
+}
+
+function isRepositoryNameArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(isRepositoryName);
+}
+
+function isGitHubRepositoryArray(value: unknown): value is GitHubRepository[] {
+  return Array.isArray(value) && value.every(isGitHubRepository);
+}
+
+function parseRepositorySettings(value: unknown): RepositorySettings {
+  if (
+    !isRecord(value) ||
+    !isGitHubRepositoryArray(value.issue_sources) ||
+    !isRepositoryNameArray(value.excluded_project_repositories) ||
+    !isRepositoryNameArray(value.project_repositories)
+  ) {
+    throw new Error("repository settings response is invalid");
+  }
+  return {
+    issue_sources: value.issue_sources,
+    excluded_project_repositories: value.excluded_project_repositories,
+    project_repositories: value.project_repositories,
+  };
+}
+
+function parseRepositoryRescanResult(value: unknown): RepositoryRescanResult {
+  if (
+    !isRecord(value) ||
+    !isRepositoryName(value.repository) ||
+    typeof value.completed_markers_cleared !== "number" ||
+    !Number.isInteger(value.completed_markers_cleared) ||
+    value.completed_markers_cleared < 0
+  ) {
+    throw new Error("repository rescan response is invalid");
+  }
+  return {
+    repository: value.repository,
+    completed_markers_cleared: value.completed_markers_cleared,
+  };
 }
 
 // Go nil slices marshal to null. Normalize at the boundary so downstream
@@ -102,6 +163,46 @@ export async function setDefaultModel(model: string): Promise<ModelSelectionResu
     throw new Error(`setDefaultModel: ${res.status}${body ? ` — ${body.trim()}` : ""}`);
   }
   return jsonBody<ModelSelectionResult>(res);
+}
+
+export async function fetchRepositories(): Promise<RepositorySettings> {
+  const res = await fetch("/api/repositories");
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`fetchRepositories: ${res.status}${body ? ` — ${body.trim()}` : ""}`);
+  }
+  const body: unknown = await res.json();
+  return parseRepositorySettings(body);
+}
+
+export async function setRepositorySelection(
+  change: RepositorySelectionChange,
+): Promise<RepositorySettings> {
+  const res = await fetch("/api/repositories", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(change),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`setRepositorySelection: ${res.status}${body ? ` — ${body.trim()}` : ""}`);
+  }
+  const body: unknown = await res.json();
+  return parseRepositorySettings(body);
+}
+
+export async function rescanRepositoryIssues(repository: string): Promise<RepositoryRescanResult> {
+  const res = await fetch("/api/repositories/rescan", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ repository }),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`rescanRepositoryIssues: ${res.status}${body ? ` — ${body.trim()}` : ""}`);
+  }
+  const body: unknown = await res.json();
+  return parseRepositoryRescanResult(body);
 }
 
 export async function fetchReviewDiff(reviewId: string): Promise<DiffResponse> {

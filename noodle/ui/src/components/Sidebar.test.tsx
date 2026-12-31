@@ -130,6 +130,7 @@ describe("Sidebar", () => {
     expect(screen.getByText("Dashboard")).toBeInTheDocument();
     expect(screen.getByText("Live Feed")).toBeInTheDocument();
     expect(screen.getByText("Topology")).toBeInTheDocument();
+    expect(screen.getByText("Repositories")).toBeInTheDocument();
   });
 
   it("shows primary and fallback models in priority order", () => {
