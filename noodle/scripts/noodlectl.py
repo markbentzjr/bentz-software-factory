@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 TOOL_ROOT = Path(__file__).resolve().parents[1]
-ROOT = Path(os.environ.get("NOODLE_PROJECT_DIR", str(TOOL_ROOT))).resolve()
+ROOT = Path(os.environ.get("NOODLE_PROJECT_DIR", str(TOOL_ROOT.parent))).resolve()
 LOCK_PATH = ROOT / ".noodle" / "noodle.lock"
 LAUNCHER_LOG_PATH = ROOT / ".noodle" / "noodle-launcher.log"
 STOP_TIMEOUT_SECONDS = 20
@@ -49,7 +49,7 @@ def noodle_executable() -> str:
             return str(candidate)
 
     raise LauncherError(
-        "noodle.exe was not found. Build it with `pnpm build` or install noodle onto PATH."
+        "noodle binary was not found. Build it with `pnpm build` or install noodle onto PATH."
     )
 
 
@@ -111,7 +111,7 @@ def process_running(pid: int | None) -> bool:
         row_pid = int(row[1])
     except ValueError:
         return False
-    return row[0].lower() == "noodle.exe" and row_pid == pid
+    return row[0].lower() in {"noodle", "noodle.exe"} and row_pid == pid
 
 
 def wait_until_stopped(pid: int, timeout_seconds: float) -> bool:
