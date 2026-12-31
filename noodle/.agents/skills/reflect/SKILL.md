@@ -72,3 +72,11 @@ Follow-up work that can't be done during reflection — bugs, non-trivial rewrit
 - Structural: [rules/scripts/checks added]
 - Todos: [follow-up items filed]
 ```
+
+## Yield
+
+After verification and commit — or after determining that no durable learning is worth persisting — emit:
+
+```bash
+noodle event emit --session $NOODLE_SESSION_ID stage_yield --payload '{"message": "Reflection complete: <brief summary>"}'
+```

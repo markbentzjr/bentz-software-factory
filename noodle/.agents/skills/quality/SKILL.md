@@ -85,6 +85,12 @@ noodle event emit --session $NOODLE_SESSION_ID stage_message --payload '<json>'
 
 Write the message as natural language the scheduler can act on. Include specific file paths, line context, and principle violations so the scheduler can brief the retry cook.
 
+After emitting the assessment and committing any delivery-record update, emit `stage_yield` so a non-clean agent exit cannot discard a completed review:
+
+```sh
+noodle event emit --session $NOODLE_SESSION_ID stage_yield --payload '{"message": "Quality review complete: <accept or reject summary>"}'
+```
+
 ## Non-blocking Issues
 
 Issues that don't warrant rejection (style nits, minor improvements, documentation gaps): file as backlog items via the backlog adapter.
