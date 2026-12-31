@@ -13,6 +13,7 @@ import { Route as TopologyRouteImport } from './routes/topology'
 import { Route as ReviewsRouteImport } from './routes/reviews'
 import { Route as RepositoriesRouteImport } from './routes/repositories'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
+import { Route as ModelsRouteImport } from './routes/models'
 import { Route as DashboardRouteImport } from './routes/dashboard'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ActorIdRouteImport } from './routes/actor.$id'
@@ -37,6 +38,11 @@ const OnboardingRoute = OnboardingRouteImport.update({
   path: '/onboarding',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ModelsRoute = ModelsRouteImport.update({
+  id: '/models',
+  path: '/models',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DashboardRoute = DashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
@@ -56,6 +62,7 @@ const ActorIdRoute = ActorIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
+  '/models': typeof ModelsRoute
   '/onboarding': typeof OnboardingRoute
   '/repositories': typeof RepositoriesRoute
   '/reviews': typeof ReviewsRoute
@@ -65,6 +72,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
+  '/models': typeof ModelsRoute
   '/onboarding': typeof OnboardingRoute
   '/repositories': typeof RepositoriesRoute
   '/reviews': typeof ReviewsRoute
@@ -75,6 +83,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRoute
+  '/models': typeof ModelsRoute
   '/onboarding': typeof OnboardingRoute
   '/repositories': typeof RepositoriesRoute
   '/reviews': typeof ReviewsRoute
@@ -86,6 +95,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/dashboard'
+    | '/models'
     | '/onboarding'
     | '/repositories'
     | '/reviews'
@@ -95,6 +105,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/dashboard'
+    | '/models'
     | '/onboarding'
     | '/repositories'
     | '/reviews'
@@ -104,6 +115,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/dashboard'
+    | '/models'
     | '/onboarding'
     | '/repositories'
     | '/reviews'
@@ -114,6 +126,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   DashboardRoute: typeof DashboardRoute
+  ModelsRoute: typeof ModelsRoute
   OnboardingRoute: typeof OnboardingRoute
   RepositoriesRoute: typeof RepositoriesRoute
   ReviewsRoute: typeof ReviewsRoute
@@ -151,6 +164,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OnboardingRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/models': {
+      id: '/models'
+      path: '/models'
+      fullPath: '/models'
+      preLoaderRoute: typeof ModelsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/dashboard': {
       id: '/dashboard'
       path: '/dashboard'
@@ -178,6 +198,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DashboardRoute: DashboardRoute,
+  ModelsRoute: ModelsRoute,
   OnboardingRoute: OnboardingRoute,
   RepositoriesRoute: RepositoriesRoute,
   ReviewsRoute: ReviewsRoute,

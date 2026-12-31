@@ -1,68 +1,25 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Sidebar } from "./Sidebar";
 import { buildSnapshot, buildOrder, buildStage, buildSession } from "../test-utils";
-import type { Snapshot, ChannelId, ConfigDefaults } from "~/client";
+import type { Snapshot, ChannelId } from "~/client";
 
 const mockSetActiveChannel = vi.fn();
-const mockSetDefaultModel = vi.fn();
 const mockNavigate = vi.fn();
 let mockActiveChannel: ChannelId = { type: "scheduler" };
 let mockSnapshot: Snapshot = buildSnapshot();
 let mockPathname = "/";
-let mockConfig: ConfigDefaults = {
-  provider: "devin",
-  model: "swe-2-1-medium",
-  fallbacks: ["swe-2-medium", "gpt-6-luna-medium"],
-  model_options: [
-    { model: "swe-2-1-medium", label: "SWE-2.1 Medium (medium thinking)" },
-    { model: "swe-2-medium", label: "SWE-2 Medium" },
-    { model: "gpt-6-luna-medium", label: "GPT-6 Luna Medium Thinking" },
-  ],
-  model_pools: [
-    {
-      key: "swe",
-      label: "SWE",
-      models: ["swe-2-1-medium", "swe-2-medium"],
-      max_concurrent: 2,
-      active: 0,
-      cooling_down: false,
-      cooldown_estimated: false,
-    },
-    {
-      key: "gpt",
-      label: "GPT-6 Luna",
-      models: ["gpt-6-luna-medium"],
-      max_concurrent: 2,
-      active: 0,
-      cooling_down: false,
-      cooldown_estimated: false,
-    },
-  ],
-  temporary_override: false,
-  mode: "supervised",
-  task_types: [],
-};
 
-vi.mock("~/client", async () => {
-  const actual = await vi.importActual("~/client");
-  return {
-    ...(actual as object),
-    useSuspenseSnapshot: () => ({ data: mockSnapshot }),
-    useWSStatus: () => "connected" as const,
-    useConfig: () => ({ data: mockConfig, error: null, isLoading: false }),
-    useSetDefaultModel: () => ({
-      mutate: mockSetDefaultModel,
-      error: null,
-      isPending: false,
-    }),
-    useActiveChannel: () => ({
-      activeChannel: mockActiveChannel,
-      setActiveChannel: mockSetActiveChannel,
-    }),
-  };
-});
+vi.mock("~/client", () => ({
+  useSuspenseSnapshot: () => ({ data: mockSnapshot }),
+  useWSStatus: (): "connected" => "connected",
+  formatCost: (cost: number) => (cost < 0.01 ? "<$0.01" : `$${cost.toFixed(2)}`),
+  useActiveChannel: () => ({
+    activeChannel: mockActiveChannel,
+    setActiveChannel: mockSetActiveChannel,
+  }),
+}));
 
 vi.mock("@tanstack/react-router", () => ({
   useLocation: () => ({ pathname: mockPathname }),
@@ -86,41 +43,7 @@ beforeEach(() => {
   mockActiveChannel = { type: "scheduler" };
   mockSnapshot = buildSnapshot();
   mockPathname = "/";
-  mockConfig = {
-    provider: "devin",
-    model: "swe-2-1-medium",
-    fallbacks: ["swe-2-medium", "gpt-6-luna-medium"],
-    model_options: [
-      { model: "swe-2-1-medium", label: "SWE-2.1 Medium (medium thinking)" },
-      { model: "swe-2-medium", label: "SWE-2 Medium" },
-      { model: "gpt-6-luna-medium", label: "GPT-6 Luna Medium Thinking" },
-    ],
-    model_pools: [
-      {
-        key: "swe",
-        label: "SWE",
-        models: ["swe-2-1-medium", "swe-2-medium"],
-        max_concurrent: 2,
-        active: 0,
-        cooling_down: false,
-        cooldown_estimated: false,
-      },
-      {
-        key: "gpt",
-        label: "GPT-6 Luna",
-        models: ["gpt-6-luna-medium"],
-        max_concurrent: 2,
-        active: 0,
-        cooling_down: false,
-        cooldown_estimated: false,
-      },
-    ],
-    temporary_override: false,
-    mode: "supervised",
-    task_types: [],
-  };
   mockSetActiveChannel.mockClear();
-  mockSetDefaultModel.mockClear();
   mockNavigate.mockClear();
 });
 
@@ -131,55 +54,11 @@ describe("Sidebar", () => {
     expect(screen.getByText("Live Feed")).toBeInTheDocument();
     expect(screen.getByText("Topology")).toBeInTheDocument();
     expect(screen.getByText("Repositories")).toBeInTheDocument();
-  });
-
-  it("shows primary and fallback models in priority order", () => {
-    render(<Sidebar />);
-
-    expect(screen.getByRole("combobox", { name: "Default model for new work" })).toHaveValue(
-      "swe-2-1-medium",
-    );
-    const priority = within(screen.getByRole("list", { name: "Model priority" }));
-    expect(priority.getAllByRole("listitem")).toHaveLength(3);
-    expect(priority.getByText("Primary · SWE pool")).toBeInTheDocument();
-    expect(priority.getByText("Fallback · GPT-6 Luna pool")).toBeInTheDocument();
-  });
-
-  it("shows pool capacity and a provider-reported rate-limit cooldown", () => {
-    mockConfig.model_pools[0].active = 2;
-    mockConfig.model_pools[1].cooling_down = true;
-    mockConfig.model_pools[1].cooldown_until = "2026-01-02T15:07:05Z";
-    mockConfig.model_pools[1].last_rate_limit_at = "2026-01-02T15:00:00Z";
-    mockConfig.model_pools[1].last_error =
-      "Reached free model rate limit. Your limit will reset in 7 minutes.";
-    render(<Sidebar />);
-
-    expect(screen.getByText("2/2")).toBeInTheDocument();
-    expect(screen.getByText(/Rate-limited until/)).toBeInTheDocument();
-    expect(screen.getByText(/Rate limit ·/)).toBeInTheDocument();
-  });
-
-  it("labels a fallback cooldown as an estimate when reset time is unavailable", () => {
-    mockConfig.model_pools[1].cooling_down = true;
-    mockConfig.model_pools[1].cooldown_estimated = true;
-    render(<Sidebar />);
-
-    expect(screen.getByText("Estimated cooldown until time unavailable")).toBeInTheDocument();
-  });
-
-  it("queues a selected model for future scheduling", async () => {
-    const user = userEvent.setup();
-    render(<Sidebar />);
-
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "Default model for new work" }),
-      "swe-2-medium",
-    );
-
-    expect(mockSetDefaultModel).toHaveBeenCalledWith(
-      "swe-2-medium",
-      expect.objectContaining({ onSuccess: expect.any(Function) }),
-    );
+    expect(screen.getByText("Models")).toBeInTheDocument();
+    expect(document.querySelector(".sidebar-scroll")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("combobox", { name: "Default model for new work" }),
+    ).not.toBeInTheDocument();
   });
 
   it("renders scheduler channel item", () => {
