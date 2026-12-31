@@ -42,7 +42,8 @@ func newScheduleRecoveryTestLoop(t *testing.T, cfg config.Config, orders OrdersF
 func scheduleRecoveryConfig() config.Config {
 	cfg := config.DefaultConfig()
 	cfg.Routing.Defaults.Provider = "devin"
-	cfg.Routing.Defaults.Model = "swe-2-flash-medium"
+	cfg.Routing.Defaults.Model = "swe-2-1-medium"
+	cfg.Routing.Defaults.FallbackModels = []string{"swe-2-medium", "gpt-6-luna-medium"}
 	cfg.Concurrency.MaxConcurrency = 1
 	return cfg
 }
@@ -118,8 +119,8 @@ func TestScheduleFailureRecordsReasonAndBackoffMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse schedule_retry_not_before: %v", err)
 	}
-	if want := start.Add(2 * time.Minute); !retryAt.Equal(want) {
-		t.Fatalf("schedule_retry_not_before = %s, want %s", retryAt, want)
+	if !retryAt.Equal(start) {
+		t.Fatalf("schedule_retry_not_before = %s, want immediate fallback at %s", retryAt, start)
 	}
 	var attempts int
 	if err := json.Unmarshal(stage.Extra["schedule_retry_attempts"], &attempts); err != nil {
@@ -197,8 +198,107 @@ func TestFailedScheduleRequeuesOnlyAfterBackoff(t *testing.T) {
 	if rt.calls[0].RetryCount != 1 {
 		t.Fatalf("retry count = %d, want 1", rt.calls[0].RetryCount)
 	}
-	if rt.calls[0].Provider != "devin" || rt.calls[0].Model != "swe-2-flash-medium" {
-		t.Fatalf("dispatch routing = %s/%s, want devin/swe-2-flash-medium", rt.calls[0].Provider, rt.calls[0].Model)
+	if rt.calls[0].Provider != "devin" || rt.calls[0].Model != "swe-2-1-medium" {
+		t.Fatalf("dispatch routing = %s/%s, want devin/swe-2-1-medium", rt.calls[0].Provider, rt.calls[0].Model)
+	}
+}
+
+func TestRateLimitedScheduleAdvancesThroughConfiguredFallbacks(t *testing.T) {
+	start := time.Date(2026, 12, 31, 5, 38, 0, 0, time.UTC)
+	for _, test := range []struct {
+		name        string
+		current     string
+		wantModel   string
+		wantStatus  string
+		wantExhaust bool
+	}{
+		{name: "default to first fallback", current: "swe-2-1-medium", wantModel: "swe-2-medium", wantStatus: "active"},
+		{name: "first fallback to second fallback", current: "swe-2-medium", wantModel: "gpt-6-luna-medium", wantStatus: "active"},
+		{name: "exhausted fallback chain parks schedule", current: "gpt-6-luna-medium", wantModel: "gpt-6-luna-medium", wantStatus: "failed", wantExhaust: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := start
+			cfg := scheduleRecoveryConfig()
+			order := scheduleOrder(cfg, "")
+			order.Status = OrderStatusFailed
+			order.Stages[0].Status = StageStatusFailed
+			order.Stages[0].Model = test.current
+			setStageExtraValue(&order.Stages[0], failureReasonExtraKey, "Reached free model rate limit")
+			setStageExtraValue(&order.Stages[0], scheduleRetryAttemptsKey, 1)
+			setStageExtraValue(&order.Stages[0], scheduleRetryNotBeforeKey, start.Format(time.RFC3339Nano))
+			l, ordersPath := newScheduleRecoveryTestLoop(t, cfg, OrdersFile{Orders: []Order{order}}, &now)
+
+			orders, shouldContinue, err := l.prepareOrdersForCycle(mise.Brief{}, nil, false)
+			if err != nil {
+				t.Fatalf("prepareOrdersForCycle: %v", err)
+			}
+			if !shouldContinue {
+				t.Fatal("prepareOrdersForCycle should continue")
+			}
+			if got := string(orders.Orders[0].Status); got != test.wantStatus {
+				t.Fatalf("order status = %q, want %q", got, test.wantStatus)
+			}
+			stage := orders.Orders[0].Stages[0]
+			if stage.Model != test.wantModel {
+				t.Fatalf("model = %q, want %q", stage.Model, test.wantModel)
+			}
+			if got := extraBool(stage.Extra, scheduleRetryExhaustedKey); got != test.wantExhaust {
+				t.Fatalf("retry exhausted = %t, want %t", got, test.wantExhaust)
+			}
+			persisted, err := readOrders(ordersPath)
+			if err != nil {
+				t.Fatalf("read persisted orders: %v", err)
+			}
+			if persisted.Orders[0].Stages[0].Model != test.wantModel {
+				t.Fatalf("persisted model = %q, want %q", persisted.Orders[0].Stages[0].Model, test.wantModel)
+			}
+		})
+	}
+}
+
+func TestRateLimitedScheduleWaitsForEarliestPoolReset(t *testing.T) {
+	start := time.Date(2026, 12, 31, 5, 38, 0, 0, time.UTC)
+	now := start
+	cfg := scheduleRecoveryConfig()
+	order := scheduleOrder(cfg, "")
+	order.Status = OrderStatusFailed
+	order.Stages[0].Status = StageStatusFailed
+	order.Stages[0].Model = "swe-2-1-medium"
+	setStageExtraValue(&order.Stages[0], failureReasonExtraKey, "Reached free model rate limit")
+	setStageExtraValue(&order.Stages[0], scheduleRetryAttemptsKey, 1)
+	setStageExtraValue(&order.Stages[0], scheduleRetryNotBeforeKey, start.Format(time.RFC3339Nano))
+	l, _ := newScheduleRecoveryTestLoop(t, cfg, OrdersFile{Orders: []Order{order}}, &now)
+	l.modelLimits.Pools = map[string]modelLimitRecord{
+		"swe": {CooldownUntil: start.Add(5 * time.Minute)},
+		"gpt": {CooldownUntil: start.Add(10 * time.Minute)},
+	}
+
+	orders, shouldContinue, err := l.prepareOrdersForCycle(mise.Brief{}, nil, false)
+	if err != nil {
+		t.Fatalf("prepareOrdersForCycle during cooldown: %v", err)
+	}
+	if !shouldContinue {
+		t.Fatal("prepareOrdersForCycle should continue")
+	}
+	stage := orders.Orders[0].Stages[0]
+	if orders.Orders[0].Status != OrderStatusFailed || extraBool(stage.Extra, scheduleRetryExhaustedKey) {
+		t.Fatalf("order during pool cooldown = %#v, want deferred without exhausted flag", orders.Orders[0])
+	}
+	retryAt, err := time.Parse(time.RFC3339Nano, extraString(stage.Extra, scheduleRetryNotBeforeKey))
+	if err != nil {
+		t.Fatalf("parse retry time: %v", err)
+	}
+	if want := start.Add(5 * time.Minute); !retryAt.Equal(want) {
+		t.Fatalf("retry time = %s, want earliest pool reset %s", retryAt, want)
+	}
+
+	now = start.Add(6 * time.Minute)
+	orders, _, err = l.prepareOrdersForCycle(mise.Brief{}, nil, false)
+	if err != nil {
+		t.Fatalf("prepareOrdersForCycle after first reset: %v", err)
+	}
+	if orders.Orders[0].Status != OrderStatusActive || orders.Orders[0].Stages[0].Model != "swe-2-1-medium" {
+		t.Fatalf("order after first reset = %#v, want active on primary SWE model", orders.Orders[0])
 	}
 }
 

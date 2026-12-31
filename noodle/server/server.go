@@ -11,12 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/poteto/noodle/config"
 	"github.com/poteto/noodle/internal/snapshot"
 	"github.com/poteto/noodle/internal/stringx"
 	"github.com/poteto/noodle/loop"
+	"github.com/poteto/noodle/mise"
 	"github.com/poteto/noodle/skill"
 	"github.com/poteto/noodle/worktree"
 )
@@ -42,15 +44,19 @@ type LoopStateProvider interface {
 
 // Server serves the web UI API.
 type Server struct {
-	runtimeDir string
-	now        func() time.Time
-	httpServer *http.Server
-	listener   net.Listener
-	ws         *wsHub
-	config     config.Config
-	provider   LoopStateProvider
-	warnings   []string
-	ready      chan struct{}
+	runtimeDir      string
+	now             func() time.Time
+	httpServer      *http.Server
+	listener        net.Listener
+	ws              *wsHub
+	modelChangeMu   sync.Mutex
+	modelCommandSeq uint64
+	configMu        sync.RWMutex
+	config          config.Config
+	baseModel       string
+	provider        LoopStateProvider
+	warnings        []string
+	ready           chan struct{}
 }
 
 // New creates a Server but does not start it.
@@ -83,6 +89,7 @@ func New(opts Options) *Server {
 		now:        now,
 		ws:         newWSHub(broker),
 		config:     cfg,
+		baseModel:  cfg.Routing.Defaults.Model,
 		provider:   opts.LoopStateProvider,
 		warnings:   opts.Warnings,
 		ready:      make(chan struct{}),
@@ -94,6 +101,7 @@ func New(opts Options) *Server {
 	mux.HandleFunc("GET /api/sessions/{id}/events", s.handleSessionEvents)
 	mux.HandleFunc("POST /api/control", s.handleControl)
 	mux.HandleFunc("GET /api/config", s.handleConfig)
+	mux.HandleFunc("POST /api/config/model", s.handleSetDefaultModel)
 	mux.HandleFunc("GET /api/reviews/{id}/diff", s.handleReviewDiff)
 	mux.Handle("GET /", uiOrPlaceholder(opts.UI))
 
@@ -269,7 +277,12 @@ func (s *Server) processControl(req controlRequest) (loop.ControlAck, error) {
 }
 
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
-	resolver := skill.Resolver{SearchPaths: s.config.Skills.Paths}
+	s.configMu.RLock()
+	cfg := s.config
+	temporaryOverride := cfg.Routing.Defaults.Model != s.baseModel
+	s.configMu.RUnlock()
+
+	resolver := skill.Resolver{SearchPaths: cfg.Skills.Paths}
 	taskTypes, err := resolver.DiscoverTaskTypes()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -280,13 +293,11 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		names[i] = t.Name
 	}
 
-	resp := map[string]any{
-		"provider":   s.config.Routing.Defaults.Provider,
-		"model":      s.config.Routing.Defaults.Model,
-		"mode":       s.config.Mode,
-		"task_types": names,
+	modelPools := make([]mise.ModelPoolStatus, 0)
+	if s.provider != nil {
+		modelPools = append(modelPools, s.provider.State().ActiveSummary.ModelPools...)
 	}
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, configResponse(cfg, names, temporaryOverride, modelPools))
 }
 
 func (s *Server) handleReviewDiff(w http.ResponseWriter, r *http.Request) {

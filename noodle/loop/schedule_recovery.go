@@ -11,6 +11,7 @@ const (
 	scheduleRetryMaxDelay     = 30 * time.Minute
 	scheduleRetryAttemptsKey  = "schedule_retry_attempts"
 	scheduleRetryNotBeforeKey = "schedule_retry_not_before"
+	scheduleRetryExhaustedKey = "schedule_retry_exhausted"
 	failureReasonExtraKey     = "failure_reason"
 	failureTimestampExtraKey  = "failure_at"
 )
@@ -97,6 +98,13 @@ func (l *Loop) requeueDueFailedSchedule(orders *OrdersFile) error {
 		}
 
 		stage := &order.Stages[failedIndex]
+		rateLimited := isModelRateLimitFailure(extraString(stage.Extra, failureReasonExtraKey))
+		if extraBool(stage.Extra, scheduleRetryExhaustedKey) && !rateLimited {
+			continue
+		}
+		if rateLimited {
+			delete(stage.Extra, scheduleRetryExhaustedKey)
+		}
 		attempts := extraInt(stage.Extra, scheduleRetryAttemptsKey)
 		if attempts <= 0 {
 			attempts = 1
@@ -119,25 +127,72 @@ func (l *Loop) requeueDueFailedSchedule(orders *OrdersFile) error {
 			continue
 		}
 
-		order.Status = OrderStatusActive
-		resetStages(&order.Stages)
-		for stageIndex := range order.Stages {
-			if !isScheduleStage(order.Stages[stageIndex]) {
+		if rateLimited {
+			currentModel := strings.TrimSpace(stage.Model)
+			if currentModel == "" {
+				currentModel = strings.TrimSpace(l.config.Routing.Defaults.Model)
+			}
+			var nextModel string
+			if strings.EqualFold(strings.TrimSpace(l.config.Routing.Defaults.Provider), "devin") {
+				nextModel = l.rateLimitRecoveryModel(currentModel, now)
+			} else {
+				nextModel = nextFallbackModel(
+					currentModel,
+					l.config.Routing.Defaults.Model,
+					l.config.Routing.Defaults.FallbackModels,
+				)
+			}
+			if nextModel == "" {
+				if strings.EqualFold(strings.TrimSpace(l.config.Routing.Defaults.Provider), "devin") &&
+					l.hasRecordedModelPoolLimit(currentModel) {
+					retryAt := earliestModelPoolCooldown(l.modelPoolCooldowns(), now)
+					if retryAt.IsZero() {
+						retryAt = now.Add(modelRateLimitFallbackWait)
+					}
+					setStageExtraValue(stage, scheduleRetryNotBeforeKey, retryAt.Format(time.RFC3339Nano))
+					changed = true
+					continue
+				}
+				setStageExtraValue(stage, scheduleRetryExhaustedKey, true)
+				changed = true
 				continue
 			}
-			if provider := strings.TrimSpace(l.config.Routing.Defaults.Provider); provider != "" {
-				order.Stages[stageIndex].Provider = provider
-			}
-			if model := strings.TrimSpace(l.config.Routing.Defaults.Model); model != "" {
-				order.Stages[stageIndex].Model = model
-			}
+			stage.Model = nextModel
+			delete(stage.Extra, scheduleRetryExhaustedKey)
 		}
+
+		order.Status = OrderStatusActive
+		resetStages(&order.Stages)
 		changed = true
 	}
 	if !changed {
 		return nil
 	}
 	return l.writeOrdersState(*orders)
+}
+
+func isModelRateLimitFailure(reason string) bool {
+	reason = strings.ToLower(strings.TrimSpace(reason))
+	return strings.Contains(reason, "rate limit") ||
+		strings.Contains(reason, "rate-limit") ||
+		strings.Contains(reason, "429")
+}
+
+func nextFallbackModel(current, primary string, fallbacks []string) string {
+	nextIndex := 0
+	current = strings.TrimSpace(current)
+	if current != "" && !strings.EqualFold(current, strings.TrimSpace(primary)) {
+		for index, fallback := range fallbacks {
+			if strings.EqualFold(current, strings.TrimSpace(fallback)) {
+				nextIndex = index + 1
+				break
+			}
+		}
+	}
+	if nextIndex >= len(fallbacks) {
+		return ""
+	}
+	return strings.TrimSpace(fallbacks[nextIndex])
 }
 
 func scheduleRetryDelay(attempts int) time.Duration {
@@ -170,6 +225,18 @@ func extraInt(extra map[string]json.RawMessage, key string) int {
 		return 0
 	}
 	return value
+}
+
+func extraBool(extra map[string]json.RawMessage, key string) bool {
+	if extra == nil {
+		return false
+	}
+	raw, ok := extra[key]
+	if !ok {
+		return false
+	}
+	var value bool
+	return json.Unmarshal(raw, &value) == nil && value
 }
 
 func setStageExtraValue(stage *Stage, key string, value any) {
@@ -215,7 +282,11 @@ func (l *Loop) writeStageFailureMetadata(cook *cookHandle, reason string) error 
 	if isScheduleOrder(Order{ID: orderID}) && isScheduleStage(Stage{TaskKey: stage.TaskKey}) {
 		attempts := extraInt(stage.Extra, scheduleRetryAttemptsKey) + 1
 		writeRawJSONValue(stage.Extra, scheduleRetryAttemptsKey, attempts)
-		writeRawJSONValue(stage.Extra, scheduleRetryNotBeforeKey, now.Add(scheduleRetryDelay(attempts)).Format(time.RFC3339Nano))
+		retryAt := now.Add(scheduleRetryDelay(attempts))
+		if isModelRateLimitFailure(reason) {
+			retryAt = now
+		}
+		writeRawJSONValue(stage.Extra, scheduleRetryNotBeforeKey, retryAt.Format(time.RFC3339Nano))
 	}
 	node.Stages[cook.stageIndex] = stage
 	node.UpdatedAt = now

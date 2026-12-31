@@ -113,6 +113,7 @@ func (b *Builder) Build(ctx context.Context, activeSummary ActiveSummary, recent
 	routing := RoutingSnapshot{
 		Defaults:          routingPolicyFromModelPolicy(b.config.Routing.Defaults),
 		AvailableRuntimes: b.config.AvailableRuntimes(),
+		ModelPools:        cloneModelPoolStatuses(activeSummary.ModelPools),
 	}
 
 	recentEvents := readRecentEvents(b.runtimeDir)
@@ -147,10 +148,23 @@ func (b *Builder) Build(ctx context.Context, activeSummary ActiveSummary, recent
 	return brief, warnings, changed, nil
 }
 
+func cloneModelPoolStatuses(pools []ModelPoolStatus) []ModelPoolStatus {
+	if pools == nil {
+		return nil
+	}
+	cloned := make([]ModelPoolStatus, 0, len(pools))
+	for _, pool := range pools {
+		pool.Models = append([]string(nil), pool.Models...)
+		cloned = append(cloned, pool)
+	}
+	return cloned
+}
+
 func routingPolicyFromModelPolicy(policy config.ModelPolicy) RoutingPolicy {
 	return RoutingPolicy{
-		Provider: policy.Provider,
-		Model:    policy.Model,
+		Provider:  policy.Provider,
+		Model:     policy.Model,
+		Fallbacks: append([]string(nil), policy.FallbackModels...),
 	}
 }
 

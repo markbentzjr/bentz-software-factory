@@ -18,11 +18,25 @@ type ActiveOrderSummary struct {
 }
 
 type ActiveSummary struct {
-	Total     int                  `json:"total"`
-	ByTaskKey map[string]int       `json:"by_task_key,omitempty"`
-	ByStatus  map[string]int       `json:"by_status,omitempty"`
-	ByRuntime map[string]int       `json:"by_runtime,omitempty"`
-	Orders    []ActiveOrderSummary `json:"orders,omitempty"`
+	Total      int                  `json:"total"`
+	ByTaskKey  map[string]int       `json:"by_task_key,omitempty"`
+	ByStatus   map[string]int       `json:"by_status,omitempty"`
+	ByRuntime  map[string]int       `json:"by_runtime,omitempty"`
+	Orders     []ActiveOrderSummary `json:"orders,omitempty"`
+	ModelPools []ModelPoolStatus    `json:"model_pools,omitempty"`
+}
+
+type ModelPoolStatus struct {
+	Key               string     `json:"key"`
+	Label             string     `json:"label"`
+	Models            []string   `json:"models"`
+	MaxConcurrent     int        `json:"max_concurrent"`
+	Active            int        `json:"active"`
+	CoolingDown       bool       `json:"cooling_down"`
+	CooldownEstimated bool       `json:"cooldown_estimated"`
+	CooldownUntil     *time.Time `json:"cooldown_until,omitempty"`
+	LastRateLimitAt   *time.Time `json:"last_rate_limit_at,omitempty"`
+	LastError         string     `json:"last_error,omitempty"`
 }
 
 type ResourceSnapshot struct {
@@ -41,13 +55,15 @@ type HistoryItem struct {
 }
 
 type RoutingSnapshot struct {
-	Defaults          RoutingPolicy `json:"defaults"`
-	AvailableRuntimes []string      `json:"available_runtimes,omitempty"`
+	Defaults          RoutingPolicy     `json:"defaults"`
+	AvailableRuntimes []string          `json:"available_runtimes,omitempty"`
+	ModelPools        []ModelPoolStatus `json:"model_pools,omitempty"`
 }
 
 type RoutingPolicy struct {
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
+	Provider  string   `json:"provider"`
+	Model     string   `json:"model"`
+	Fallbacks []string `json:"fallbacks,omitempty"`
 }
 
 // TaskTypeSummary describes a schedulable task type discovered from skill frontmatter.

@@ -18,6 +18,15 @@ interface SessionRow {
 }
 
 function deriveSessionRows(snapshot: Snapshot): SessionRow[] {
+  const stageModelsBySession = new Map<string, string>();
+  for (const order of snapshot.orders) {
+    for (const stage of order.stages) {
+      if (stage.session_id && stage.model) {
+        stageModelsBySession.set(stage.session_id, stage.model);
+      }
+    }
+  }
+
   const rows: SessionRow[] = [];
   for (const s of [...snapshot.active, ...snapshot.recent]) {
     rows.push({
@@ -25,7 +34,7 @@ function deriveSessionRows(snapshot: Snapshot): SessionRow[] {
       title: s.title || s.display_name,
       status: s.status,
       host: s.remote_host || "local",
-      model: s.model,
+      model: s.model || stageModelsBySession.get(s.id) || "",
       duration: s.duration_seconds,
       cost: s.total_cost_usd,
     });

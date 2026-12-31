@@ -14,7 +14,7 @@ import (
 const (
 	defaultRoutingProvider   = "claude"
 	defaultRoutingModel      = "claude-opus-4-6"
-	defaultDevinRoutingModel = "swe-2-1"
+	defaultDevinRoutingModel = "swe-2-1-medium"
 	defaultMode              = string(state.RunModeSupervised)
 	defaultMaxConcurrency    = 4
 	defaultRuntimeName       = "process"
@@ -256,6 +256,15 @@ func normalizeParsedValues(config *Config, metadata toml.MetaData, diagnostics *
 		}
 		config.Routing.Defaults.Model = modelDefault
 	}
+	if !metadata.IsDefined("routing", "defaults", "fallbacks") && config.Routing.Defaults.Provider == "devin" {
+		if policy, err := DevinRoutingPolicy(defaultDevinRoutingModel); err == nil {
+			config.Routing.Defaults.FallbackModels = policy.FallbackModels
+		}
+	}
+	config.Routing.Defaults.FallbackModels = normalizeFallbackModels(
+		config.Routing.Defaults.Model,
+		config.Routing.Defaults.FallbackModels,
+	)
 
 	if config.Concurrency.MaxConcurrency <= 0 {
 		if metadata.IsDefined("concurrency", "max_concurrency") {
@@ -315,6 +324,24 @@ func normalizeParsedValues(config *Config, metadata toml.MetaData, diagnostics *
 		)
 		config.Server.Port = defaultServerPort
 	}
+}
+
+func normalizeFallbackModels(primary string, fallbacks []string) []string {
+	seen := map[string]struct{}{strings.ToLower(strings.TrimSpace(primary)): {}}
+	normalized := make([]string, 0, len(fallbacks))
+	for _, model := range fallbacks {
+		model = strings.TrimSpace(model)
+		if model == "" {
+			continue
+		}
+		key := strings.ToLower(model)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		normalized = append(normalized, model)
+	}
+	return normalized
 }
 
 func normalizeRuntimeMaxConcurrent(

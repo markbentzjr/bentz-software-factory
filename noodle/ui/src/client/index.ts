@@ -12,6 +12,8 @@ export type {
   ControlCommand,
   ControlAck,
   ConfigDefaults,
+  ModelOption,
+  ModelSelectionResult,
   DiffResponse,
   ChannelId,
   TraceFilter,
@@ -25,6 +27,7 @@ export {
   fetchSessionEvents,
   sendControl,
   fetchConfig,
+  setDefaultModel,
 } from "./api";
 export {
   connectWS,
@@ -43,5 +46,5 @@ export {
   useSendControl,
   useWSStatus,
 } from "./hooks";
-export { useConfig } from "./config";
+export { useConfig, useSetDefaultModel } from "./config";
 export { middleTruncate, formatCost, formatDuration } from "./format";

@@ -98,8 +98,36 @@ export interface ControlAck {
 export interface ConfigDefaults {
   provider: string;
   model: string;
+  fallbacks: string[];
+  model_options: ModelOption[];
+  model_pools: ModelPoolStatus[];
+  temporary_override: boolean;
   mode: string;
   task_types: string[];
+}
+
+export interface ModelPoolStatus {
+  key: string;
+  label: string;
+  models: string[];
+  max_concurrent: number;
+  active: number;
+  cooling_down: boolean;
+  cooldown_estimated: boolean;
+  cooldown_until?: string;
+  last_rate_limit_at?: string;
+  last_error?: string;
+}
+
+export interface ModelOption {
+  model: string;
+  label: string;
+}
+
+export interface ModelSelectionResult {
+  model: string;
+  fallbacks: string[];
+  temporary_override: boolean;
 }
 
 export type ChannelId = { type: "scheduler" } | { type: "agent"; sessionId: string };

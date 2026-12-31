@@ -14,6 +14,13 @@ import (
 // It does NOT classify the order — callers handle classification after calling
 // this (classifyOrderHard, classifyCookMistake, etc.).
 func (l *Loop) recordStageFailure(cook *cookHandle, reason string, orderClass OrderFailureClass, mistake *AgentMistakeEnvelope) {
+	if cook != nil {
+		l.recordModelRateLimit(
+			nonEmpty(cook.stage.Provider, l.config.Routing.Defaults.Provider),
+			cook.stage.Model,
+			reason,
+		)
+	}
 	l.persistStageFailureMetadata(cook, reason)
 	failureMetadata := eventFailureMetadataForLoop(
 		CycleFailureClassOrderHard,

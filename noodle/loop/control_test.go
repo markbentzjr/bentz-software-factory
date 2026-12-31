@@ -914,3 +914,57 @@ func TestFailedOrderRequiresRequeueBeforeDispatch(t *testing.T) {
 		t.Fatalf("candidates = %d, want 1 after requeue", len(candidates))
 	}
 }
+
+func TestRequeueExhaustedScheduleRestartsAtConfiguredDefault(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	ordersPath := filepath.Join(runtimeDir, "orders.json")
+	cfg := scheduleRecoveryConfig()
+	order := scheduleOrder(cfg, "")
+	order.Status = OrderStatusFailed
+	order.Stages[0].Status = StageStatusFailed
+	order.Stages[0].Model = "gpt-6-luna-medium"
+	setStageExtraValue(&order.Stages[0], scheduleRetryAttemptsKey, 3)
+	setStageExtraValue(&order.Stages[0], scheduleRetryNotBeforeKey, time.Now().Format(time.RFC3339Nano))
+	setStageExtraValue(&order.Stages[0], scheduleRetryExhaustedKey, true)
+	setStageExtraValue(&order.Stages[0], failureReasonExtraKey, "Reached model rate limit")
+	if err := writeOrdersAtomic(ordersPath, OrdersFile{Orders: []Order{order}}); err != nil {
+		t.Fatalf("write orders: %v", err)
+	}
+	l := New(projectDir, "noodle", cfg, Dependencies{
+		Runtimes:   map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree:   &fakeWorktree{},
+		Adapter:    &fakeAdapterRunner{},
+		Mise:       &fakeMise{},
+		Monitor:    fakeMonitor{},
+		Registry:   testLoopRegistry(),
+		Now:        time.Now,
+		OrdersFile: ordersPath,
+	})
+
+	if err := l.controlRequeue(scheduleOrderID); err != nil {
+		t.Fatalf("controlRequeue: %v", err)
+	}
+	requeued, err := readOrders(ordersPath)
+	if err != nil {
+		t.Fatalf("read orders: %v", err)
+	}
+	stage := requeued.Orders[0].Stages[0]
+	if requeued.Orders[0].Status != OrderStatusActive || stage.Status != StageStatusPending {
+		t.Fatalf("order/stage status = %q/%q, want active/pending", requeued.Orders[0].Status, stage.Status)
+	}
+	if stage.Model != cfg.Routing.Defaults.Model || stage.Provider != cfg.Routing.Defaults.Provider {
+		t.Fatalf("routing = %s/%s, want configured default %s/%s", stage.Provider, stage.Model, cfg.Routing.Defaults.Provider, cfg.Routing.Defaults.Model)
+	}
+	for _, key := range []string{
+		scheduleRetryAttemptsKey,
+		scheduleRetryNotBeforeKey,
+		scheduleRetryExhaustedKey,
+		failureReasonExtraKey,
+		failureTimestampExtraKey,
+	} {
+		if _, exists := stage.Extra[key]; exists {
+			t.Fatalf("schedule retry metadata still contains %q", key)
+		}
+	}
+}

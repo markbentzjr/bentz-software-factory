@@ -155,11 +155,16 @@ func cloneLoopState(state LoopState) LoopState {
 	cloned.RecentHistory = append([]mise.HistoryItem(nil), state.RecentHistory...)
 	cloned.Warnings = append([]string(nil), state.Warnings...)
 	cloned.ActiveSummary = mise.ActiveSummary{
-		Total:     state.ActiveSummary.Total,
-		ByTaskKey: make(map[string]int, len(state.ActiveSummary.ByTaskKey)),
-		ByStatus:  make(map[string]int, len(state.ActiveSummary.ByStatus)),
-		ByRuntime: make(map[string]int, len(state.ActiveSummary.ByRuntime)),
-		Orders:    append([]mise.ActiveOrderSummary(nil), state.ActiveSummary.Orders...),
+		Total:      state.ActiveSummary.Total,
+		ByTaskKey:  make(map[string]int, len(state.ActiveSummary.ByTaskKey)),
+		ByStatus:   make(map[string]int, len(state.ActiveSummary.ByStatus)),
+		ByRuntime:  make(map[string]int, len(state.ActiveSummary.ByRuntime)),
+		Orders:     append([]mise.ActiveOrderSummary(nil), state.ActiveSummary.Orders...),
+		ModelPools: make([]mise.ModelPoolStatus, 0, len(state.ActiveSummary.ModelPools)),
+	}
+	for _, pool := range state.ActiveSummary.ModelPools {
+		pool.Models = append([]string(nil), pool.Models...)
+		cloned.ActiveSummary.ModelPools = append(cloned.ActiveSummary.ModelPools, pool)
 	}
 	for k, v := range state.ActiveSummary.ByTaskKey {
 		cloned.ActiveSummary.ByTaskKey[k] = v

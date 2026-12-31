@@ -71,6 +71,11 @@ func New(projectDir, noodleBin string, cfg config.Config, deps Dependencies) *Lo
 	if deps.StatusFile == "" {
 		deps.StatusFile = filepath.Join(runtimeDir, "status.json")
 	}
+	modelLimits, err := readModelLimitState(filepath.Join(runtimeDir, modelLimitStateFilename))
+	if err != nil {
+		deps.Logger.Warn("load model rate limit state failed", "error", err)
+		modelLimits = modelLimitState{Version: modelLimitStateVersion, Pools: map[string]modelLimitRecord{}}
+	}
 
 	registry := deps.Registry
 	var registryErr error
@@ -112,6 +117,7 @@ func New(projectDir, noodleBin string, cfg config.Config, deps Dependencies) *Lo
 			ByRuntime: map[string]int{},
 		},
 		recentHistory: make([]mise.HistoryItem, 0, 20),
+		modelLimits:   modelLimits,
 	}
 	loop.mergeQueue = NewMergeQueue(context.Background(), func(ctx context.Context, req MergeRequest) error {
 		if req.Cook == nil {

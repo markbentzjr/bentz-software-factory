@@ -33,8 +33,9 @@ type RoutingConfig struct {
 }
 
 type ModelPolicy struct {
-	Provider string `toml:"provider"`
-	Model    string `toml:"model"`
+	Provider       string   `toml:"provider"`
+	Model          string   `toml:"model"`
+	FallbackModels []string `toml:"fallbacks"`
 }
 
 type SkillsConfig struct {

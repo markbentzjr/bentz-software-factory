@@ -41,11 +41,19 @@ func (l *Loop) atMaxConcurrency() bool {
 }
 
 func (l *Loop) spawnCook(ctx context.Context, cand dispatchCandidate, order Order, opts spawnOptions) error {
-	if isScheduleStage(cand.Stage) {
+	stage := cand.Stage
+	if cand.PersistRouting {
+		if err := l.ensureOrderStageRouting(cand.OrderID, cand.StageIndex, stage.Provider, stage.Model); err != nil {
+			return fmt.Errorf("persist stage model assignment: %w", err)
+		}
+	}
+	if cand.PersistRouting && cand.StageIndex >= 0 && cand.StageIndex < len(order.Stages) {
+		order.Stages[cand.StageIndex].Provider = nonEmpty(order.Stages[cand.StageIndex].Provider, stage.Provider)
+		order.Stages[cand.StageIndex].Model = nonEmpty(order.Stages[cand.StageIndex].Model, stage.Model)
+	}
+	if isScheduleStage(stage) {
 		return l.spawnSchedule(ctx, order, opts.attempt, opts.resume)
 	}
-
-	stage := cand.Stage
 
 	// Belt-and-suspenders: give the registry one last chance to pick up
 	// the skill before dispatch, in case fsnotify missed an event.

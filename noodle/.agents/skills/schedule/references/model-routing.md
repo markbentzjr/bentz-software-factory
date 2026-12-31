@@ -1,19 +1,25 @@
 # Model Routing
 
-Use `routing.defaults` from `.noodle/mise.json` for both provider and model unless a task explicitly requires a different provider. Do not choose Claude or Codex merely because older examples use them; they may not be installed in the current project.
+Use `routing.defaults` from `.noodle/mise.json` for provider, model, and the ordered `fallbacks` list unless a task explicitly requires a different provider. Do not choose Claude or Codex merely because older examples use them; they may not be installed in the current project.
 
-For the Bentz Software Factory runtime, the configured default is Devin local ACP with `swe-2-flash-medium`. Use that default for scheduling, implementation, quality, and reflection. The factory is intended to run continuously, so choose the lowest-cost capable model and preserve the free model whenever possible.
+For the Bentz Software Factory runtime, the configured default is Devin local ACP with `swe-2-1-medium` (medium thinking). Use that default for scheduling, implementation, quality, and reflection.
 
-- Do not use `swe-2-1-max` for routine autonomous factory work unless the user explicitly steers a task to it.
-- `swe-2-flash-medium-priority` is the bounded fallback when a session explicitly failed because the free model rate limit was reached and the work cannot reasonably wait. Do not use it preemptively for every order.
-- `gpt-6-luna-medium` may be used sparingly for deep design or review judgment when the fast model is demonstrably insufficient. Do not use it for bulk implementation, reflection, or mechanical edits.
+Configured rate-limit fallback order:
 
-When recent events or failure metadata contain a free-model rate-limit error:
+1. `swe-2-medium`
+2. `gpt-6-luna-medium`
+
+The loop groups both SWE models into one capacity pool and GPT-6 Luna into another. Each pool is capped at two concurrent sessions. Check `routing.model_pools` in `mise.json` before scheduling or requeueing work; do not send more work to a pool at its cap or while it is cooling down.
+
+On an explicit Devin rate-limit failure, use the first model in the configured priority order whose pool is not cooling down. The loop records the provider reset time and will not dispatch that pool again until then. When every configured pool is cooling down, leave work pending until the earliest reset rather than repeatedly retrying.
+For a new stage without an explicit model, Noodle assigns the first model in priority order whose pool has capacity. Once dispatched, that model is persisted on the stage; never change it implicitly afterward.
+
+For other tasks, respect an explicitly assigned stage model. If a rate-limited stage needs requeueing, preserve its ID and stage structure and use the next configured fallback model. Do not use `gpt-6-luna-medium` as a routine first choice or use a Max-tier model unless the user explicitly steers a task to it.
+
+When recent events or failure metadata contain a model rate-limit error:
 
 1. Treat it as backend availability, not evidence about implementation quality.
-2. Do not immediately re-emit the same failed stage on `swe-2-flash-medium`.
-3. Prefer waiting when the work can wait. The loop backs off and requeues the foundational `schedule` order itself; do not manually schedule another scheduler.
-4. For user work that cannot reasonably wait, requeue only the affected order or stage with `swe-2-flash-medium-priority`, preserving its ID and stage structure.
-5. Return to `swe-2-flash-medium` for subsequent unaffected work once the rate-limit window has passed.
+2. Let the loop advance the scheduler fallback chain; do not manually create another scheduler order.
+3. Do not repeatedly requeue an order after the configured fallback chain is exhausted.
 
 If a project intentionally configures multiple working providers, cross-provider review is useful but optional. Provider diversity never overrides the need to use an installed, authenticated provider.

@@ -110,6 +110,21 @@ func TestBuilderBuildWritesMiseJSON(t *testing.T) {
 	}
 }
 
+func TestRoutingPolicyIncludesOrderedFallbackModels(t *testing.T) {
+	policy := routingPolicyFromModelPolicy(config.ModelPolicy{
+		Provider:       "devin",
+		Model:          "swe-2-1-medium",
+		FallbackModels: []string{"swe-2-medium", "gpt-6-luna-medium"},
+	})
+
+	if policy.Provider != "devin" || policy.Model != "swe-2-1-medium" {
+		t.Fatalf("routing policy = %+v, want Devin SWE 2.1 medium default", policy)
+	}
+	if got, want := strings.Join(policy.Fallbacks, ","), "swe-2-medium,gpt-6-luna-medium"; got != want {
+		t.Fatalf("fallbacks = %q, want %q", got, want)
+	}
+}
+
 func TestBuilderMissingSyncScriptWarnsAndContinues(t *testing.T) {
 	projectDir := t.TempDir()
 	cfg := config.DefaultConfig()

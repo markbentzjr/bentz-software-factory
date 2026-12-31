@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { buildSnapshot, buildSession } from "~/test-utils";
+import { buildSnapshot, buildOrder, buildSession, buildStage } from "~/test-utils";
 import { Dashboard } from "./Dashboard";
 import type { Snapshot } from "~/client";
 
@@ -136,6 +136,41 @@ describe("Dashboard", () => {
     expect(screen.getByText("sonnet")).toBeInTheDocument();
     expect(screen.getByText("5m")).toBeInTheDocument();
     expect(screen.getByText("$3.00")).toBeInTheDocument();
+  });
+
+  it("uses the assigned stage model when session metadata omits it", () => {
+    setSnapshot({
+      active: [buildSession({ id: "active-session", model: "gpt-6-luna-medium" })],
+      recent: [buildSession({ id: "failed-session", status: "failed", model: "" })],
+      orders: [
+        buildOrder({
+          id: "active-order",
+          stages: [
+            buildStage({
+              session_id: "active-session",
+              model: "swe-2-1-medium",
+            }),
+          ],
+        }),
+        buildOrder({
+          id: "failed-order",
+          stages: [
+            buildStage({
+              session_id: "failed-session",
+              model: "swe-2-medium",
+              status: "failed",
+            }),
+          ],
+        }),
+      ],
+    });
+
+    render(<Dashboard />);
+
+    const activeRow = screen.getByRole("row", { name: /active-session/ });
+    const failedRow = screen.getByRole("row", { name: /failed-session/ });
+    expect(within(activeRow).getByText("gpt-6-luna-medium")).toBeInTheDocument();
+    expect(within(failedRow).getByText("swe-2-medium")).toBeInTheDocument();
   });
 
   it("status badges show correct variant colors", () => {

@@ -3,6 +3,7 @@ package loop
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/poteto/noodle/internal/mode"
 	"github.com/poteto/noodle/internal/orderx"
@@ -137,6 +138,36 @@ func (l *Loop) ensureOrderStageStatus(orderID string, stageIndex int, status ord
 			return true, nil
 		}
 		return true, nil
+	})
+}
+
+func (l *Loop) ensureOrderStageRouting(orderID string, stageIndex int, provider, model string) error {
+	if strings.TrimSpace(orderID) == "" {
+		return fmt.Errorf("order id not set")
+	}
+	return l.mutateOrdersState(func(orders *OrdersFile) (bool, error) {
+		for orderIndex := range orders.Orders {
+			order := &orders.Orders[orderIndex]
+			if order.ID != orderID {
+				continue
+			}
+			if stageIndex < 0 || stageIndex >= len(order.Stages) {
+				return false, fmt.Errorf("order %q stage %d not found", orderID, stageIndex)
+			}
+			stage := &order.Stages[stageIndex]
+			changed := false
+			if strings.TrimSpace(stage.Provider) == "" && strings.TrimSpace(provider) != "" {
+				stage.Provider = strings.TrimSpace(provider)
+				changed = true
+			}
+			if strings.TrimSpace(stage.Model) == "" && strings.TrimSpace(model) != "" {
+				stage.Model = strings.TrimSpace(model)
+				changed = true
+			}
+			return changed, nil
+		}
+		// Synthetic cycle orders have no persisted stage to pin.
+		return false, nil
 	})
 }
 

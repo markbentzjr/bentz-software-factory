@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/poteto/noodle/config"
 	"github.com/poteto/noodle/event"
 	"github.com/poteto/noodle/internal/snapshot"
 	"github.com/poteto/noodle/loop"
+	"github.com/poteto/noodle/mise"
 )
 
 type staticProvider struct {
@@ -63,6 +65,125 @@ func TestGetSnapshot(t *testing.T) {
 	}
 	if snap.UpdatedAt.IsZero() {
 		t.Fatal("expected non-zero updated_at")
+	}
+}
+
+func TestSetDefaultModelQueuesRuntimeOverride(t *testing.T) {
+	runtimeDir := t.TempDir()
+	cfg := config.DefaultConfig()
+	cfg.Routing.Defaults.Provider = "devin"
+	cfg.Routing.Defaults.Model = "swe-2-1-medium"
+	cfg.Routing.Defaults.FallbackModels = []string{"swe-2-medium", "gpt-6-luna-medium"}
+	s := New(Options{
+		RuntimeDir: runtimeDir,
+		Addr:       "127.0.0.1:0",
+		Config:     &cfg,
+	})
+
+	req := httptest.NewRequest("POST", "/api/config/model", strings.NewReader(`{"model":"swe-2-medium"}`))
+	w := httptest.NewRecorder()
+	s.httpServer.Handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+
+	var response struct {
+		Model             string   `json:"model"`
+		Fallbacks         []string `json:"fallbacks"`
+		TemporaryOverride bool     `json:"temporary_override"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response.Model != "swe-2-medium" {
+		t.Fatalf("model = %q, want swe-2-medium", response.Model)
+	}
+	if got, want := strings.Join(response.Fallbacks, ","), "gpt-6-luna-medium"; got != want {
+		t.Fatalf("fallbacks = %q, want %q", got, want)
+	}
+	if !response.TemporaryOverride {
+		t.Fatal("temporary_override = false, want true")
+	}
+
+	controlData, err := os.ReadFile(filepath.Join(runtimeDir, "control.ndjson"))
+	if err != nil {
+		t.Fatalf("read control queue: %v", err)
+	}
+	var cmd loop.ControlCommand
+	if err := json.Unmarshal([]byte(strings.TrimSpace(string(controlData))), &cmd); err != nil {
+		t.Fatalf("decode control command: %v", err)
+	}
+	if cmd.Action != "set-default-model" || cmd.Model != "swe-2-medium" {
+		t.Fatalf("control command = %s/%s, want set-default-model/swe-2-medium", cmd.Action, cmd.Model)
+	}
+}
+
+func TestSetDefaultModelRejectsUnsupportedModels(t *testing.T) {
+	runtimeDir := t.TempDir()
+	cfg := config.DefaultConfig()
+	cfg.Routing.Defaults.Provider = "devin"
+	cfg.Routing.Defaults.Model = "swe-2-1-medium"
+	s := New(Options{RuntimeDir: runtimeDir, Config: &cfg})
+	req := httptest.NewRequest("POST", "/api/config/model", strings.NewReader(`{"model":"swe-2-1-max"}`))
+	w := httptest.NewRecorder()
+	s.httpServer.Handler.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400: %s", w.Code, w.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(runtimeDir, "control.ndjson")); !os.IsNotExist(err) {
+		t.Fatalf("control queue exists after invalid model, err=%v", err)
+	}
+}
+
+func TestGetConfigReturnsModelSelectionOptions(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Skills.Paths = []string{t.TempDir()}
+	cfg.Routing.Defaults.Provider = "devin"
+	cfg.Routing.Defaults.Model = "swe-2-1-medium"
+	cfg.Routing.Defaults.FallbackModels = []string{"swe-2-medium", "gpt-6-luna-medium"}
+	modelPools := []mise.ModelPoolStatus{
+		{
+			Key:           "swe",
+			Label:         "SWE",
+			Models:        []string{"swe-2-1-medium", "swe-2-medium"},
+			MaxConcurrent: 2,
+			Active:        1,
+		},
+	}
+	s := New(Options{
+		Config:            &cfg,
+		LoopStateProvider: &staticProvider{state: loop.LoopState{ActiveSummary: mise.ActiveSummary{ModelPools: modelPools}}},
+	})
+
+	req := httptest.NewRequest("GET", "/api/config", nil)
+	w := httptest.NewRecorder()
+	s.httpServer.Handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+
+	var response struct {
+		Provider          string                 `json:"provider"`
+		Model             string                 `json:"model"`
+		Fallbacks         []string               `json:"fallbacks"`
+		ModelOptions      []config.ModelOption   `json:"model_options"`
+		ModelPools        []mise.ModelPoolStatus `json:"model_pools"`
+		TemporaryOverride bool                   `json:"temporary_override"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response.Provider != "devin" || response.Model != "swe-2-1-medium" {
+		t.Fatalf("routing = %s/%s, want devin/swe-2-1-medium", response.Provider, response.Model)
+	}
+	if got, want := strings.Join(response.Fallbacks, ","), "swe-2-medium,gpt-6-luna-medium"; got != want {
+		t.Fatalf("fallbacks = %q, want %q", got, want)
+	}
+	if len(response.ModelOptions) != 3 || response.TemporaryOverride {
+		t.Fatalf("model options/override = %d/%t, want 3/false", len(response.ModelOptions), response.TemporaryOverride)
+	}
+	if len(response.ModelPools) != 1 || response.ModelPools[0].Key != "swe" || response.ModelPools[0].Active != 1 {
+		t.Fatalf("model pools = %#v, want live SWE pool status", response.ModelPools)
 	}
 }
 

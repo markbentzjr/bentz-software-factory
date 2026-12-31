@@ -163,6 +163,23 @@ func (l *Loop) controlRequeue(orderID string) error {
 			wasFailed := orders.Orders[i].Status == OrderStatusFailed
 			orders.Orders[i].Status = OrderStatusActive
 			changed := resetStages(&orders.Orders[i].Stages)
+			if isScheduleOrder(orders.Orders[i]) {
+				for stageIndex := range orders.Orders[i].Stages {
+					stage := &orders.Orders[i].Stages[stageIndex]
+					if !isScheduleStage(*stage) {
+						continue
+					}
+					if stage.Extra != nil {
+						delete(stage.Extra, scheduleRetryAttemptsKey)
+						delete(stage.Extra, scheduleRetryNotBeforeKey)
+						delete(stage.Extra, scheduleRetryExhaustedKey)
+						delete(stage.Extra, failureReasonExtraKey)
+						delete(stage.Extra, failureTimestampExtraKey)
+					}
+					stage.Provider = strings.TrimSpace(l.config.Routing.Defaults.Provider)
+					stage.Model = strings.TrimSpace(l.config.Routing.Defaults.Model)
+				}
+			}
 			updated := changed || wasFailed
 			if !updated {
 				return false, fmt.Errorf("order %q not in failed state", orderID)

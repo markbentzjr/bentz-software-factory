@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fetchSnapshot, fetchConfig, fetchReviewDiff, sendControl } from "./api";
+import { fetchSnapshot, fetchConfig, fetchReviewDiff, sendControl, setDefaultModel } from "./api";
 
 const mockFetch = vi.fn();
 vi.stubGlobal("fetch", mockFetch);
@@ -34,7 +34,13 @@ describe("fetchSnapshot", () => {
 
 describe("fetchConfig", () => {
   it("fetches and returns config", async () => {
-    const data = { provider: "claude", model: "opus", mode: "supervised", task_types: [] };
+    const data = {
+      provider: "claude",
+      model: "opus",
+      model_pools: [],
+      mode: "supervised",
+      task_types: [],
+    };
     mockFetch.mockResolvedValue(jsonResponse(data));
 
     const result = await fetchConfig();
@@ -45,6 +51,30 @@ describe("fetchConfig", () => {
   it("throws on non-OK response", async () => {
     mockFetch.mockResolvedValue(jsonResponse({}, 403));
     await expect(fetchConfig()).rejects.toThrow("fetchConfig: 403");
+  });
+});
+
+describe("setDefaultModel", () => {
+  it("queues a model change through the config API", async () => {
+    const data = {
+      model: "swe-2-medium",
+      fallbacks: ["gpt-6-luna-medium"],
+      temporary_override: true,
+    };
+    mockFetch.mockResolvedValue(jsonResponse(data));
+
+    const result = await setDefaultModel("swe-2-medium");
+    expect(result).toEqual(data);
+    expect(mockFetch).toHaveBeenCalledWith("/api/config/model", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "swe-2-medium" }),
+    });
+  });
+
+  it("surfaces model selection errors", async () => {
+    mockFetch.mockResolvedValue(jsonResponse({}, 400));
+    await expect(setDefaultModel("unknown-model")).rejects.toThrow("setDefaultModel: 400");
   });
 });
 

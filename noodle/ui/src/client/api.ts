@@ -4,6 +4,7 @@ import type {
   ControlCommand,
   ControlAck,
   ConfigDefaults,
+  ModelSelectionResult,
   DiffResponse,
 } from "./types";
 
@@ -88,6 +89,19 @@ export async function fetchConfig(): Promise<ConfigDefaults> {
     throw new Error(`fetchConfig: ${res.status}${body ? ` — ${body.trim()}` : ""}`);
   }
   return jsonBody<ConfigDefaults>(res);
+}
+
+export async function setDefaultModel(model: string): Promise<ModelSelectionResult> {
+  const res = await fetch("/api/config/model", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model }),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`setDefaultModel: ${res.status}${body ? ` — ${body.trim()}` : ""}`);
+  }
+  return jsonBody<ModelSelectionResult>(res);
 }
 
 export async function fetchReviewDiff(reviewId: string): Promise<DiffResponse> {

@@ -31,9 +31,11 @@ func activeTicketTargetSet(brief mise.Brief) map[string]struct{} {
 
 // dispatchCandidate is a lightweight struct identifying a stage ready for dispatch.
 type dispatchCandidate struct {
-	OrderID    string
-	StageIndex int
-	Stage      Stage
+	OrderID        string
+	StageIndex     int
+	Stage          Stage
+	ModelInherited bool
+	PersistRouting bool
 }
 
 // activeOrderIDs returns active order IDs that still have pending work.

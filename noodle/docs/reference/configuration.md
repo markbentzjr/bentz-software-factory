@@ -40,13 +40,26 @@ Controls which Agent provider and model are used for skill execution.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `provider` | string | `"claude"` | Agent provider name: `"claude"`, `"codex"`, or `"devin"` |
-| `model` | string | `"claude-opus-4-6"` | Model identifier passed to the provider |
+| `model` | string | `"claude-opus-4-6"` (`"swe-2-1-medium"` for Devin) | Model identifier passed to the provider |
+| `fallbacks` | string[] | Devin: `["swe-2-medium", "gpt-6-luna-medium"]` | Ordered models used for new work and rate-limit recovery |
 
 ```toml
 [routing.defaults]
 provider = "claude"
 model = "claude-opus-4-6"
 ```
+
+For Devin, SWE models share a two-session capacity pool and GPT-6 Luna has a
+separate two-session pool. Noodle defers dispatch when a pool is full or
+rate-limited. It uses the first configured model outside the active cooldown,
+waits until the earliest reset when every configured pool is limited, then
+returns to the configured priority. These limits cover sessions launched by
+one Noodle project, not other sessions using the same Devin account.
+If the provider message omits its reset time, Noodle uses a 15-minute estimate
+and marks the cooldown as estimated in the dashboard.
+New stages without an explicit model use the first priority model with
+capacity, then persist that model on dispatch. Explicit stage models remain
+pinned.
 
 ### `[skills]`
 
@@ -211,14 +224,18 @@ Controls the web UI server.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
+| `host` | string | `"127.0.0.1"` | Network interface address to bind. Use `"0.0.0.0"` to allow devices on the LAN to connect |
 | `port` | int | `3000` | Port for the web UI server |
 | `enabled` | bool | `true` | Whether to start the server. When omitted, the server starts automatically |
 
 ```toml
 [server]
+host = "127.0.0.1"
 port = 3000
 enabled = true
 ```
+
+Binding to `0.0.0.0` exposes the web UI and its control API to reachable devices on your network. The server does not require authentication, so use this only on a trusted LAN.
 
 ---
 

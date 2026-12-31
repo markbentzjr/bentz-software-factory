@@ -138,10 +138,11 @@ func decrementSummaryBucket(bucket map[string]int, key string) {
 
 func (l *Loop) snapshotActiveSummary() mise.ActiveSummary {
 	summary := mise.ActiveSummary{
-		Total:     l.activeSummary.Total,
-		ByTaskKey: make(map[string]int, len(l.activeSummary.ByTaskKey)),
-		ByStatus:  make(map[string]int, len(l.activeSummary.ByStatus)),
-		ByRuntime: make(map[string]int, len(l.activeSummary.ByRuntime)),
+		Total:      l.activeSummary.Total,
+		ByTaskKey:  make(map[string]int, len(l.activeSummary.ByTaskKey)),
+		ByStatus:   make(map[string]int, len(l.activeSummary.ByStatus)),
+		ByRuntime:  make(map[string]int, len(l.activeSummary.ByRuntime)),
+		ModelPools: l.modelPoolStatuses(),
 	}
 	for k, v := range l.activeSummary.ByTaskKey {
 		summary.ByTaskKey[k] = v

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/poteto/noodle/config"
 	"github.com/poteto/noodle/internal/dispatch"
 	"github.com/poteto/noodle/mise"
 )
@@ -410,7 +411,9 @@ func (l *Loop) planCycleSpawns(orders OrdersFile, brief mise.Brief, capacity int
 		blockedOrders[targetID] = "pending_review"
 	}
 
-	plan := dispatch.PlanDispatches(l.canonical, capacity, blockedOrders)
+	busyCount := len(l.canonical.OrderBusyIndex())
+	planningCapacity := capacity + busyCount + len(l.canonical.Orders) + 1
+	plan := dispatch.PlanDispatches(l.canonical, planningCapacity, blockedOrders)
 	if len(plan.Candidates) == 0 {
 		return nil, nil
 	}
@@ -429,12 +432,35 @@ func (l *Loop) planCycleSpawns(orders OrdersFile, brief mise.Brief, capacity int
 		if candidate.StageIndex < 0 || candidate.StageIndex >= len(order.Stages) {
 			return nil, fmt.Errorf("canonical dispatch candidate %q stage %d missing from orders state", candidate.OrderID, candidate.StageIndex)
 		}
+		stage := order.Stages[candidate.StageIndex]
+		modelInherited := strings.TrimSpace(stage.Model) == ""
+		stage.Provider = nonEmpty(stage.Provider, l.config.Routing.Defaults.Provider)
+		stage.Model = nonEmpty(stage.Model, l.config.Routing.Defaults.Model)
 		candidates = append(candidates, dispatchCandidate{
-			OrderID:    candidate.OrderID,
-			StageIndex: candidate.StageIndex,
-			Stage:      order.Stages[candidate.StageIndex],
+			OrderID:        candidate.OrderID,
+			StageIndex:     candidate.StageIndex,
+			Stage:          stage,
+			ModelInherited: modelInherited,
+			PersistRouting: true,
 		})
 	}
+	available := capacity - busyCount
+	if available < 0 {
+		available = 0
+	}
+	activePools := make(map[string]int)
+	for _, pool := range l.modelPoolStatuses() {
+		activePools[pool.Key] = pool.Active
+	}
+	candidates = filterModelPoolCandidates(
+		candidates,
+		available,
+		activePools,
+		l.modelPoolCooldowns(),
+		config.DevinModelPools(),
+		append([]string{l.config.Routing.Defaults.Model}, l.config.Routing.Defaults.FallbackModels...),
+		timeNowUTC(l.deps.Now),
+	)
 	return candidates, nil
 }
 
