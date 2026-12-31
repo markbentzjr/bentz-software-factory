@@ -12,6 +12,11 @@ export type {
   ControlCommand,
   ControlAck,
   ConfigDefaults,
+  GitHubPermission,
+  GitHubRepository,
+  RepositorySettings,
+  RepositorySelectionChange,
+  RepositoryRescanResult,
   DiffResponse,
   ChannelId,
   TraceFilter,
@@ -25,6 +30,9 @@ export {
   fetchSessionEvents,
   sendControl,
   fetchConfig,
+  fetchRepositories,
+  setRepositorySelection,
+  rescanRepositoryIssues,
 } from "./api";
 export {
   connectWS,
@@ -44,4 +52,9 @@ export {
   useWSStatus,
 } from "./hooks";
 export { useConfig } from "./config";
+export {
+  useRepositories,
+  useSetRepositorySelection,
+  useRescanRepositoryIssues,
+} from "./repositories";
 export { middleTruncate, formatCost, formatDuration } from "./format";

@@ -8,15 +8,37 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/poteto/noodle/internal/githubrepo"
 )
 
 type fakeGitHubCLI struct {
-	itemList  string
-	project   string
-	fields    string
-	calls     [][]string
-	failOn    string
-	failError error
+	itemList   string
+	issues     string
+	project    string
+	fields     string
+	permission string
+	calls      [][]string
+	failOn     string
+	failError  error
+}
+
+func syncGitHubProjectBacklogDefault(
+	ctx context.Context,
+	out *bytes.Buffer,
+	cli githubCLI,
+	cfg githubProjectConfig,
+	cache githubProjectSyncCache,
+) error {
+	return syncGitHubProjectBacklogWithSettings(
+		ctx,
+		out,
+		cli,
+		cfg,
+		cache,
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	)
 }
 
 func (f *fakeGitHubCLI) Run(_ context.Context, args ...string) ([]byte, error) {
@@ -30,6 +52,20 @@ func (f *fakeGitHubCLI) Run(_ context.Context, args ...string) ([]byte, error) {
 	}
 	if len(args) >= 2 && args[0] == "project" && args[1] == "item-list" {
 		return []byte(f.itemList), nil
+	}
+	if len(args) >= 2 && args[0] == "issue" && args[1] == "list" {
+		return []byte(f.issues), nil
+	}
+	if len(args) >= 3 && args[0] == "repo" && args[1] == "view" {
+		permission := f.permission
+		if permission == "" {
+			permission = "WRITE"
+		}
+		response, _ := json.Marshal(map[string]string{
+			"nameWithOwner":    args[2],
+			"viewerPermission": permission,
+		})
+		return response, nil
 	}
 	if len(args) >= 2 && args[0] == "project" && args[1] == "view" {
 		return []byte(f.project), nil
@@ -66,10 +102,72 @@ const githubProjectItemsFixture = `{
   ]
 }`
 
+const githubProjectItemsWithRepositoriesFixture = `{
+  "items": [
+    {
+      "id": "PVTI_contributor",
+      "title": "Board copy",
+      "factory Stage": "Ready",
+      "repository": "contributor/repo",
+      "content": {
+        "body": "From the project board.",
+        "number": 7,
+        "repository": "contributor/repo",
+        "title": "Board copy",
+        "type": "Issue",
+        "url": "https://github.com/contributor/repo/issues/7"
+      }
+    },
+    {
+      "id": "PVTI_excluded",
+      "title": "Excluded issue",
+      "factory Stage": "Ready",
+      "repository": "blocked/repo",
+      "content": {
+        "number": 3,
+        "repository": "blocked/repo",
+        "title": "Excluded issue",
+        "type": "Issue",
+        "url": "https://github.com/blocked/repo/issues/3"
+      }
+    },
+    {
+      "id": "PVTI_other",
+      "title": "Other board issue",
+      "factory Stage": "Inbox",
+      "repository": "markbentzjr/project-dashboard",
+      "content": {
+        "number": 4,
+        "repository": "markbentzjr/project-dashboard",
+        "title": "Other board issue",
+        "type": "Issue",
+        "url": "https://github.com/markbentzjr/project-dashboard/issues/4"
+      }
+    }
+  ]
+}`
+
+const linkedRepositoryIssuesFixture = `[
+  {
+    "number": 7,
+    "title": "Board copy",
+    "body": "Duplicate of a project item.",
+    "url": "https://github.com/contributor/repo/issues/7",
+    "labels": [{"name":"bug"}]
+  },
+  {
+    "number": 8,
+    "title": "Direct issue",
+    "body": "A linked repository issue.",
+    "url": "https://github.com/contributor/repo/issues/8",
+    "labels": [{"name":"good first issue"}]
+  }
+]`
+
 func TestSyncGitHubProjectBacklogMapsIssueMetadata(t *testing.T) {
 	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
 	var out bytes.Buffer
-	err := syncGitHubProjectBacklog(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubProjectSyncCache{})
+	err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubProjectSyncCache{})
 	if err != nil {
 		t.Fatalf("sync: %v", err)
 	}
@@ -95,6 +193,328 @@ func TestSyncGitHubProjectBacklogMapsIssueMetadata(t *testing.T) {
 	assertJSONValue(t, item, "body", "## Intent\nBuild it.")
 }
 
+func TestSyncGitHubBacklogFiltersAndAddsLinkedRepositoryIssues(t *testing.T) {
+	cli := &fakeGitHubCLI{
+		itemList: githubProjectItemsWithRepositoriesFixture,
+		issues:   linkedRepositoryIssuesFixture,
+	}
+	settings := githubrepo.Settings{
+		IssueSources: []githubrepo.Repository{{
+			Name:       "contributor/repo",
+			Permission: "WRITE",
+		}},
+		ExcludedProjectRepositories: []string{"blocked/repo"},
+	}
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubProjectSyncCache{},
+		settings,
+		githubrepo.IssueState{},
+	)
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+
+	items := decodeBacklogOutput(t, out.String())
+	if len(items) != 3 {
+		t.Fatalf("backlog items = %d, want 3: %#v", len(items), items)
+	}
+	ids := map[string]map[string]any{}
+	for _, item := range items {
+		ids[item["id"].(string)] = item
+	}
+	if _, exists := ids["gh-markbentzjr-project-dashboard-4"]; !exists {
+		t.Fatal("unconfigured Project board repository should remain included")
+	}
+	if _, exists := ids["gh-contributor-repo-7"]; !exists {
+		t.Fatal("Project board item for linked repo should be kept")
+	}
+	assertJSONValue(t, ids["gh-contributor-repo-7"], "repository_url", "https://github.com/contributor/repo")
+	if _, exists := ids["gh-issue-Y29udHJpYnV0b3IvcmVwbw-8"]; !exists {
+		t.Fatalf("linked issue missing from backlog: %#v", ids)
+	}
+	linkedIssueSevenCount := 0
+	for _, item := range items {
+		if item["issue_url"] == "https://github.com/blocked/repo/issues/3" {
+			t.Fatal("excluded Project repository issue was returned")
+		}
+		if item["issue_url"] == "https://github.com/contributor/repo/issues/7" {
+			linkedIssueSevenCount++
+		}
+	}
+	if linkedIssueSevenCount != 1 {
+		t.Fatalf("issue 7 copies = %d, want one Project item: %#v", linkedIssueSevenCount, items)
+	}
+
+	var linked map[string]any
+	for _, item := range items {
+		if item["id"] == "gh-issue-Y29udHJpYnV0b3IvcmVwbw-8" {
+			linked = item
+		}
+	}
+	if linked["status"] != "open" || linked["factory_stage"] != "Inbox" {
+		t.Fatalf("linked issue status/stage = %#v/%#v, want open/Inbox", linked["status"], linked["factory_stage"])
+	}
+	assertJSONValue(t, linked, "repository", "contributor/repo")
+	assertJSONValue(t, linked, "repository_url", "https://github.com/contributor/repo")
+	if linked["issue_number"] != float64(8) {
+		t.Fatalf("issue number = %#v, want 8", linked["issue_number"])
+	}
+	assertJSONValue(t, linked, "body", "A linked repository issue.")
+}
+
+func TestSyncGitHubBacklogSkipsCompletedLinkedIssues(t *testing.T) {
+	completedID, err := githubrepo.IssueID("contributor/repo", 8)
+	if err != nil {
+		t.Fatalf("issue ID: %v", err)
+	}
+	cli := &fakeGitHubCLI{
+		itemList: githubProjectItemsWithRepositoriesFixture,
+		issues:   linkedRepositoryIssuesFixture,
+	}
+	var out bytes.Buffer
+	err = syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubProjectSyncCache{},
+		githubrepo.Settings{IssueSources: []githubrepo.Repository{{
+			Name:       "contributor/repo",
+			Permission: "WRITE",
+		}}},
+		githubrepo.IssueState{CompletedIssueIDs: []string{completedID}},
+	)
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	for _, item := range decodeBacklogOutput(t, out.String()) {
+		if item["issue_url"] == "https://github.com/contributor/repo/issues/8" {
+			t.Fatal("completed linked issue was returned")
+		}
+	}
+}
+
+func TestSyncGitHubBacklogProjectExclusionDoesNotDisableLinkedIssueSource(t *testing.T) {
+	cli := &fakeGitHubCLI{
+		itemList: githubProjectItemsWithRepositoriesFixture,
+		issues:   linkedRepositoryIssuesFixture,
+	}
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubProjectSyncCache{},
+		githubrepo.Settings{
+			IssueSources: []githubrepo.Repository{{
+				Name:       "contributor/repo",
+				Permission: "WRITE",
+			}},
+			ExcludedProjectRepositories: []string{"contributor/repo"},
+		},
+		githubrepo.IssueState{},
+	)
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	items := decodeBacklogOutput(t, out.String())
+	directIssueSeven := false
+	for _, item := range items {
+		if item["issue_url"] == "https://github.com/contributor/repo/issues/7" {
+			if _, isProjectItem := item["project_item_id"]; isProjectItem {
+				t.Fatalf("excluded Project-board copy was returned: %#v", item)
+			}
+			directIssueSeven = true
+		}
+	}
+	if !directIssueSeven {
+		t.Fatalf("explicit issue source did not return issue 7: %#v", items)
+	}
+	if len(items) != 4 {
+		t.Fatalf("backlog items = %#v, want two board items and two explicit-source issues", items)
+	}
+	if len(cli.calls) != 3 {
+		t.Fatalf("GitHub calls = %#v, want Project item-list, write-access check, and linked issue scan", cli.calls)
+	}
+}
+
+func TestRepositorySettingsChangeDoesNotReuseStaleCache(t *testing.T) {
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  5 * time.Minute,
+	}
+	cli := &fakeGitHubCLI{
+		itemList: githubProjectItemsWithRepositoriesFixture,
+		issues:   linkedRepositoryIssuesFixture,
+	}
+	firstSettings := githubrepo.Settings{
+		ExcludedProjectRepositories: []string{"blocked/repo"},
+	}
+	var first bytes.Buffer
+	if err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&first,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		cache,
+		firstSettings,
+		githubrepo.IssueState{},
+	); err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+
+	changedSettings := githubrepo.Settings{
+		ExcludedProjectRepositories: []string{"markbentzjr/project-dashboard"},
+	}
+	cli.failOn = "item-list"
+	var second bytes.Buffer
+	if err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&second,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		cache,
+		changedSettings,
+		githubrepo.IssueState{},
+	); err == nil {
+		t.Fatal("sync used cached backlog after repository settings changed")
+	}
+}
+
+func TestProjectConfigurationChangeDoesNotReuseCachedBacklog(t *testing.T) {
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  5 * time.Minute,
+	}
+	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
+	var first bytes.Buffer
+	if err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&first,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		cache,
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	); err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+
+	cli.failOn = "item-list"
+	var second bytes.Buffer
+	if err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&second,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "3"},
+		cache,
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	); err == nil {
+		t.Fatal("sync reused cached backlog after Project configuration changed")
+	}
+}
+
+func TestSyncSkipsCachedLinkedIssuesAfterWriteAccessIsRevoked(t *testing.T) {
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  5 * time.Minute,
+	}
+	settings := githubrepo.Settings{
+		IssueSources: []githubrepo.Repository{{
+			Name:       "contributor/repo",
+			Permission: "WRITE",
+		}},
+	}
+	cli := &fakeGitHubCLI{
+		itemList: githubProjectItemsWithRepositoriesFixture,
+		issues:   linkedRepositoryIssuesFixture,
+	}
+	var first bytes.Buffer
+	if err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&first,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		cache,
+		settings,
+		githubrepo.IssueState{},
+	); err != nil {
+		t.Fatalf("first sync: %v", err)
+	}
+
+	cli.permission = "READ"
+	cli.calls = nil
+	var second bytes.Buffer
+	if err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&second,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		cache,
+		settings,
+		githubrepo.IssueState{},
+	); err == nil {
+		t.Fatal("sync accepted a linked repository after write access was revoked")
+	}
+	if second.Len() != 0 {
+		t.Fatalf("sync returned cached issues after write access was revoked: %q", second.String())
+	}
+	if len(cli.calls) != 1 || cli.calls[0][0] != "repo" || cli.calls[0][1] != "view" {
+		t.Fatalf("GitHub calls after permission revocation = %#v, want only a write-access check", cli.calls)
+	}
+}
+
+func TestCompleteLinkedRepositoryIssueRecordsLocalCompletion(t *testing.T) {
+	id, err := githubrepo.IssueID("contributor/repo", 8)
+	if err != nil {
+		t.Fatalf("issue ID: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "github-repository-issues.json")
+	cli := &fakeGitHubCLI{failOn: "project item-list"}
+	if err := completeGitHubBacklogItem(
+		context.Background(),
+		id,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		path,
+	); err != nil {
+		t.Fatalf("complete linked issue: %v", err)
+	}
+	state, err := githubrepo.ReadIssueState(path)
+	if err != nil {
+		t.Fatalf("read issue state: %v", err)
+	}
+	if len(state.CompletedIssueIDs) != 1 || state.CompletedIssueIDs[0] != id {
+		t.Fatalf("completed issues = %#v, want %q", state.CompletedIssueIDs, id)
+	}
+	if len(cli.calls) != 0 {
+		t.Fatalf("linked issue completion called Project API: %#v", cli.calls)
+	}
+}
+
+func decodeBacklogOutput(t *testing.T, output string) []map[string]any {
+	t.Helper()
+	items := make([]map[string]any, 0)
+	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var item map[string]any
+		if err := json.Unmarshal([]byte(line), &item); err != nil {
+			t.Fatalf("parse backlog item: %v", err)
+		}
+		items = append(items, item)
+	}
+	return items
+}
+
 func TestSyncGitHubProjectBacklogCachesSuccessfulOutput(t *testing.T) {
 	cache := githubProjectSyncCache{
 		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
@@ -104,11 +524,11 @@ func TestSyncGitHubProjectBacklogCachesSuccessfulOutput(t *testing.T) {
 	cfg := githubProjectConfig{Owner: "markbentzjr", Number: "2"}
 
 	var first bytes.Buffer
-	if err := syncGitHubProjectBacklog(context.Background(), &first, cli, cfg, cache); err != nil {
+	if err := syncGitHubProjectBacklogDefault(context.Background(), &first, cli, cfg, cache); err != nil {
 		t.Fatalf("first sync: %v", err)
 	}
 	var second bytes.Buffer
-	if err := syncGitHubProjectBacklog(context.Background(), &second, cli, cfg, cache); err != nil {
+	if err := syncGitHubProjectBacklogDefault(context.Background(), &second, cli, cfg, cache); err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
 	if len(cli.calls) != 1 {
@@ -124,12 +544,17 @@ func TestSyncGitHubProjectBacklogFreshCacheSkipsGitHub(t *testing.T) {
 		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
 		TTL:  5 * time.Minute,
 	}
+	cache.Fingerprint = githubRepositorySyncFingerprint(
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	)
 	cachedOutput := "{\"id\":\"cached-item\"}\n"
 	writeGitHubProjectSyncCache(cache, cachedOutput)
 	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture, failOn: "item-list"}
 
 	var out bytes.Buffer
-	err := syncGitHubProjectBacklog(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, cache)
+	err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, cache)
 	if err != nil {
 		t.Fatalf("sync from fresh cache: %v", err)
 	}
@@ -141,18 +566,49 @@ func TestSyncGitHubProjectBacklogFreshCacheSkipsGitHub(t *testing.T) {
 	}
 }
 
+func TestSyncGitHubProjectBacklogInvalidatesCacheWithoutScopeFingerprint(t *testing.T) {
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  5 * time.Minute,
+	}
+	writeGitHubProjectSyncCache(cache, "{\"id\":\"pre-scope-cache\"}\n")
+	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
+
+	var out bytes.Buffer
+	if err := syncGitHubProjectBacklogDefault(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		cache,
+	); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if strings.Contains(out.String(), "pre-scope-cache") {
+		t.Fatalf("sync reused cache without a repository-scope fingerprint: %q", out.String())
+	}
+	if len(cli.calls) != 1 {
+		t.Fatalf("gh calls = %d, want 1", len(cli.calls))
+	}
+}
+
 func TestSyncGitHubProjectBacklogFallsBackToStaleCache(t *testing.T) {
 	cache := githubProjectSyncCache{
 		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
 		TTL:  time.Nanosecond,
 	}
+	cache.Fingerprint = githubRepositorySyncFingerprint(
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	)
 	cachedOutput := "{\"id\":\"cached-item\"}\n"
 	writeGitHubProjectSyncCache(cache, cachedOutput)
 	time.Sleep(time.Millisecond)
 	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture, failOn: "item-list"}
 
 	var out bytes.Buffer
-	err := syncGitHubProjectBacklog(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, cache)
+	err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, cache)
 	if err != nil {
 		t.Fatalf("sync with stale cache fallback: %v", err)
 	}

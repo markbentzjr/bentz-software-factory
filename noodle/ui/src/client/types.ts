@@ -102,4 +102,28 @@ export interface ConfigDefaults {
   task_types: string[];
 }
 
+export type GitHubPermission = "WRITE" | "MAINTAIN" | "ADMIN";
+
+export interface GitHubRepository {
+  name: string;
+  permission: GitHubPermission;
+}
+
+export interface RepositorySettings {
+  issue_sources: GitHubRepository[];
+  excluded_project_repositories: string[];
+  project_repositories: string[];
+}
+
+export interface RepositorySelectionChange {
+  repository: string;
+  source: "project" | "issues";
+  enabled: boolean;
+}
+
+export interface RepositoryRescanResult {
+  repository: string;
+  completed_markers_cleared: number;
+}
+
 export type ChannelId = { type: "scheduler" } | { type: "agent"; sessionId: string };

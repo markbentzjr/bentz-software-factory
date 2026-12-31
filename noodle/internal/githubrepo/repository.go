@@ -1,6 +1,7 @@
 package githubrepo
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,8 +12,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/poteto/noodle/internal/filex"
+	"github.com/poteto/noodle/internal/lockfile"
 )
 
 const (
@@ -177,44 +180,97 @@ func ReadIssueState(path string) (IssueState, error) {
 	return normalized, nil
 }
 
-func MarkIssueCompleted(path, id string) error {
-	if _, _, ok := ParseIssueID(id); !ok {
+func MarkIssueCompleted(ctx context.Context, path, id string) error {
+	repository, number, ok := ParseIssueID(id)
+	if !ok {
 		return fmt.Errorf("invalid linked repository issue ID %q", id)
 	}
-	state, err := ReadIssueState(path)
+	canonicalID, err := IssueID(repository, number)
 	if err != nil {
 		return err
 	}
-	for _, completedID := range state.CompletedIssueIDs {
-		if completedID == id {
-			return nil
+	_, err = updateIssueState(ctx, path, func(state *IssueState) (int, error) {
+		for _, completedID := range state.CompletedIssueIDs {
+			if completedID == canonicalID {
+				return 0, nil
+			}
 		}
-	}
-	state.CompletedIssueIDs = append(state.CompletedIssueIDs, id)
-	return WriteIssueState(path, state)
+		state.CompletedIssueIDs = append(state.CompletedIssueIDs, canonicalID)
+		return 1, nil
+	})
+	return err
 }
 
-func ResetCompletedIssuesForRepository(path, repository string) error {
+func ResetCompletedIssuesForRepository(ctx context.Context, path, repository string) (int, error) {
 	name, err := NormalizeRepositoryName(repository)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	state, err := ReadIssueState(path)
-	if err != nil {
-		return err
-	}
-	remaining := make([]string, 0, len(state.CompletedIssueIDs))
-	for _, id := range state.CompletedIssueIDs {
-		repo, _, ok := ParseIssueID(id)
-		if !ok || repo != name {
+	return updateIssueState(ctx, path, func(state *IssueState) (int, error) {
+		remaining := make([]string, 0, len(state.CompletedIssueIDs))
+		cleared := 0
+		for _, id := range state.CompletedIssueIDs {
+			repo, _, ok := ParseIssueID(id)
+			if ok && repo == name {
+				cleared++
+				continue
+			}
 			remaining = append(remaining, id)
 		}
-	}
-	state.CompletedIssueIDs = remaining
-	return WriteIssueState(path, state)
+		state.CompletedIssueIDs = remaining
+		return cleared, nil
+	})
 }
 
-func WriteIssueState(path string, state IssueState) error {
+func updateIssueState(ctx context.Context, path string, update func(*IssueState) (int, error)) (int, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return 0, fmt.Errorf("create GitHub repository issue state directory: %w", err)
+	}
+	lock, err := acquireIssueStateLock(ctx, path+".lock")
+	if err != nil {
+		return 0, err
+	}
+	defer lock.Close()
+
+	state, err := ReadIssueState(path)
+	if err != nil {
+		return 0, err
+	}
+	changed, err := update(&state)
+	if err != nil {
+		return 0, err
+	}
+	if changed == 0 {
+		return 0, nil
+	}
+	if err := writeIssueState(path, state); err != nil {
+		return 0, err
+	}
+	return changed, nil
+}
+
+func acquireIssueStateLock(ctx context.Context, path string) (*lockfile.Lock, error) {
+	for {
+		lock, err := lockfile.TryLock(path)
+		if err == nil {
+			return lock, nil
+		}
+		var alreadyLocked *lockfile.AlreadyLockedError
+		if !errors.As(err, &alreadyLocked) {
+			return nil, fmt.Errorf("lock GitHub repository issue state: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("GitHub repository issue state remained busy: %w", ctx.Err())
+		case <-time.After(15 * time.Millisecond):
+		}
+	}
+}
+
+func writeIssueState(path string, state IssueState) error {
 	normalized, err := normalizeIssueState(state)
 	if err != nil {
 		return fmt.Errorf("validate GitHub repository issue state: %w", err)
@@ -278,7 +334,7 @@ func ParseIssueID(id string) (string, int, bool) {
 	return repository, number, true
 }
 
-func IsExcluded(settings Settings, repository string) bool {
+func IsProjectRepositoryExcluded(settings Settings, repository string) bool {
 	name, err := NormalizeRepositoryName(repository)
 	if err != nil {
 		return false
