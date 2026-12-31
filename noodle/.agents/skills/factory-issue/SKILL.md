@@ -1,0 +1,85 @@
+---
+name: factory-issue
+description: Implement a GitHub Projects factory item in its target repository and deliver a draft pull request without merging. Use when the prompt includes a target repository URL and issue URL.
+schedule: "Primary stage for GitHub Projects backlog items with repository_url and issue_url. Follow with quality and reflect. Do not use ordinary execute for these external-repository items."
+---
+
+# Factory Issue
+
+Implement one cross-repository GitHub Project item end to end. Operate autonomously. Never ask the user, never merge the pull request, never close the issue manually, and never bypass endpoint protection or repository protections.
+
+## Input Contract
+
+The stage prompt is the source of truth and must include:
+
+- order ID
+- target repository URL
+- issue URL and number
+- Factory Stage
+- issue title
+- full issue body, including acceptance criteria
+
+Do not look for the item in `brain/todos.md`; the GitHub issue is the backlog source. If required input is missing or contradictory, record the blocker instead of guessing.
+
+## Workspace
+
+You start in the root of an isolated factory worktree. Do not create another Noodle worktree.
+
+1. Clone the target repository into `factory-repos/<owner>-<repo>` inside that worktree. If the clone already exists, fetch and sync it instead of cloning again.
+2. Determine the target repository's default branch.
+3. Create or reuse branch `noodle/<order-id>` from the default branch. Never force-push. For rework, prefer adding commits to the same branch and draft PR.
+4. Read the target repository's own instructions (`AGENTS.md`, `CLAUDE.md`, README, contributing docs, project skills, and relevant specs/plans) before editing.
+
+`factory-repos/` is scratch space. Do not commit the clone into the factory repository.
+
+## Implement
+
+- Treat the issue body and acceptance criteria as the scope boundary.
+- Follow the target repository's conventions, verification commands, and security constraints.
+- Make the smallest complete implementation. Do not work on unrelated issues.
+- Prefer test-driven changes when the target repository has test infrastructure.
+- Run the strongest relevant verification available in the target repository and record exact commands and results.
+- Commit implementation changes only in the target clone, using the target repository's commit conventions.
+
+## Deliver as a Draft PR
+
+After verification:
+
+1. Push `noodle/<order-id>` to the target repository origin. Do not force-push.
+2. Reuse an existing open draft PR for that branch when present. Otherwise create a draft PR in the target repository.
+3. The PR body must link the issue, summarize the implementation, list verification commands/results, and call out remaining risks or human-only steps.
+4. Never merge the PR, enable auto-merge, close the issue, or mark the Project item done. Noodle writes the Project completion state after the order finishes.
+
+## Factory Completion Record
+
+Before yielding, write `factory/deliveries/<order-id>.md` in the outer factory worktree (not inside the target clone):
+
+```markdown
+# Factory Delivery: <order-id>
+
+- Issue: <issue URL>
+- Repository: <repository URL>
+- Branch: <branch name>
+- Draft PR: <PR URL, or "blocked">
+- Status: delivered | blocked
+
+## Verification
+
+- `<command>` — <result>
+
+## Notes
+
+<remaining risks, human-only steps, or blocker details>
+```
+
+Commit only `factory/deliveries/<order-id>.md` in the outer factory worktree. This small commit is the audit trail that Noodle merges back into the factory repository. Do not commit target-clone files or generated artifacts into the factory repository.
+
+If delivery is blocked, still write the completion record with `Status: blocked`, exact evidence, and the next useful action. Do not claim success.
+
+## Yield
+
+Only after the completion record is committed, emit:
+
+```bash
+noodle event emit --session $NOODLE_SESSION_ID stage_yield --payload '{"message": "Factory issue delivered: <draft PR or blocker>"}'
+```
