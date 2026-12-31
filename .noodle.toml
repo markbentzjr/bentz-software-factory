@@ -1,8 +1,11 @@
 mode = "auto"
 
+[concurrency]
+max_concurrency = 1
+
 [routing.defaults]
 provider = "devin"
-model = "swe-2-1-max"
+model = "swe-2-flash-medium"
 
 [skills]
 paths = ["noodle/.agents/skills"]
