@@ -25,6 +25,19 @@ class LauncherError(Exception):
     pass
 
 
+def windows_process_env() -> dict[str, str]:
+    env = os.environ.copy()
+    path_additions = [
+        Path("C:/Program Files/Git/usr/bin"),
+        Path("C:/Program Files/Git/bin"),
+        Path("C:/Program Files/GitHub CLI"),
+    ]
+    existing = [str(path) for path in path_additions if path.is_dir()]
+    if existing:
+        env["PATH"] = os.pathsep.join(existing + [env.get("PATH", "")])
+    return env
+
+
 def noodle_executable() -> str:
     candidates = [TOOL_ROOT / "bin" / "noodle.exe"]
     path_binary = shutil.which("noodle")
@@ -165,6 +178,7 @@ def start() -> int:
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 close_fds=True,
+                env=windows_process_env(),
             )
     except OSError as exc:
         print(f"Noodle did not start: {exc}")
