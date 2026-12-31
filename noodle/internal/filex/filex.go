@@ -1,10 +1,13 @@
 package filex
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"time"
 )
 
 // ExpandHome expands a leading ~ or ~/ prefix to the user's home directory.
@@ -52,9 +55,26 @@ func WriteFileAtomic(path string, data []byte) error {
 		os.Remove(tmpPath)
 		return fmt.Errorf("chmod temp file: %w", err)
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := renameWithWindowsRetry(tmpPath, path); err != nil {
 		os.Remove(tmpPath)
 		return fmt.Errorf("rename temp file: %w", err)
 	}
 	return nil
+}
+
+func renameWithWindowsRetry(oldPath, newPath string) error {
+	err := os.Rename(oldPath, newPath)
+	if runtime.GOOS != "windows" || err == nil || !errors.Is(err, os.ErrPermission) {
+		return err
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+		err = os.Rename(oldPath, newPath)
+		if err == nil || !errors.Is(err, os.ErrPermission) {
+			return err
+		}
+	}
+	return err
 }
