@@ -68,7 +68,7 @@ Reviewed against issue #2 and draft PR #4 at `d90fe12ffae1956bb1816471f525fe604a
 
 ### Adjacent PR assessment
 
-The target repository has exactly one open PR: draft PR #4 on `noodle/gh-markbentzjr-project-dashboard-2`. There are no other open draft PRs whose head branches start with `noodle/`, so no sibling file-ownership overlap or semantic conflict was found.
+The target repository now has two open draft PRs whose head branches start with `noodle/`: this delivery's PR #4 (`noodle/gh-markbentzjr-project-dashboard-2` → `main`) and sibling PR #5 (`noodle/gh-markbentzjr-project-dashboard-3` → `noodle/gh-markbentzjr-project-dashboard-2`, "Auto-discover OneDrive workbook copies"). PR #5 appeared after the first pass of this review; it was re-assessed on retry. PR #5 is a declared stack child: its base is this PR's head branch, its own delivery record and quality review document the stack, and its diff contains only issue-#3 controller changes. File overlap with PR #4 (`settings.py`, `main_window.py`, `README.md`, controller tests) is intentional stacking on files PR #4 introduces, not a semantic conflict; PR #5's changes are additive to the controller. Correct merge order is PR #4 first, then PR #5 (GitHub will retarget #5 to `main` after #4 merges). No unresolved overlap or blocking conflict for this delivery.
 
 ### Baseline and scope assessment
 
