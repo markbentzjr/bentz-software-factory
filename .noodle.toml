@@ -1,21 +1,17 @@
 mode = "auto"
 
 [routing.defaults]
-provider = "claude"
-model = "claude-opus-4-6"
+provider = "devin"
+model = "swe-2-1"
 
 [skills]
 paths = ["noodle/.agents/skills"]
 
+[agents.devin]
+path = "C:/Users/Mark/AppData/Local/devin/cli/bin"
+
 [server]
 port = 8771
-
-[agents.claude]
-path = "~/.claude"
-args = ["--dangerously-skip-permissions", "--verbose"]
-
-[agents.codex]
-path = "~/.codex"
 
 [adapters.backlog]
 skill = "todo"

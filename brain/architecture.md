@@ -3,6 +3,7 @@
 - The umbrella directory is the factory project root. Noodle runtime state, root `brain/`, factory delivery records, and future target-repo workspaces belong here.
 - `noodle/` contains the Noodle orchestrator implementation and its own self-development brain. Do not treat it as the factory backlog project.
 - `.noodle.toml` at the umbrella root configures Noodle on port `8771`, `mode = "auto"`, and skills from `noodle/.agents/skills`.
+- Agents run locally through the signed-in Devin CLI using provider `devin`, model `swe-2-1`, and the `process` runtime. Devin Cloud runtime support exists in the codebase but is not the factory default.
 - The scheduler backlog is GitHub Projects v2 project `2` owned by `markbentzjr` (`Software Factory`). `noodle/adapters/github_projects.go` syncs board items and writes completion back to the board.
 - Actionable Factory Stages are `Inbox`, `Ready`, and `Rework`. Priority ordering is explicit Priority first, then `Rework`, `Ready`, `Inbox`, preserving board order within a stage.
 - Cross-repository implementation orders use the `factory-issue` task type. Agents clone target repos under `factory-repos/`, implement issue acceptance criteria, push a `noodle/<order-id>` branch, and open or update a draft PR.

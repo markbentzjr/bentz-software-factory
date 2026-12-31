@@ -145,12 +145,12 @@ External-repository items must use `factory-issue`, not ordinary `execute`. The 
       "title": "Add desktop controller for engineering progress dashboard service",
       "rationale": "factory-board-priority: Ready item with explicit acceptance criteria",
       "stages": [
-        {"do": "factory-issue", "with": "claude", "model": "claude-opus-4-6", "runtime": "process",
+        {"do": "factory-issue", "with": "devin", "model": "swe-2-1", "runtime": "process",
          "prompt": "Order: gh-markbentzjr-project-dashboard-2\nRepository: https://github.com/markbentzjr/project-dashboard\nIssue: https://github.com/markbentzjr/project-dashboard/issues/2\nFactory Stage: Ready\nTitle: Add desktop controller for engineering progress dashboard service\n\nFull issue body:\n<complete unmodified issue body>",
          "extra_prompt": "Clone the target repo, implement the acceptance criteria, push noodle/gh-markbentzjr-project-dashboard-2, create/reuse a draft PR, never merge, and write factory/deliveries/gh-markbentzjr-project-dashboard-2.md."},
-        {"do": "quality", "with": "claude", "model": "claude-opus-4-6", "runtime": "process",
+        {"do": "quality", "with": "devin", "model": "swe-2-1", "runtime": "process",
          "extra_prompt": "Read factory/deliveries/gh-markbentzjr-project-dashboard-2.md and review the linked draft PR against the issue acceptance criteria. Never merge."},
-        {"do": "reflect", "with": "claude", "model": "claude-opus-4-6", "runtime": "process"}
+        {"do": "reflect", "with": "devin", "model": "swe-2-1", "runtime": "process"}
       ]
     }
   ]
