@@ -1,7 +1,12 @@
 # Windows Loop Test Portability
 
-- Do not concatenate `filepath.Join` output into JSON string literals in tests. Windows paths contain backslashes, and sequences like `\U` make invalid JSON escapes. Encode test JSON with `encoding/json`.
-- `os.UserHomeDir` on Windows uses `USERPROFILE` or `HOMEDRIVE`/`HOMEPATH`, not `HOME`. Tests that isolate the home directory must set `USERPROFILE` as well as `HOME`.
-- `chmod 0444` on a directory is not reliable write-failure injection on Windows. Use a filesystem shape that fails on every platform, such as a regular file where runtime code expects a directory.
+# Windows loop test portability
+
+- Build expected file paths with `filepath.Join` rather than hard-coded Unix paths.
+- Do not concatenate `filepath.Join` output into JSON string literals. Windows backslashes can form invalid JSON escapes such as `\U`; encode fixtures with `encoding/json`.
+- Tests that isolate `os.UserHomeDir` must set `USERPROFILE` as well as `HOME` on Windows.
+- To force runtime write failures portably, point the runtime directory at a regular file instead of relying on POSIX permissions.
+- Permission-bit tests that require POSIX behavior should skip on Windows.
+- Use a Node wrapper to set environment variables for package scripts instead of POSIX inline assignments.
 
 See also [[principles/fix-root-causes]]
