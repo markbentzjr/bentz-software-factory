@@ -1,7 +1,7 @@
 ---
 name: quality
 description: Post-cook quality gate. Reviews completed cook work for correctness, scope discipline, and principle compliance. Emits stage_message events with findings. Triggers after execute stages, on '/quality', 'review this', 'check the work', 'assess quality'.
-schedule: "Follow-up stage after execute. Cross-provider review preferred — if codex executed, schedule quality on claude; if claude executed, schedule on codex."
+schedule: "Follow-up stage after execute or factory-issue. Cross-provider review preferred — if codex executed, schedule quality on claude; if claude executed, schedule on codex."
 ---
 
 # Quality
@@ -17,6 +17,18 @@ Read `brain/principles.md` and follow every `[[wikilink]]`. These govern the rev
 ## Assessment Pipeline
 
 Run in order. Stop early and reject on any high-severity finding.
+
+### Factory Issue Reviews
+
+When the prompt references `factory/deliveries/<order-id>.md`, the review target is the linked cross-repository draft PR, not the factory repo's local diff:
+
+- Read the delivery record first. It contains the issue, target repository, branch, draft PR, verification evidence, and notes.
+- Review the issue acceptance criteria against the draft PR using `gh pr view` and `gh pr diff`. Clone or fetch the target repository under `factory-repos/` only when inspection or verification requires it.
+- Judge whether the verification evidence is strong enough for the target repository. Do not require Noodle's Go checks unless factory orchestration code changed.
+- Never merge the PR, close the issue, or update the GitHub Project item.
+- Reject when implementation or required verification is missing, when the agent claims success without a draft PR, or when the PR merges unrelated scope.
+
+For ordinary local orders, continue with the standard pipeline below.
 
 ### 1. Scope Check
 
