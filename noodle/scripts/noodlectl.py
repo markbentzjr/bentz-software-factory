@@ -14,7 +14,8 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+TOOL_ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ.get("NOODLE_PROJECT_DIR", str(TOOL_ROOT))).resolve()
 LOCK_PATH = ROOT / ".noodle" / "noodle.lock"
 LAUNCHER_LOG_PATH = ROOT / ".noodle" / "noodle-launcher.log"
 STOP_TIMEOUT_SECONDS = 20
@@ -25,7 +26,7 @@ class LauncherError(Exception):
 
 
 def noodle_executable() -> str:
-    candidates = [ROOT / "bin" / "noodle.exe"]
+    candidates = [TOOL_ROOT / "bin" / "noodle.exe"]
     path_binary = shutil.which("noodle")
     if path_binary:
         candidates.append(Path(path_binary))
