@@ -778,6 +778,64 @@ func TestWSHubDiffGatingIgnoresActiveSessionClockDrift(t *testing.T) {
 	hub.removeClient(fakeClient)
 }
 
+func TestWSHubBroadcastPreservesActiveSessionDuration(t *testing.T) {
+	broker := NewSessionEventBroker()
+	hub := newWSHub(broker)
+	nowAt := time.Date(2026, 2, 25, 12, 0, 0, 0, time.UTC)
+	provider := &staticProvider{
+		state: loop.LoopState{
+			Status: "running",
+			ActiveCooks: []loop.CookSummary{
+				{
+					SessionID: "s-1",
+					OrderID:   "o-1",
+					TaskKey:   "execute",
+					Status:    "running",
+					StartedAt: nowAt.Add(-10 * time.Second),
+				},
+			},
+		},
+	}
+
+	fakeSend := make(chan []byte, 1)
+	fakeClient := &wsClient{send: fakeSend, hub: hub}
+	hub.addClient(fakeClient)
+	t.Cleanup(func() { hub.removeClient(fakeClient) })
+
+	hub.loadAndBroadcast(t.TempDir(), func() time.Time { return nowAt }, provider, nil)
+
+	var msg []byte
+	select {
+	case msg = <-fakeSend:
+	default:
+		t.Fatal("expected initial snapshot broadcast")
+	}
+
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(msg, &envelope); err != nil {
+		t.Fatalf("decode snapshot envelope: %v", err)
+	}
+	var got snapshot.Snapshot
+	if err := json.Unmarshal(envelope.Data, &got); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+	if len(got.Active) != 1 {
+		t.Fatalf("active count = %d, want 1", len(got.Active))
+	}
+	if len(got.Sessions) != 1 {
+		t.Fatalf("session count = %d, want 1", len(got.Sessions))
+	}
+	if got.Active[0].DurationSeconds != 10 {
+		t.Errorf("active duration_seconds = %d, want 10", got.Active[0].DurationSeconds)
+	}
+	if got.Sessions[0].DurationSeconds != 10 {
+		t.Errorf("session duration_seconds = %d, want 10", got.Sessions[0].DurationSeconds)
+	}
+
+}
+
 func TestWSClientCloseUnsubscribesAllSessions(t *testing.T) {
 	broker := NewSessionEventBroker()
 	hub := newWSHub(broker)
