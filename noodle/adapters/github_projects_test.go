@@ -720,13 +720,13 @@ func TestSyncSkipsCachedLinkedIssuesAfterWriteAccessIsRevoked(t *testing.T) {
 	}
 }
 
-func TestCompleteLinkedRepositoryIssueRecordsLocalCompletion(t *testing.T) {
+func TestCompleteLinkedRepositoryIssueClosesIssueWithoutProjectItem(t *testing.T) {
 	id, err := githubrepo.IssueID("contributor/repo", 8)
 	if err != nil {
 		t.Fatalf("issue ID: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "github-repository-issues.json")
-	cli := &fakeGitHubCLI{failOn: "project item-list"}
+	cli := &fakeGitHubCLI{itemList: `{"items":[]}`, issueState: "OPEN"}
 	if err := completeGitHubBacklogItem(
 		context.Background(),
 		id,
@@ -743,8 +743,120 @@ func TestCompleteLinkedRepositoryIssueRecordsLocalCompletion(t *testing.T) {
 	if len(state.CompletedIssueIDs) != 1 || state.CompletedIssueIDs[0] != id {
 		t.Fatalf("completed issues = %#v, want %q", state.CompletedIssueIDs, id)
 	}
-	if len(cli.calls) != 0 {
-		t.Fatalf("linked issue completion called Project API: %#v", cli.calls)
+	assertGitHubCallExists(t, cli.calls, []string{
+		"issue", "view", "8", "--repo", "contributor/repo", "--json", "state",
+	})
+	assertGitHubCallExists(t, cli.calls, []string{
+		"issue", "close", "8", "--repo", "contributor/repo",
+	})
+	for _, call := range cli.calls {
+		if len(call) >= 2 && call[0] == "project" && (call[1] == "item-edit" || call[1] == "item-archive") {
+			t.Fatalf("linked issue without a board item triggered project mutation: %#v", call)
+		}
+	}
+}
+
+func TestCompleteLinkedRepositoryIssueClosesThenArchivesProjectItem(t *testing.T) {
+	id, err := githubrepo.IssueID("markbentzjr/project-dashboard", 2)
+	if err != nil {
+		t.Fatalf("issue ID: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "github-repository-issues.json")
+	cli := &fakeGitHubCLI{
+		itemList:   githubProjectItemsFixture,
+		project:    `{"id":"PVT_project"}`,
+		fields:     `{"fields":[{"id":"FIELD_STAGE","name":"Factory Stage","options":[{"id":"OPT_DONE","name":"Done"}]},{"id":"FIELD_STATUS","name":"Status","options":[{"id":"OPT_DONE","name":"Done"}]}]}`,
+		issueState: "OPEN",
+	}
+	if err := completeGitHubBacklogItem(
+		context.Background(),
+		id,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		path,
+	); err != nil {
+		t.Fatalf("complete linked issue: %v", err)
+	}
+
+	viewIdx := findGitHubCallIndex(cli.calls, "issue", "view", "2")
+	closeIdx := findGitHubCallIndex(cli.calls, "issue", "close", "2")
+	editIdx := findGitHubCallIndex(cli.calls, "project", "item-edit")
+	archiveIdx := findGitHubCallIndex(cli.calls, "project", "item-archive")
+	if viewIdx < 0 || closeIdx < 0 {
+		t.Fatalf("expected issue view and close for open issue: %#v", cli.calls)
+	}
+	if archiveIdx < 0 {
+		t.Fatalf("expected archive for the matching board item: %#v", cli.calls)
+	}
+	if !(closeIdx < editIdx && editIdx < archiveIdx) {
+		t.Fatalf("completion order wrong: close=%d edit=%d archive=%d", closeIdx, editIdx, archiveIdx)
+	}
+	last := cli.calls[archiveIdx]
+	if last[len(last)-1] != "PVTI_ready" {
+		t.Fatalf("archive call targets %q, want PVTI_ready", last[len(last)-1])
+	}
+	state, err := githubrepo.ReadIssueState(path)
+	if err != nil {
+		t.Fatalf("read issue state: %v", err)
+	}
+	if len(state.CompletedIssueIDs) != 1 || state.CompletedIssueIDs[0] != id {
+		t.Fatalf("completed issues = %#v, want %q", state.CompletedIssueIDs, id)
+	}
+}
+
+func TestCompleteLinkedRepositoryIssueAlreadyClosedIsIdempotent(t *testing.T) {
+	id, err := githubrepo.IssueID("contributor/repo", 8)
+	if err != nil {
+		t.Fatalf("issue ID: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "github-repository-issues.json")
+	cli := &fakeGitHubCLI{itemList: `{"items":[]}`, issueState: "CLOSED"}
+	for run := 0; run < 2; run++ {
+		if err := completeGitHubBacklogItem(
+			context.Background(),
+			id,
+			cli,
+			githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+			path,
+		); err != nil {
+			t.Fatalf("run %d complete linked issue: %v", run, err)
+		}
+	}
+	if idx := findGitHubCallIndex(cli.calls, "issue", "close"); idx >= 0 {
+		t.Fatalf("already-closed issue must not be closed again: %#v", cli.calls[idx])
+	}
+	state, err := githubrepo.ReadIssueState(path)
+	if err != nil {
+		t.Fatalf("read issue state: %v", err)
+	}
+	if len(state.CompletedIssueIDs) != 1 || state.CompletedIssueIDs[0] != id {
+		t.Fatalf("completed issues = %#v, want %q", state.CompletedIssueIDs, id)
+	}
+}
+
+func TestCompleteLinkedRepositoryIssueDoesNotMarkLocalStateOnFailure(t *testing.T) {
+	id, err := githubrepo.IssueID("contributor/repo", 8)
+	if err != nil {
+		t.Fatalf("issue ID: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "github-repository-issues.json")
+	cli := &fakeGitHubCLI{issueState: "OPEN", failOn: "project item-list"}
+	err = completeGitHubBacklogItem(
+		context.Background(),
+		id,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		path,
+	)
+	if err == nil {
+		t.Fatal("project items read failure must propagate so the caller retries")
+	}
+	state, err := githubrepo.ReadIssueState(path)
+	if err != nil {
+		t.Fatalf("read issue state: %v", err)
+	}
+	if len(state.CompletedIssueIDs) != 0 {
+		t.Fatalf("local completion was recorded before GitHub work finished: %#v", state.CompletedIssueIDs)
 	}
 }
 

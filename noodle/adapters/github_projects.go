@@ -301,6 +301,13 @@ func completeGitHubProjectBacklogItem(ctx context.Context, backlogID string, cli
 		}
 		return err
 	}
+	return finishGitHubProjectItem(ctx, cli, cfg, item)
+}
+
+// finishGitHubProjectItem closes the item's linked issue, marks both Done
+// fields, and archives the item. Every step is idempotent so a failed run
+// converges when it is retried.
+func finishGitHubProjectItem(ctx context.Context, cli githubCLI, cfg githubProjectConfig, item githubProjectItem) error {
 	if err := closeGitHubLinkedIssue(ctx, cli, item); err != nil {
 		return err
 	}
@@ -357,9 +364,75 @@ func archiveGitHubProjectItem(ctx context.Context, cli githubCLI, cfg githubProj
 
 func completeGitHubBacklogItem(ctx context.Context, backlogID string, cli githubCLI, cfg githubProjectConfig, issueStatePath string) error {
 	if _, _, ok := githubrepo.ParseIssueID(backlogID); ok {
-		return githubrepo.MarkIssueCompleted(ctx, issueStatePath, backlogID)
+		return completeGitHubLinkedBacklogIssue(ctx, backlogID, cli, cfg, issueStatePath)
 	}
 	return completeGitHubProjectBacklogItem(ctx, backlogID, cli, cfg)
+}
+
+// completeGitHubLinkedBacklogIssue completes a direct issue-source backlog
+// item: it closes the GitHub issue, finishes its Project board item when one
+// exists, and only then records local completion. Local state is written
+// last so the pending backlog-done retry converges after transient failures.
+func completeGitHubLinkedBacklogIssue(ctx context.Context, backlogID string, cli githubCLI, cfg githubProjectConfig, issueStatePath string) error {
+	repository, number, ok := githubrepo.ParseIssueID(strings.TrimSpace(backlogID))
+	if !ok {
+		return fmt.Errorf("invalid linked repository issue ID %q", backlogID)
+	}
+	if err := closeGitHubIssue(ctx, cli, repository, number); err != nil {
+		return err
+	}
+	item, found, err := findGitHubProjectItemByIssue(ctx, cli, cfg, repository, number)
+	if err != nil {
+		return err
+	}
+	if found {
+		if err := finishGitHubProjectItem(ctx, cli, cfg, item); err != nil {
+			return err
+		}
+	}
+	return githubrepo.MarkIssueCompleted(ctx, issueStatePath, backlogID)
+}
+
+// closeGitHubIssue closes the repository issue when it is still open. An
+// already-closed issue counts as success so retries stay idempotent.
+func closeGitHubIssue(ctx context.Context, cli githubCLI, repository string, number int) error {
+	output, err := cli.Run(ctx,
+		"issue", "view", strconv.Itoa(number),
+		"--repo", repository,
+		"--json", "state",
+	)
+	if err != nil {
+		return fmt.Errorf("read issue state: %w", err)
+	}
+	var state struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(output, &state); err != nil {
+		return fmt.Errorf("parse issue state: %w", err)
+	}
+	if !strings.EqualFold(strings.TrimSpace(state.State), "OPEN") {
+		return nil
+	}
+	if _, err := cli.Run(ctx, "issue", "close", strconv.Itoa(number), "--repo", repository); err != nil {
+		return fmt.Errorf("close issue: %w", err)
+	}
+	return nil
+}
+
+// findGitHubProjectItemByIssue locates the active Project item for a
+// repository issue. Absence is not an error: a linked issue is not required
+// to sit on the board.
+func findGitHubProjectItemByIssue(ctx context.Context, cli githubCLI, cfg githubProjectConfig, repository string, number int) (githubProjectItem, bool, error) {
+	items, err := listGitHubProjectItems(ctx, cli, cfg)
+	if err != nil {
+		return githubProjectItem{}, false, err
+	}
+	for _, item := range items {
+		if item.Content.Number == number && strings.EqualFold(repositoryName(item), repository) {
+			return item, true, nil
+		}
+	}
+	return githubProjectItem{}, false, nil
 }
 
 func editGitHubProjectBacklogItem(ctx context.Context, backlogID string, in io.Reader, cli githubCLI, cfg githubProjectConfig) error {
