@@ -25,10 +25,10 @@ Do not look for the item in `brain/todos.md`; the GitHub issue is the backlog so
 
 You start in the root of an isolated factory worktree. Do not create another Noodle worktree.
 
-1. Resolve the primary factory checkout as `../..` from the current worktree root. Clone the target repository into `<primary factory checkout>/factory-repos/<owner>-<repo>`. If the clone already exists, verify it is a git repository rooted at that path (`git -C <path> rev-parse --show-toplevel`) before fetching/syncing it; a plain directory can make Git commands resolve to the outer factory repo. Re-clone or replace invalid scratch directories instead of trusting them. If another active order is using that clone, use an order-specific sibling directory instead and record why in the delivery record.
+1. Resolve the primary factory checkout as `../..` from the current worktree root. Clone the target repository into `<primary factory checkout>/factory-repos/<owner>-<repo>`. If the clone already exists, verify it is a git repository rooted at that path (`git -C <path> rev-parse --show-toplevel`) before fetching/syncing it; a plain directory can make Git commands resolve to the outer factory repo. Re-clone or replace invalid scratch directories instead of trusting them. If another active order is using that clone, use an order-specific sibling directory instead and record why in the PR body.
 2. Determine the target repository's default branch.
 3. Create or reuse branch `noodle/<order-id>` from the default branch. Never force-push. For rework, prefer adding commits to the same branch and draft PR.
-4. When the issue depends on another unmerged `noodle/` branch in the same target repository (for example, the default branch lacks an earlier delivery's code), base `noodle/<order-id>` on that sibling branch instead of the default branch. Record the base branch and required merge order in the delivery record and PR body so reviewers sequence the stack correctly.
+4. When the issue depends on another unmerged `noodle/` branch in the same target repository (for example, the default branch lacks an earlier delivery's code), base `noodle/<order-id>` on that sibling branch instead of the default branch. Record the base branch and required merge order in the PR body so reviewers sequence the stack correctly.
 5. Read the target repository's own instructions (`AGENTS.md`, `CLAUDE.md`, README, contributing docs, project skills, and relevant specs/plans) before editing.
 
 `factory-repos/` is primary-checkout scratch space and is already ignored by Git. Do not commit the clone into the factory repository. Never clone target repositories inside `.worktrees/`; the extra nesting can push target toolchains over the Windows legacy path-length limit and make otherwise valid builds or GUI tests fail.
@@ -39,7 +39,7 @@ You start in the root of an isolated factory worktree. Do not create another Noo
 - Follow the target repository's conventions, verification commands, and security constraints.
 - Make the smallest complete implementation. Do not work on unrelated issues.
 - Treat branch reuse as convergence: if the existing branch/PR already satisfies acceptance, refresh verification and record that no additional target-repository commits were needed rather than manufacturing churn.
-- When required baseline code or design docs exist only outside the target default branch, prefer landing them through a prerequisite branch/PR. If the order must proceed, isolate the reconstructed baseline in dedicated commit(s) and record the source, exclusions, and residual review risk in the delivery record and PR body; do not hide it inside the feature diff.
+- When required baseline code or design docs exist only outside the target default branch, prefer landing them through a prerequisite branch/PR. If the order must proceed, isolate the reconstructed baseline in dedicated commit(s) and record the source, exclusions, and residual review risk in the PR body; do not hide it inside the feature diff.
 - Prefer test-driven changes when the target repository has test infrastructure.
 - Run the strongest relevant verification available in the target repository and record exact commands and results.
 - Make evidence reviewable: prefer committed tests/fixtures, CI run links, or saved artifacts for acceptance-critical claims. Local temporary scripts or caches may supplement that evidence, but cannot be the sole proof for externally sourced semantics.
@@ -52,40 +52,20 @@ After verification:
 
 1. Push `noodle/<order-id>` to the target repository origin. Do not force-push.
 2. Reuse an existing open draft PR for that branch when present. Otherwise create a draft PR in the target repository.
-3. The PR body must link the issue, summarize the implementation, list verification commands/results, include claim-by-claim provenance for externally sourced scope/restriction corrections, explain intentional broad generated-output diffs, and call out remaining risks or human-only steps.
+3. The PR body must open with `Closes #<issue-number>` so GitHub links the PR to the issue. Later stages rediscover the PR through that link and the `noodle/<order-id>` head branch. The body must also summarize the implementation, list verification commands/results, include claim-by-claim provenance for externally sourced scope/restriction corrections, explain intentional broad generated-output diffs, and call out remaining risks or human-only steps.
 4. Never merge the PR, enable auto-merge, close the issue, or mark the Project item done. A later `merge-pr` stage merges the PR after an accepted quality review, and Noodle writes the Project completion state after the order finishes.
 
-## Factory Completion Record
+## Reporting
 
-Before yielding, write `factory/deliveries/<order-id>.md` in the outer factory worktree (not inside the target clone):
+The draft PR is the handoff. Do not create or commit any file in the outer factory worktree; `factory/` is not tracked by Git. Later stages rediscover the PR from the issue's linked-PR references, filtered to the `noodle/<order-id>` head branch, so keep all durable evidence in the PR body rather than in a factory file or an ephemeral transcript.
 
-```markdown
-# Factory Delivery: <order-id>
+When externally sourced scope/restriction semantics are acceptance-critical, the PR body must map each claim to its authoritative URL(s), access/verification date or durable capture, scoped object, and what the source establishes.
 
-- Issue: <issue URL>
-- Repository: <repository URL>
-- Branch: <branch name>
-- Draft PR: <PR URL, or "blocked">
-- Status: delivered | blocked
-
-## Verification
-
-- `<command>` — <result>
-
-## Notes
-
-<remaining risks, human-only steps, or blocker details>
-```
-
-When externally sourced scope/restriction semantics are acceptance-critical, add an `## Evidence Provenance` section before `## Verification` that maps each claim to its authoritative URL(s), access/verification date or durable capture, scoped object, and what the source establishes. Do not leave provenance only in the PR body or an ephemeral transcript.
-
-Commit only `factory/deliveries/<order-id>.md` in the outer factory worktree. This small commit is the audit trail that Noodle merges back into the factory repository. Do not commit target-clone files or generated artifacts into the factory repository.
-
-If delivery is blocked, still write the completion record with `Status: blocked`, exact evidence, and the next useful action. Do not claim success.
+If delivery is blocked, do not claim success. Describe the blocker, the exact evidence, and the next useful action in the yield message.
 
 ## Yield
 
-Only after the completion record is committed, emit:
+Emit:
 
 ```bash
 noodle event emit --session $NOODLE_SESSION_ID stage_yield --payload '{"message": "Factory issue delivered: <draft PR or blocker>"}'

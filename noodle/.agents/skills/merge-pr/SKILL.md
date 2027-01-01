@@ -10,15 +10,26 @@ Merge the GitHub pull request for a factory order that has passed the quality ga
 
 ## Input Contract
 
-The stage prompt must include the order ID and the path to `factory/deliveries/<order-id>.md`. The delivery record is the source of truth for the issue URL, target repository, branch, and draft PR URL.
+The stage prompt must include the order ID, the target repository URL, and the issue URL and number. This stage runs only in a `factory-issue` pipeline after an accepted quality stage; the quality verdict travels in the pipeline, not in a file. There is no tracked delivery record; `factory/` is not in Git.
+
+## Find the PR
+
+Locate the pull request in GitHub, not in files:
+
+```bash
+gh pr list -R <owner>/<repo> --head noodle/<order-id> --state all --json url,number,state,mergedAt,closingIssuesReferences,headRefName
+```
+
+Keep only PRs whose `closingIssuesReferences` contains the issue number. The issue's timeline (`gh api repos/<owner>/<repo>/issues/<issue-number>/timeline`) is an equivalent source; filter its cross-referenced PRs to head branch `noodle/<order-id>` the same way.
+
+Exactly one PR may match. Zero matches means the delivery failed or the PR is not linked to the issue. Multiple matches means the branch/link contract was broken. Either way, stop and reject.
 
 ## Preconditions
 
 Stop and reject (blocking `stage_message`) when any of these fail:
 
-- The delivery record is missing or has `Status: blocked`.
-- The delivery record has no `## Quality Review` section, or the latest verdict is not an accept.
-- The draft PR URL is missing, or `gh pr view <PR URL>` reports the PR is already closed without merging.
+- The PR lookup above returns zero or multiple matches.
+- `gh pr view <PR URL>` reports the PR is already closed without merging.
 - `gh pr checks <PR URL>` reports any failing check. Pending checks are not failures; see below.
 
 An already-merged PR is not a failure: confirm the merged timestamp and finish as success without re-merging.
@@ -35,7 +46,7 @@ An already-merged PR is not a failure: confirm the merged timestamp and finish a
 
 ## Report
 
-Append a `## Merge` section to `factory/deliveries/<order-id>.md` with the PR URL, check summary, merge method, and the confirmed `mergedAt` timestamp (or the failure reason). Commit only that file in the outer factory worktree.
+Report the result in the stage message and yield payload: the PR URL, check summary, merge method, and the confirmed `mergedAt` timestamp (or the failure reason). Do not write or commit any file in the outer factory worktree.
 
 Do not close the GitHub issue and do not touch the Project item. The backlog adapter closes the issue and archives the item only after this stage and the order complete.
 

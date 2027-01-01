@@ -20,20 +20,20 @@ Run in order. Stop early and reject on any high-severity finding.
 
 ### Factory Issue Reviews
 
-When the prompt references `factory/deliveries/<order-id>.md`, the review target is the linked cross-repository draft PR, not the factory repo's local diff:
+When the prompt carries a target repository URL, an issue URL, and an order ID (a `factory-issue` order), the review target is the linked cross-repository draft PR, not the factory repo's local diff. There is no tracked delivery file; `factory/` is not in Git.
 
-- Read the delivery record first. It contains the issue, target repository, branch, draft PR, verification evidence, and notes.
+- Find the draft PR from GitHub, not from files. List candidates with `gh pr list -R <owner>/<repo> --head noodle/<order-id> --state all --json url,number,state,closingIssuesReferences,headRefName` and keep only PRs whose `closingIssuesReferences` contains the issue number, or read the issue's cross-references (`gh api repos/<owner>/<repo>/issues/<issue-number>/timeline`) and filter to head branch `noodle/<order-id>`. Require exactly one match; zero or multiple matches is a blocking finding.
 - Review the issue acceptance criteria against the draft PR using `gh pr view`, `gh pr diff`, and `gh pr checks`. Clone or fetch the target repository under the primary checkout's root-level `factory-repos/` only when inspection or verification requires it; do not clone target repositories inside `.worktrees/`. Verify any reused `factory-repos/` checkout is a git repository rooted at that path before trusting Git evidence; scratch directories without `.git` can resolve to the outer factory repo.
 - Inspect check status as evidence. Classify each failing check as introduced, pre-existing, or unrelated with evidence (for example, compare recent default-branch runs); unclassified failing checks are blocking. Treat pending checks as unresolved evidence, not success. An empty check rollup is not a pass — record whether the repo has CI at all and treat absent CI as missing evidence, not green.
 - Judge whether the verification evidence is strong enough for the target repository and durable enough for audit. Committed tests/fixtures, CI run links, or saved artifacts can carry proof; local temporary scripts or caches are supplemental only and cannot be the sole proof for externally sourced semantics. Do not require Noodle's Go checks unless factory orchestration code changed.
 - For externally sourced scope/restriction corrections, require claim-by-claim provenance: exact authoritative URL(s), access/verification date or durable capture, scoped object, and what each source establishes. Treat bare "live page confirms" notes or regression tests alone as insufficient, and reconcile apparently conflicting source statements instead of cherry-picking.
-- For registry or generated-output work, judge scope semantically. A narrow metadata correction can legitimately produce broad generated diffs when the pipeline starts rendering existing data uniformly; require the PR or delivery record to explain that mechanism and show unrelated source data did not change. Unexplained collateral data edits are scope violations.
-- When a PR contains a disclosed reconstructed or ported baseline that is absent from the target default branch, verify it is isolated from the feature commit(s), that the delivery record/PR names the source and exclusions, and treat missing provenance as blocking scope risk. A disclosed baseline can be accepted with explicit maintainer-review risk when feature verification is strong.
+- For registry or generated-output work, judge scope semantically. A narrow metadata correction can legitimately produce broad generated diffs when the pipeline starts rendering existing data uniformly; require the PR body to explain that mechanism and show unrelated source data did not change. Unexplained collateral data edits are scope violations.
+- When a PR contains a disclosed reconstructed or ported baseline that is absent from the target default branch, verify it is isolated from the feature commit(s), that the PR body names the source and exclusions, and treat missing provenance as blocking scope risk. A disclosed baseline can be accepted with explicit maintainer-review risk when feature verification is strong.
 - List other open draft PRs whose head branches start with `noodle/` in the same target repository. Compare file ownership and shared contracts with parallel sibling work; unresolved overlap or semantic conflict is blocking.
-- When a delivery declares a stacked base, verify the PR actually targets that base branch and that the recorded merge order is correct; a PR pointed at the wrong base would merge onto the wrong tree.
+- When the PR declares a stacked base, verify it actually targets that base branch and that the recorded merge order is correct; a PR pointed at the wrong base would merge onto the wrong tree.
 - Never merge the PR, close the issue, or update the GitHub Project item. An accepted verdict hands the PR to the `merge-pr` stage, which owns the merge.
 - Reject when implementation or required verification is missing, when the agent claims success without a draft PR, or when the PR merges unrelated scope.
-- Before yielding, append a `## Quality Review` section to `factory/deliveries/<order-id>.md` with the verdict, evidence/provenance assessment, check classification, adjacent-PR assessment, and non-blocking concerns. Commit only that record update in the outer factory worktree so the reflect stage and maintainer have a durable audit trail.
+- Record the verdict in the `stage_message`, not in a tracked artifact. Include the verdict, evidence/provenance assessment, check classification, adjacent-PR assessment, and non-blocking concerns so the reflect stage and maintainer have a durable trail.
 
 For ordinary local orders, continue with the standard pipeline below.
 
@@ -87,7 +87,7 @@ noodle event emit --session $NOODLE_SESSION_ID stage_message --payload '<json>'
 
 Write the message as natural language the scheduler can act on. Include specific file paths, line context, and principle violations so the scheduler can brief the retry cook.
 
-After emitting the assessment and committing any delivery-record update, emit `stage_yield` so a non-clean agent exit cannot discard a completed review:
+After emitting the assessment, emit `stage_yield` so a non-clean agent exit cannot discard a completed review:
 
 ```sh
 noodle event emit --session $NOODLE_SESSION_ID stage_yield --payload '{"message": "Quality review complete: <accept or reject summary>"}'
