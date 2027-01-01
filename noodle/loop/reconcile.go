@@ -190,12 +190,14 @@ func (l *Loop) recoverAdoptedSessions(ctx context.Context) error {
 					l.repairRecoveredCookIdentity(cook)
 					l.cooks.adoptedCooks[targetID] = cook
 				}
-				l.emitEvent(ingest.EventSessionAdopted, map[string]any{
+				if result := l.emitEventChecked(ingest.EventSessionAdopted, map[string]any{
 					"order_id":    targetID,
 					"stage_index": stageIndex,
 					"attempt_id":  "adopted-" + sessionID,
 					"session_id":  sessionID,
-				})
+				}); result.Err() != nil {
+					return result.Err()
+				}
 				l.trackAdoptedInSummary(activeStage)
 			}
 			l.cooks.adoptedSessions = append(l.cooks.adoptedSessions, sessionID)
@@ -310,53 +312,6 @@ func (l *Loop) writeOrphanedRecoveryTombstone(rs loopruntime.RecoveredSession, t
 		return "", fmt.Errorf("write orphaned recovered session tombstone: %w", err)
 	}
 	return path, nil
-}
-
-func (l *Loop) ensureScheduleOrderPresent() error {
-	injectedOrderID := ""
-	if err := l.mutateOrdersState(func(orders *OrdersFile) (bool, error) {
-		if hasScheduleOrder(*orders) || hasScheduleBootstrapOrder(*orders) {
-			return false, nil
-		}
-		if l.hasTaskType(scheduleOrderID) {
-			orders.Orders = append(orders.Orders, scheduleOrder(l.config, ""))
-			injectedOrderID = scheduleOrderID
-			return true, nil
-		}
-		if l.hasTaskType("oops") {
-			prependOrder(orders, scheduleBootstrapOopsOrder(l.config))
-			injectedOrderID = scheduleBootstrapOrderID
-			return true, nil
-		}
-		orders.Orders = append(orders.Orders, scheduleOrder(l.config, ""))
-		injectedOrderID = scheduleOrderID
-		return true, nil
-	}); err != nil {
-		return err
-	}
-	switch injectedOrderID {
-	case scheduleOrderID:
-		if orders, err := l.currentOrders(); err == nil {
-			for _, order := range orders.Orders {
-				if order.ID == scheduleOrderID {
-					l.trackCanonicalOrder(order)
-					break
-				}
-			}
-		}
-		l.logger.Info("startup injected schedule order")
-	case scheduleBootstrapOrderID:
-		if orders, err := l.currentOrders(); err == nil {
-			for _, order := range orders.Orders {
-				if order.ID == scheduleBootstrapOrderID {
-					l.trackCanonicalOrder(order)
-					break
-				}
-			}
-		}
-		l.logger.Info("startup injected schedule bootstrap order")
-	}
-	return nil
 }
 
 func (l *Loop) reconcileStaleDispatchStages() error {
@@ -701,11 +656,11 @@ func (l *Loop) handleAlreadyMergedStage(md mergeRecoveryStage) error {
 		worktreeName: md.stage.Merge.WorktreeName,
 		worktreePath: l.worktreePath(md.stage.Merge.WorktreeName),
 	}
-	if err := l.emitEventChecked(ingest.EventMergeCompleted, map[string]any{
+	if result := l.emitEventChecked(ingest.EventMergeCompleted, map[string]any{
 		"order_id":    md.orderID,
 		"stage_index": md.stage.StageIndex,
-	}); err != nil {
-		return err
+	}); result.Err() != nil {
+		return result.Err()
 	}
 	return l.advanceAndPersist(context.Background(), cook)
 }
@@ -743,11 +698,11 @@ func (l *Loop) requeueStaleMerge(md mergeRecoveryStage) error {
 		}
 		return nil
 	}
-	if err := l.emitEventChecked(ingest.EventMergeCompleted, map[string]any{
+	if result := l.emitEventChecked(ingest.EventMergeCompleted, map[string]any{
 		"order_id":    md.orderID,
 		"stage_index": md.stage.StageIndex,
-	}); err != nil {
-		return err
+	}); result.Err() != nil {
+		return result.Err()
 	}
 	return l.advanceAndPersist(context.Background(), cook)
 }
@@ -805,7 +760,7 @@ func (l *Loop) failMergingStage(orderID string, stageIdx int, reason string) err
 	if err := l.writeStageFailureMetadata(cook, reason); err != nil {
 		return fmt.Errorf("persist merging-stage recovery metadata before failure transition: %w", err)
 	}
-	if err := l.emitEventChecked(ingest.EventStageFailed, map[string]any{
+	if result := l.emitEventChecked(ingest.EventStageFailed, map[string]any{
 		"order_id":      orderID,
 		"stage_index":   stageIdx,
 		"attempt_id":    latestAttemptID(stage),
@@ -815,8 +770,8 @@ func (l *Loop) failMergingStage(orderID string, stageIdx int, reason string) err
 		"merge_branch":  cook.mergeBranch,
 		"merge_head":    cook.mergeHead,
 		"error":         reason,
-	}); err != nil {
-		return err
+	}); result.Err() != nil {
+		return result.Err()
 	}
 	if err := l.mirrorLegacyOrderFromCanonical(orderID); err != nil {
 		return err

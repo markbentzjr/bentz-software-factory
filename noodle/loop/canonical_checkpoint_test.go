@@ -129,7 +129,9 @@ func TestLoadCanonicalSnapshotRestoresEventCounter(t *testing.T) {
 		t.Fatal("expected canonical snapshot to load")
 	}
 
-	l.emitEvent(ingest.EventModeChanged, map[string]any{"mode": string(state.RunModeManual)})
+	if result := l.emitEventChecked(ingest.EventModeChanged, map[string]any{"mode": string(state.RunModeManual)}); result.Err() != nil {
+		t.Fatalf("emit mode event: %v", result.Err())
+	}
 	if got := l.canonical.LastEventID; got != "8" {
 		t.Fatalf("last event id after restore = %q, want 8", got)
 	}

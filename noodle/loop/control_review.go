@@ -39,15 +39,15 @@ func (l *Loop) controlMerge(orderID string) error {
 			return err
 		}
 	}
-	if err := l.emitEventChecked(ingest.EventStageReviewApproved, map[string]any{
+	if result := l.emitEventChecked(ingest.EventStageReviewApproved, map[string]any{
 		"order_id":    cook.orderID,
 		"stage_index": cook.stageIndex,
 		"reason":      "approved by user",
-	}); err != nil {
-		return err
+	}); result.Err() != nil {
+		return result.Err()
 	}
-	if err := l.emitEventChecked(ingest.EventStageCompleted, l.mergeLifecyclePayload(cook, canMerge)); err != nil {
-		return err
+	if result := l.emitEventChecked(ingest.EventStageCompleted, l.mergeLifecyclePayload(cook, canMerge)); result.Err() != nil {
+		return result.Err()
 	}
 
 	if !canMerge {
@@ -59,11 +59,11 @@ func (l *Loop) controlMerge(orderID string) error {
 			if err := l.mergeCookWorktree(context.Background(), cook); err != nil {
 				return err
 			}
-			if err := l.emitEventChecked(ingest.EventMergeCompleted, map[string]any{
+			if result := l.emitEventChecked(ingest.EventMergeCompleted, map[string]any{
 				"order_id":    cook.orderID,
 				"stage_index": cook.stageIndex,
-			}); err != nil {
-				return err
+			}); result.Err() != nil {
+				return result.Err()
 			}
 			if err := l.advanceAndPersist(context.Background(), cook); err != nil {
 				return err
@@ -94,12 +94,12 @@ func (l *Loop) controlReject(orderID string) error {
 	if strings.TrimSpace(pending.worktreeName) != "" {
 		_ = l.deps.Worktree.Cleanup(pending.worktreeName, worktree.CleanupOpts{Force: true})
 	}
-	if err := l.emitEventChecked(ingest.EventStageReviewRejected, map[string]any{
+	if result := l.emitEventChecked(ingest.EventStageReviewRejected, map[string]any{
 		"order_id":    orderID,
 		"stage_index": pending.stageIndex,
 		"reason":      "rejected by user",
-	}); err != nil {
-		return err
+	}); result.Err() != nil {
+		return result.Err()
 	}
 	if err := l.mirrorLegacyOrderFromCanonical(orderID); err != nil {
 		return err
@@ -150,12 +150,12 @@ func (l *Loop) controlRequestChanges(orderID, feedback string) error {
 		reason += ": " + trimmedFeedback
 	}
 	mistake := newCookMistakeEnvelope(CookMistakeReasonRequestChanges, orderID, pending.stageIndex)
-	if err := l.emitEventChecked(ingest.EventStageReviewChangesRequested, map[string]any{
+	if result := l.emitEventChecked(ingest.EventStageReviewChangesRequested, map[string]any{
 		"order_id":    orderID,
 		"stage_index": pending.stageIndex,
 		"reason":      reason,
-	}); err != nil {
-		return err
+	}); result.Err() != nil {
+		return result.Err()
 	}
 	if err := l.mirrorLegacyOrderFromCanonical(orderID); err != nil {
 		return err

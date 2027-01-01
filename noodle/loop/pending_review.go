@@ -64,8 +64,8 @@ func (l *Loop) parkPendingReview(cook *cookHandle, reason string) error {
 	if err := l.ensureCanonicalOrderFromOrders(cook.orderID); err != nil {
 		return err
 	}
-	if err := l.emitEventChecked(ingest.EventStageReviewParked, l.reviewPayloadForCook(cook, reason)); err != nil {
-		return err
+	if result := l.emitEventChecked(ingest.EventStageReviewParked, l.reviewPayloadForCook(cook, reason)); result.Err() != nil {
+		return result.Err()
 	}
 	if err := l.mirrorLegacyOrderFromCanonical(cook.orderID); err != nil {
 		return err
@@ -197,7 +197,9 @@ func (l *Loop) ensureCanonicalOrderFromOrders(orderID string) error {
 		if order.ID != orderID {
 			continue
 		}
-		l.syncCanonicalOrderFromLegacy(order)
+		if err := l.syncCanonicalOrderFromLegacy(order); err != nil {
+			return err
+		}
 		return l.persistCanonicalCheckpoint()
 	}
 	return fmt.Errorf("canonical order %q missing from orders state", orderID)

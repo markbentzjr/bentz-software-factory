@@ -127,11 +127,13 @@ func (l *Loop) spawnCook(ctx context.Context, cand dispatchCandidate, order Orde
 		RetryCount:   opts.attempt,
 	}
 	attemptID := dispatchAttemptID(cand.OrderID, cand.StageIndex, opts.attempt)
-	l.emitEvent(ingest.EventDispatchRequested, map[string]any{
+	if result := l.emitEventChecked(ingest.EventDispatchRequested, map[string]any{
 		"order_id":    cand.OrderID,
 		"stage_index": cand.StageIndex,
 		"attempt_id":  attemptID,
-	})
+	}); result.Err() != nil {
+		return result.Err()
+	}
 
 	session, fallbackOutcome, err := l.dispatchSession(ctx, req)
 	if err != nil {
@@ -178,13 +180,15 @@ func (l *Loop) spawnCook(ctx context.Context, cand dispatchCandidate, order Orde
 	l.startSessionWatcher(ctx, cook, false)
 
 	// Emit V2 canonical state events for dispatch.
-	l.emitEvent(ingest.EventDispatchCompleted, map[string]any{
+	if result := l.emitEventChecked(ingest.EventDispatchCompleted, map[string]any{
 		"order_id":      cand.OrderID,
 		"stage_index":   cand.StageIndex,
 		"attempt_id":    attemptID,
 		"session_id":    session.ID(),
 		"worktree_name": name,
-	})
+	}); result.Err() != nil {
+		return result.Err()
+	}
 
 	l.logger.Info("cook dispatched", "order", cand.OrderID, "stage", cand.StageIndex, "session", session.ID(), "worktree", name, "attempt", opts.attempt)
 	return nil
@@ -261,13 +265,15 @@ func (l *Loop) handleCookDispatchFailure(cand dispatchCandidate, stage Stage, wo
 	if err := l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil); err != nil {
 		return err
 	}
-	l.emitEvent(ingest.EventStageFailed, map[string]any{
+	if result := l.emitEventChecked(ingest.EventStageFailed, map[string]any{
 		"order_id":      cand.OrderID,
 		"stage_index":   cand.StageIndex,
 		"attempt_id":    attemptID,
 		"worktree_name": worktreeName,
 		"error":         reason,
-	})
+	}); result.Err() != nil {
+		return result.Err()
+	}
 	l.forwardToScheduler(cook, "dispatch_failed", reason, nil)
 	l.classifyOrderHard(
 		"cycle.dispatch_terminal",
@@ -310,13 +316,15 @@ func (l *Loop) handleCookWorktreeSetupFailure(cand dispatchCandidate, order Orde
 	if err := l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil); err != nil {
 		return err
 	}
-	l.emitEvent(ingest.EventStageFailed, map[string]any{
+	if result := l.emitEventChecked(ingest.EventStageFailed, map[string]any{
 		"order_id":      cand.OrderID,
 		"stage_index":   cand.StageIndex,
 		"attempt_id":    attemptID,
 		"worktree_name": worktreeName,
 		"error":         reason,
-	})
+	}); result.Err() != nil {
+		return result.Err()
+	}
 	l.forwardToScheduler(cook, "worktree_setup_failed", reason, nil)
 	l.classifyOrderHard(
 		"cycle.dispatch_terminal",

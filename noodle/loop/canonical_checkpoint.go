@@ -50,15 +50,28 @@ func (l *Loop) loadCanonicalSnapshot() (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if err := validateAppliedMutationRegistry(snapshot.AppliedMutations); err != nil {
+		return false, fmt.Errorf("validate canonical applied-mutation registry: %w", err)
+	}
 	l.canonical = snapshot.State.Clone()
 	l.effectLedger = restoreEffectLedger(snapshot.EffectLedger)
+	l.appliedMutations = snapshot.AppliedMutations.Clone()
+	if l.appliedMutations == nil {
+		l.appliedMutations = reducer.AppliedMutationRegistry{}
+	}
 
 	lastEventID, err := parseLastEventID(l.canonical.LastEventID)
 	if err != nil {
 		return false, err
 	}
+	for _, mutation := range l.appliedMutations {
+		if mutation.EventID > lastEventID {
+			lastEventID = mutation.EventID
+		}
+	}
 	l.eventCounter.Store(lastEventID)
 	l.canonicalLoaded = true
+	l.projectionDirty = true
 	return true, nil
 }
 
@@ -79,25 +92,15 @@ func (l *Loop) bootstrapCanonicalFromLegacy() error {
 
 	l.canonical = synthesizeCanonicalState(orders, pendingReview, state.RunMode(l.config.Mode), now)
 	l.effectLedger = reducer.NewEffectLedger()
+	l.appliedMutations = reducer.AppliedMutationRegistry{}
 	l.eventCounter.Store(0)
 	l.canonicalLoaded = true
+	l.projectionDirty = true
 	return l.persistCanonicalCheckpoint()
 }
 
 func (l *Loop) persistCanonicalCheckpoint() error {
-	path := l.canonicalSnapshotPath()
-	if path == "" {
-		return nil
-	}
-	if l.effectLedger == nil {
-		l.effectLedger = reducer.NewEffectLedger()
-	}
-	now := time.Now().UTC()
-	if l.deps.Now != nil {
-		now = l.deps.Now().UTC()
-	}
-	snapshot := reducer.BuildSnapshot(l.canonical, l.effectLedger, now)
-	return reducer.WriteSnapshotAtomic(path, snapshot)
+	return l.canonicalMutationExecutor().PersistCheckpoint()
 }
 
 func synthesizeCanonicalState(
@@ -268,15 +271,15 @@ func parseLastEventID(raw string) (uint64, error) {
 	return n, nil
 }
 
-func (l *Loop) trackCanonicalOrder(order Order) {
-	l.syncCanonicalOrderFromLegacy(order)
+func (l *Loop) trackCanonicalOrder(order Order) error {
+	return l.syncCanonicalOrderFromLegacy(order)
 }
 
-func (l *Loop) syncCanonicalOrderFromLegacy(order Order) {
-	l.syncCanonicalOrderFromLegacyAt(order, -1)
+func (l *Loop) syncCanonicalOrderFromLegacy(order Order) error {
+	return l.syncCanonicalOrderFromLegacyAt(order, -1)
 }
 
-func (l *Loop) syncCanonicalOrderFromLegacyAt(order Order, sequence int) {
+func (l *Loop) syncCanonicalOrderFromLegacyAt(order Order, sequence int) error {
 	if _, exists := l.canonical.Orders[order.ID]; !exists {
 		stages := make([]map[string]any, 0, len(order.Stages))
 		for i, stage := range order.Stages {
@@ -292,7 +295,7 @@ func (l *Loop) syncCanonicalOrderFromLegacyAt(order Order, sequence int) {
 				"group":       stage.Group,
 			})
 		}
-		l.emitEvent(ingest.EventSchedulePromoted, map[string]any{
+		if result := l.emitEventChecked(ingest.EventSchedulePromoted, map[string]any{
 			"order_id": order.ID,
 			"stages":   stages,
 			"metadata": map[string]string{
@@ -300,7 +303,9 @@ func (l *Loop) syncCanonicalOrderFromLegacyAt(order Order, sequence int) {
 				"plan":      strings.Join(order.Plan, "\n"),
 				"rationale": strings.TrimSpace(order.Rationale),
 			},
-		})
+		}); result.Err() != nil {
+			return result.Err()
+		}
 	}
 
 	node := l.canonical.Orders[order.ID]
@@ -344,16 +349,19 @@ func (l *Loop) syncCanonicalOrderFromLegacyAt(order Order, sequence int) {
 	}
 	node.Stages = stages
 	l.canonical.Orders[order.ID] = node
+	return nil
 }
 
-func (l *Loop) syncCanonicalStateFromOrders(orders OrdersFile) {
+func (l *Loop) syncCanonicalStateFromOrders(orders OrdersFile) error {
 	if l.canonical.Orders == nil {
 		l.canonical.Orders = make(map[string]state.OrderNode)
 	}
 	present := make(map[string]struct{}, len(orders.Orders))
 	for index, order := range orders.Orders {
 		present[order.ID] = struct{}{}
-		l.syncCanonicalOrderFromLegacyAt(order, index)
+		if err := l.syncCanonicalOrderFromLegacyAt(order, index); err != nil {
+			return err
+		}
 	}
 	for orderID := range l.canonical.Orders {
 		if _, ok := present[orderID]; ok {
@@ -363,6 +371,7 @@ func (l *Loop) syncCanonicalStateFromOrders(orders OrdersFile) {
 		delete(l.canonical.PendingReviews, orderID)
 	}
 	l.canonical.ActionNeeded = slices.Clone(orders.ActionNeeded)
+	return nil
 }
 
 func canonicalMergeRecoveryFromLegacyStage(stage Stage, status state.StageLifecycleStatus) *state.MergeRecoveryNode {

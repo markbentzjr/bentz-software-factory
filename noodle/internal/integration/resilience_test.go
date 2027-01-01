@@ -72,7 +72,7 @@ func TestResilienceVerification(t *testing.T) {
 			}
 
 			beforeCrash := applyEvents(t, initial, events[:cut], nil)
-			snapshot := reducer.BuildSnapshot(beforeCrash.state, beforeCrash.ledger, baseAt.Add(2*time.Minute))
+			snapshot := reducer.BuildSnapshot(beforeCrash.state, beforeCrash.ledger, baseAt.Add(2*time.Minute), reducer.AppliedMutationRegistry{})
 			snapshot = writeReadSnapshot(t, snapshot)
 
 			recovered := applyEvents(t, snapshot.State, events[cut:], ledgerFromRecords(snapshot.EffectLedger))
@@ -108,7 +108,7 @@ func TestResilienceVerification(t *testing.T) {
 				t.Fatalf("effect lifecycle transition failed before crash window B: %v", err)
 			}
 
-			snapshot := reducer.BuildSnapshot(beforeCrash.state, beforeCrash.ledger, baseAt.Add(3*time.Minute))
+			snapshot := reducer.BuildSnapshot(beforeCrash.state, beforeCrash.ledger, baseAt.Add(3*time.Minute), reducer.AppliedMutationRegistry{})
 			snapshot = writeReadSnapshot(t, snapshot)
 
 			recoveredLedger := ledgerFromRecords(snapshot.EffectLedger)
@@ -156,7 +156,7 @@ func TestResilienceVerification(t *testing.T) {
 		t.Run("after projection write to temp before atomic rename", func(t *testing.T) {
 			cut := len(events) / 2
 			beforeCrash := applyEvents(t, initial, events[:cut], nil)
-			snapshot := reducer.BuildSnapshot(beforeCrash.state, beforeCrash.ledger, baseAt.Add(4*time.Minute))
+			snapshot := reducer.BuildSnapshot(beforeCrash.state, beforeCrash.ledger, baseAt.Add(4*time.Minute), reducer.AppliedMutationRegistry{})
 
 			projectionDir := t.TempDir()
 			bundle := mustProject(t, beforeCrash.state, mode.ModeState{EffectiveMode: beforeCrash.state.Mode})
@@ -284,7 +284,7 @@ func TestResilienceVerification(t *testing.T) {
 					cut := cut
 					t.Run(fmt.Sprintf("cut-%d", cut), func(t *testing.T) {
 						beforeCrash := applyEvents(t, tc.initial, tc.events[:cut], nil)
-						snapshot := reducer.BuildSnapshot(beforeCrash.state, beforeCrash.ledger, tc.events[cut-1].Timestamp.Add(time.Second))
+						snapshot := reducer.BuildSnapshot(beforeCrash.state, beforeCrash.ledger, tc.events[cut-1].Timestamp.Add(time.Second), reducer.AppliedMutationRegistry{})
 						snapshot = writeReadSnapshot(t, snapshot)
 
 						recovered := applyEvents(t, snapshot.State, tc.events[cut:], ledgerFromRecords(snapshot.EffectLedger))
@@ -637,7 +637,7 @@ func TestCrashBoundaryWithIngestionDedup(t *testing.T) {
 	}
 
 	// Save pre-crash state (simulates snapshot)
-	snapshot := reducer.BuildSnapshot(preCrashState, reducer.NewEffectLedger(), baseAt.Add(5*time.Minute))
+	snapshot := reducer.BuildSnapshot(preCrashState, reducer.NewEffectLedger(), baseAt.Add(5*time.Minute), reducer.AppliedMutationRegistry{})
 	snapshot = writeReadSnapshot(t, snapshot)
 
 	// Recovery: replay envelopes [K-overlap..N) through the SAME ingester
@@ -755,7 +755,7 @@ func TestAcceptanceGateSummary(t *testing.T) {
 			continue
 		}
 		beforeCrash := applyEvents(t, makeState(24, 2, crashBaseAt), crashEvents[:cut], nil)
-		snapshot := reducer.BuildSnapshot(beforeCrash.state, beforeCrash.ledger, crashBaseAt.Add(5*time.Minute))
+		snapshot := reducer.BuildSnapshot(beforeCrash.state, beforeCrash.ledger, crashBaseAt.Add(5*time.Minute), reducer.AppliedMutationRegistry{})
 		snapshot = writeReadSnapshot(t, snapshot)
 
 		recovered := applyEvents(t, snapshot.State, crashEvents[cut:], ledgerFromRecords(snapshot.EffectLedger))

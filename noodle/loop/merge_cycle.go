@@ -25,11 +25,11 @@ func (l *Loop) drainMergeResults(ctx context.Context) error {
 				continue
 			}
 			// Emit V2 canonical merge completion on the main goroutine.
-			if err := l.emitEventChecked(ingest.EventMergeCompleted, map[string]any{
+			if result := l.emitEventChecked(ingest.EventMergeCompleted, map[string]any{
 				"order_id":    cook.orderID,
 				"stage_index": cook.stageIndex,
-			}); err != nil {
-				return err
+			}); result.Err() != nil {
+				return result.Err()
 			}
 			if err := l.advanceAndPersist(ctx, cook); err != nil {
 				return err

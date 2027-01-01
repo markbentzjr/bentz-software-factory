@@ -26,7 +26,8 @@ func TestMutateOrdersStateSkipsWriteWhenUnchanged(t *testing.T) {
 	}
 
 	l := &Loop{
-		deps: Dependencies{OrdersFile: ordersPath},
+		runtimeDir: dir,
+		deps:       Dependencies{OrdersFile: ordersPath},
 	}
 
 	// Load orders so currentOrders() doesn't need to read from disk.
@@ -79,7 +80,8 @@ func TestMutateOrdersStateWritesWhenChanged(t *testing.T) {
 	}
 
 	l := &Loop{
-		deps: Dependencies{OrdersFile: ordersPath},
+		runtimeDir: dir,
+		deps:       Dependencies{OrdersFile: ordersPath},
 	}
 	if err := l.loadOrdersState(); err != nil {
 		t.Fatalf("loadOrdersState: %v", err)

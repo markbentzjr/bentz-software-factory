@@ -113,11 +113,13 @@ func (l *Loop) spawnSchedule(ctx context.Context, order Order, attempt int, resu
 		RetryCount:           attempt,
 	}
 	attemptID := dispatchAttemptID(order.ID, stageIndex, attempt)
-	l.emitEvent(ingest.EventDispatchRequested, map[string]any{
+	if result := l.emitEventChecked(ingest.EventDispatchRequested, map[string]any{
 		"order_id":    order.ID,
 		"stage_index": stageIndex,
 		"attempt_id":  attemptID,
-	})
+	}); result.Err() != nil {
+		return result.Err()
+	}
 	session, _, err := l.dispatchSession(ctx, req)
 	if err != nil {
 		return l.handleCookDispatchFailure(dispatchCandidate{
@@ -152,12 +154,14 @@ func (l *Loop) spawnSchedule(ctx context.Context, order Order, attempt int, resu
 	l.startSessionWatcher(ctx, cook, false)
 
 	// Emit V2 canonical state events for schedule dispatch.
-	l.emitEvent(ingest.EventDispatchCompleted, map[string]any{
+	if result := l.emitEventChecked(ingest.EventDispatchCompleted, map[string]any{
 		"order_id":    order.ID,
 		"stage_index": stageIndex,
 		"attempt_id":  attemptID,
 		"session_id":  session.ID(),
-	})
+	}); result.Err() != nil {
+		return result.Err()
+	}
 
 	l.logger.Info("schedule dispatched", "session", session.ID(), "attempt", attempt)
 	return nil

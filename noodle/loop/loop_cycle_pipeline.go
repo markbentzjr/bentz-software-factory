@@ -73,14 +73,15 @@ func (l *Loop) handlePromotionResult(result mergeResult, err error) error {
 		return nil
 	}
 	for _, order := range result.Orders.Orders {
-		l.syncCanonicalOrderFromLegacy(order)
+		if err := l.syncCanonicalOrderFromLegacy(order); err != nil {
+			return err
+		}
 	}
 	if err := l.persistCanonicalCheckpoint(); err != nil {
 		l.handlePromotionError(err)
 		return nil
 	}
-	l.emitPromotedOrders()
-	return nil
+	return l.emitPromotedOrders()
 }
 
 func (l *Loop) cancelSupersededActiveCooks(orders OrdersFile) error {
@@ -142,7 +143,9 @@ func (l *Loop) cancelSupersededCook(orderID string, cook *cookHandle, resume boo
 			if order.ID != orderID {
 				continue
 			}
-			l.syncCanonicalOrderFromLegacy(order)
+			if err := l.syncCanonicalOrderFromLegacy(order); err != nil {
+				return err
+			}
 			if err := l.persistCanonicalCheckpoint(); err != nil {
 				return err
 			}
@@ -187,11 +190,17 @@ func (l *Loop) handlePromotionError(err error) {
 
 // emitPromotedOrders emits V2 canonical state events for each newly promoted
 // order not yet tracked in canonical state.
-func (l *Loop) emitPromotedOrders() {
-	promotedOrders, _ := l.currentOrders()
-	for _, order := range promotedOrders.Orders {
-		l.trackCanonicalOrder(order)
+func (l *Loop) emitPromotedOrders() error {
+	promotedOrders, err := l.currentOrders()
+	if err != nil {
+		return err
 	}
+	for _, order := range promotedOrders.Orders {
+		if err := l.trackCanonicalOrder(order); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ensureScheduleIfNeeded checks whether a schedule order needs to be
@@ -230,7 +239,9 @@ func (l *Loop) bootstrapScheduleIfEmpty(brief mise.Brief, orders *OrdersFile) (i
 		return false, err
 	}
 	if len(orders.Orders) > 0 {
-		l.trackCanonicalOrder(orders.Orders[len(orders.Orders)-1])
+		if err := l.trackCanonicalOrder(orders.Orders[len(orders.Orders)-1]); err != nil {
+			return false, err
+		}
 	}
 	l.logger.Info("orders empty, bootstrapping schedule")
 	return false, nil

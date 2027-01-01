@@ -240,10 +240,14 @@ type Loop struct {
 	lastStatus statusfile.Status
 
 	// V2 canonical state — event-sourced pipeline.
-	canonical       state.State
-	canonicalLoaded bool
-	effectLedger    *reducer.EffectLedger
-	eventCounter    atomic.Uint64
+	canonical             state.State
+	canonicalLoaded       bool
+	effectLedger          *reducer.EffectLedger
+	appliedMutations      reducer.AppliedMutationRegistry
+	eventCounter          atomic.Uint64
+	canonicalMutationOnce sync.Once
+	canonicalMutations    *CanonicalMutationExecutor
+	projectionDirty       bool
 
 	reconciledFailures []reconciledFailure
 	lastMiseWarnings   []string
