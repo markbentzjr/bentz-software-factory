@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/poteto/noodle/devinapi"
+	"github.com/poteto/noodle/internal/subagentgate"
 	"github.com/poteto/noodle/parse"
 )
 
@@ -171,6 +172,34 @@ func devinCloudDispatchRequest(worktreePath string) DispatchRequest {
 		WorktreePath: worktreePath,
 		Title:        "Cloud test",
 		Runtime:      "devin",
+	}
+}
+
+func TestDevinCloudWorktreeDirtyIgnoresOnlyManagedSubagentGate(t *testing.T) {
+	linked := setupLinkedDevinCloudWorktree(t)
+	statePath := subagentgate.StatePath(filepath.Join(t.TempDir(), "session"))
+	command := subagentgate.Command(statePath, 1)
+	if err := subagentgate.Install(linked, command, statePath); err != nil {
+		t.Fatalf("install managed gate: %v", err)
+	}
+
+	dirty, err := devinCloudWorktreeDirty(linked)
+	if err != nil {
+		t.Fatalf("devinCloudWorktreeDirty: %v", err)
+	}
+	if dirty {
+		t.Fatal("managed-only subagent gate made the cloud worktree dirty")
+	}
+
+	if err := os.WriteFile(filepath.Join(linked, ".devin", "config.local.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatalf("write user devin config: %v", err)
+	}
+	dirty, err = devinCloudWorktreeDirty(linked)
+	if err != nil {
+		t.Fatalf("devinCloudWorktreeDirty with user config: %v", err)
+	}
+	if !dirty {
+		t.Fatal("user-owned .devin config did not make the cloud worktree dirty")
 	}
 }
 

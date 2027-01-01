@@ -408,7 +408,17 @@ func devinCloudWorktreeDirty(worktreePath string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("%s: %w", strings.TrimSpace(string(out)), err)
 	}
-	return strings.TrimSpace(string(out)) != "", nil
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimRight(line, " \r")
+		if line == "" {
+			continue
+		}
+		if wt.IsManagedSubagentGateStatus(worktreePath, line) {
+			continue
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 func normalizeDevinCloudRepository(repository string) string {
