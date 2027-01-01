@@ -55,7 +55,7 @@ func (s *Server) handleSetModelAssignment(w http.ResponseWriter, r *http.Request
 		assignment := config.ModelAssignment{
 			Role:           role,
 			Model:          strings.TrimSpace(req.Model),
-			FallbackModels: append([]string(nil), req.Fallbacks...),
+			FallbackModels: append([]string{}, req.Fallbacks...),
 			Disabled:       req.Disabled,
 			UseDefaults:    req.UseDefaults,
 			MaxSubagents:   req.MaxSubagents,

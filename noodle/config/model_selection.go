@@ -382,7 +382,9 @@ func supportedDevinModel(model string) bool {
 }
 
 func cloneModelAssignment(assignment ModelAssignment) ModelAssignment {
-	assignment.FallbackModels = append([]string(nil), assignment.FallbackModels...)
+	if assignment.FallbackModels != nil {
+		assignment.FallbackModels = append([]string{}, assignment.FallbackModels...)
+	}
 	return assignment
 }
 
