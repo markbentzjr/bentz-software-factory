@@ -21,7 +21,7 @@ func TestDefaultModelAssignmentsUseDefaultPolicyForFiveRoles(t *testing.T) {
 	if len(assignments.Agents) != 4 {
 		t.Fatalf("agent assignments = %d, want 4", len(assignments.Agents))
 	}
-	for i, role := range AgentModelRoles {
+	for i, role := range AgentModelRoles[:4] {
 		if assignments.Agents[i].Role != role || assignments.Agents[i].Model != "swe-2-1-medium" {
 			t.Fatalf("agent assignment %d = %+v, want role %q with the default model", i, assignments.Agents[i], role)
 		}
@@ -82,6 +82,125 @@ func TestModelAssignmentsPersistAcrossRestart(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(runtimeDir, modelAssignmentsFilename)); err != nil {
 		t.Fatalf("settings file missing: %v", err)
+	}
+}
+
+func TestAddAgentClaimsFirstFreeRoleAndCapsAtTen(t *testing.T) {
+	defaults := ModelPolicy{Provider: "devin", Model: "swe-2-1-medium"}
+	assignments := DefaultModelAssignments(defaults)
+
+	updated, err := assignments.RemoveAgent(ModelRoleAI2)
+	if err != nil {
+		t.Fatalf("RemoveAgent: %v", err)
+	}
+	updated, role, err := updated.AddAgent()
+	if err != nil {
+		t.Fatalf("AddAgent: %v", err)
+	}
+	if role != ModelRoleAI2 {
+		t.Fatalf("AddAgent claimed %q, want the freed ai-2", role)
+	}
+	if len(updated.Agents) != 4 {
+		t.Fatalf("agents = %d after remove+add, want 4", len(updated.Agents))
+	}
+
+	for i := 0; i < 6; i++ {
+		if updated, _, err = updated.AddAgent(); err != nil {
+			t.Fatalf("AddAgent %d: %v", i, err)
+		}
+	}
+	if len(updated.Agents) != MaxAgentCount {
+		t.Fatalf("agents = %d, want %d", len(updated.Agents), MaxAgentCount)
+	}
+	if _, _, err := updated.AddAgent(); err == nil {
+		t.Fatal("AddAgent accepted an eleventh profile")
+	}
+}
+
+func TestRemoveAgentGuardsSchedulerAndUnknownRoles(t *testing.T) {
+	assignments := DefaultModelAssignments(ModelPolicy{Provider: "devin", Model: "swe-2-1-medium"})
+	if _, err := assignments.RemoveAgent(ModelRoleScheduler); err == nil {
+		t.Fatal("RemoveAgent removed the scheduler")
+	}
+	if _, err := assignments.RemoveAgent(ModelRoleAI7); err == nil {
+		t.Fatal("RemoveAgent removed an unconfigured role")
+	}
+}
+
+func TestUseDefaultsResolvesRoutingDefaults(t *testing.T) {
+	defaults := ModelPolicy{
+		Provider:       "devin",
+		Model:          "swe-2-medium",
+		FallbackModels: []string{"gpt-6-luna-medium"},
+	}
+	assignment := ModelAssignment{Role: ModelRoleAI1, UseDefaults: true, MaxSubagents: 5}
+	resolved := assignment.Resolve(defaults)
+	if resolved.Model != "swe-2-medium" || len(resolved.FallbackModels) != 1 || resolved.FallbackModels[0] != "gpt-6-luna-medium" {
+		t.Fatalf("resolved assignment = %+v, want routing defaults", resolved)
+	}
+	if resolved.MaxSubagents != 5 || !resolved.UseDefaults {
+		t.Fatalf("resolved assignment = %+v, flags must survive resolution", resolved)
+	}
+}
+
+func TestValidateModelAssignmentsBoundsDynamicAgents(t *testing.T) {
+	valid := ModelAssignments{
+		Scheduler: ModelAssignment{Role: ModelRoleScheduler, Model: "swe-2-1-medium"},
+		Agents: []ModelAssignment{
+			{Role: ModelRoleAI1, UseDefaults: true, MaxSubagents: 10},
+			{Role: ModelRoleAI3, Model: "swe-2-medium", FallbackModels: []string{"swe-2-1-medium"}, Disabled: true},
+		},
+	}
+	if err := validateModelAssignments(valid); err != nil {
+		t.Fatalf("validate valid assignments: %v", err)
+	}
+
+	cases := map[string]ModelAssignments{
+		"eleven agents": {
+			Scheduler: ModelAssignment{Role: ModelRoleScheduler, Model: "swe-2-1-medium"},
+			Agents: append([]ModelAssignment{
+				{Role: ModelRoleAI1, Model: "swe-2-1-medium"},
+				{Role: ModelRoleAI2, Model: "swe-2-1-medium"},
+				{Role: ModelRoleAI3, Model: "swe-2-1-medium"},
+				{Role: ModelRoleAI4, Model: "swe-2-1-medium"},
+				{Role: ModelRoleAI5, Model: "swe-2-1-medium"},
+				{Role: ModelRoleAI6, Model: "swe-2-1-medium"},
+				{Role: ModelRoleAI7, Model: "swe-2-1-medium"},
+				{Role: ModelRoleAI8, Model: "swe-2-1-medium"},
+				{Role: ModelRoleAI9, Model: "swe-2-1-medium"},
+				{Role: ModelRoleAI10, Model: "swe-2-1-medium"},
+			}, ModelAssignment{Role: "ai-11", Model: "swe-2-1-medium"}),
+		},
+		"duplicate roles": {
+			Scheduler: ModelAssignment{Role: ModelRoleScheduler, Model: "swe-2-1-medium"},
+			Agents: []ModelAssignment{
+				{Role: ModelRoleAI1, Model: "swe-2-1-medium"},
+				{Role: ModelRoleAI1, Model: "swe-2-medium"},
+			},
+		},
+		"bad max_subagents": {
+			Scheduler: ModelAssignment{Role: ModelRoleScheduler, Model: "swe-2-1-medium"},
+			Agents:    []ModelAssignment{{Role: ModelRoleAI1, Model: "swe-2-1-medium", MaxSubagents: 11}},
+		},
+		"unknown role": {
+			Scheduler: ModelAssignment{Role: ModelRoleScheduler, Model: "swe-2-1-medium"},
+			Agents:    []ModelAssignment{{Role: "ai-11", Model: "swe-2-1-medium"}},
+		},
+	}
+	for name, assignments := range cases {
+		if err := validateModelAssignments(assignments); err == nil {
+			t.Errorf("validate accepted %s", name)
+		}
+	}
+}
+
+func TestEnabledAgentRolesSkipsDisabled(t *testing.T) {
+	assignments := DefaultModelAssignments(ModelPolicy{Provider: "devin", Model: "swe-2-1-medium"})
+	assignments.Agents[1].Disabled = true
+	assignments.Agents[3].Disabled = true
+	roles := assignments.EnabledAgentRoles()
+	if len(roles) != 2 || roles[0] != ModelRoleAI1 || roles[1] != ModelRoleAI3 {
+		t.Fatalf("enabled roles = %#v, want [ai-1 ai-3]", roles)
 	}
 }
 

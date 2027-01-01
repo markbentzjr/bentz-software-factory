@@ -112,6 +112,7 @@ func (l *Loop) spawnCook(ctx context.Context, cand dispatchCandidate, order Orde
 		DisplayName:  opts.displayName,
 		Title:        order.Title,
 		RetryCount:   opts.attempt,
+		MaxSubagents: cand.MaxSubagents,
 	}
 	attemptID := dispatchAttemptID(cand.OrderID, cand.StageIndex, opts.attempt)
 	l.emitEvent(ingest.EventDispatchRequested, map[string]any{

@@ -35,7 +35,7 @@ func NewRootCmd() *cobra.Command {
 			return cmd.Help()
 		},
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			if showVersion || rootSubcommandName(cmd) == "version" {
+			if showVersion || rootSubcommandName(cmd) == "version" || rootSubcommandName(cmd) == "subagent-gate" {
 				return nil
 			}
 			dir, err := resolveProjectDir(projectDirFlag)
@@ -75,6 +75,7 @@ func NewRootCmd() *cobra.Command {
 		newWorktreeCmd(&app),
 		newEventCmd(&app),
 		newResetCmd(&app),
+		newAgentGateCmd(),
 	)
 
 	return root

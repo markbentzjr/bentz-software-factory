@@ -170,11 +170,13 @@ func (l *Loop) rateLimitRecoveryModelForRole(role, current string, now time.Time
 	return firstAvailableModel(priority, l.modelPoolCooldowns(), now)
 }
 
+// modelAssignmentForRole returns the effective assignment for a role, with
+// use_defaults profiles resolved against the routing defaults.
 func (l *Loop) modelAssignmentForRole(role string) config.ModelAssignment {
-	if assignment, ok := l.config.Routing.Assignments.ForRole(role); ok {
-		return assignment
-	}
 	policy := l.config.Routing.Defaults
+	if assignment, ok := l.config.Routing.Assignments.ForRole(role); ok {
+		return assignment.Resolve(policy)
+	}
 	return config.ModelAssignment{
 		Role:           role,
 		Model:          policy.Model,

@@ -12,8 +12,15 @@ import (
 	"github.com/poteto/noodle/mise"
 )
 
+// setModelAssignmentRequest replaces the configurable fields of one profile.
+// Fallbacks may be omitted to derive the chain from the primary model. When
+// use_defaults is set the profile inherits routing.defaults instead.
 type setModelAssignmentRequest struct {
-	Model string `json:"model"`
+	Model        string   `json:"model"`
+	Fallbacks    []string `json:"fallbacks"`
+	Disabled     bool     `json:"disabled"`
+	UseDefaults  bool     `json:"use_defaults"`
+	MaxSubagents int      `json:"max_subagents"`
 }
 
 type modelAssignmentStatus struct {
@@ -21,6 +28,9 @@ type modelAssignmentStatus struct {
 	Label              string     `json:"label"`
 	Model              string     `json:"model"`
 	FallbackModels     []string   `json:"fallbacks"`
+	Disabled           bool       `json:"disabled"`
+	UseDefaults        bool       `json:"use_defaults"`
+	MaxSubagents       int        `json:"max_subagents"`
 	Paused             bool       `json:"paused"`
 	PrimaryCoolingDown bool       `json:"primary_cooling_down"`
 	RetryAt            *time.Time `json:"retry_at,omitempty"`
@@ -33,8 +43,58 @@ func (s *Server) handleSetModelAssignment(w http.ResponseWriter, r *http.Request
 		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return
 	}
-
 	role := strings.ToLower(strings.TrimSpace(r.PathValue("role")))
+
+	s.mutateModelAssignments(w, func(current config.ModelAssignments) (config.ModelAssignments, error) {
+		if role == config.ModelRoleScheduler {
+			if req.Disabled || req.UseDefaults {
+				return config.ModelAssignments{}, fmt.Errorf("the scheduler role cannot be disabled or inherit defaults")
+			}
+		}
+		assignment := config.ModelAssignment{
+			Role:           role,
+			Model:          strings.TrimSpace(req.Model),
+			FallbackModels: append([]string(nil), req.Fallbacks...),
+			Disabled:       req.Disabled,
+			UseDefaults:    req.UseDefaults,
+			MaxSubagents:   req.MaxSubagents,
+		}
+		if assignment.UseDefaults {
+			assignment.Model = ""
+			assignment.FallbackModels = nil
+		} else {
+			policy, err := config.DevinRoutingPolicy(assignment.Model)
+			if err != nil {
+				return config.ModelAssignments{}, err
+			}
+			if len(assignment.FallbackModels) == 0 {
+				assignment.FallbackModels = policy.FallbackModels
+			}
+		}
+		return current.WithAssignment(assignment)
+	})
+}
+
+func (s *Server) handleAddModelAgent(w http.ResponseWriter, r *http.Request) {
+	s.mutateModelAssignments(w, func(current config.ModelAssignments) (config.ModelAssignments, error) {
+		updated, _, err := current.AddAgent()
+		return updated, err
+	})
+}
+
+func (s *Server) handleRemoveModelAgent(w http.ResponseWriter, r *http.Request) {
+	role := strings.ToLower(strings.TrimSpace(r.PathValue("role")))
+	s.mutateModelAssignments(w, func(current config.ModelAssignments) (config.ModelAssignments, error) {
+		return current.RemoveAgent(role)
+	})
+}
+
+// mutateModelAssignments applies an assignment change under the model lock:
+// persist, queue the reload control command, then swap live config.
+func (s *Server) mutateModelAssignments(
+	w http.ResponseWriter,
+	mutate func(config.ModelAssignments) (config.ModelAssignments, error),
+) {
 	s.modelChangeMu.Lock()
 	defer s.modelChangeMu.Unlock()
 
@@ -47,7 +107,7 @@ func (s *Server) handleSetModelAssignment(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	assignments, err := currentAssignments.WithModel(role, req.Model)
+	assignments, err := mutate(currentAssignments)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -61,9 +121,7 @@ func (s *Server) handleSetModelAssignment(w http.ResponseWriter, r *http.Request
 	s.modelCommandSeq++
 	cmd := loop.ControlCommand{
 		ID:     fmt.Sprintf("model-%d-%d", now.UnixNano(), s.modelCommandSeq),
-		Action: "set-model-assignment",
-		Role:   role,
-		Model:  assignmentsForRole(assignments, role).Model,
+		Action: "reload-model-assignments",
 		At:     now,
 	}
 	if err := appendControlCommand(s.runtimeDir, cmd); err != nil {
@@ -78,7 +136,7 @@ func (s *Server) handleSetModelAssignment(w http.ResponseWriter, r *http.Request
 	s.configMu.Lock()
 	s.config.Routing.Assignments = assignments
 	s.configMu.Unlock()
-	writeJSON(w, http.StatusOK, modelAssignmentStatuses(assignments, s.currentModelPools()))
+	writeJSON(w, http.StatusOK, modelAssignmentStatuses(assignments, s.config.Routing.Defaults, s.currentModelPools()))
 }
 
 func configResponse(cfg config.Config, taskTypes []string, modelPools []mise.ModelPoolStatus) map[string]any {
@@ -93,18 +151,17 @@ func configResponse(cfg config.Config, taskTypes []string, modelPools []mise.Mod
 		"fallbacks":         fallbacks,
 		"model_options":     modelOptions,
 		"model_pools":       modelPools,
-		"model_assignments": modelAssignmentStatuses(cfg.Routing.Assignments, modelPools),
+		"model_assignments": modelAssignmentStatuses(cfg.Routing.Assignments, cfg.Routing.Defaults, modelPools),
 		"mode":              cfg.Mode,
 		"task_types":        taskTypes,
 	}
 }
 
-func assignmentsForRole(assignments config.ModelAssignments, role string) config.ModelAssignment {
-	assignment, _ := assignments.ForRole(role)
-	return assignment
-}
-
-func modelAssignmentStatuses(assignments config.ModelAssignments, pools []mise.ModelPoolStatus) []modelAssignmentStatus {
+func modelAssignmentStatuses(
+	assignments config.ModelAssignments,
+	defaults config.ModelPolicy,
+	pools []mise.ModelPoolStatus,
+) []modelAssignmentStatus {
 	poolByKey := make(map[string]mise.ModelPoolStatus, len(pools))
 	for _, pool := range pools {
 		poolByKey[pool.Key] = pool
@@ -114,14 +171,18 @@ func modelAssignmentStatuses(assignments config.ModelAssignments, pools []mise.M
 	all = append(all, assignments.Scheduler)
 	all = append(all, assignments.Agents...)
 	statuses := make([]modelAssignmentStatus, 0, len(all))
-	for _, assignment := range all {
+	for _, stored := range all {
+		resolved := stored.Resolve(defaults)
 		status := modelAssignmentStatus{
-			Role:           assignment.Role,
-			Label:          modelRoleLabel(assignment.Role),
-			Model:          assignment.Model,
-			FallbackModels: append([]string(nil), assignment.FallbackModels...),
+			Role:           stored.Role,
+			Label:          modelRoleLabel(stored.Role),
+			Model:          resolved.Model,
+			FallbackModels: append([]string(nil), resolved.FallbackModels...),
+			Disabled:       stored.Disabled,
+			UseDefaults:    stored.UseDefaults,
+			MaxSubagents:   stored.MaxSubagents,
 		}
-		priority := append([]string{assignment.Model}, assignment.FallbackModels...)
+		priority := append([]string{resolved.Model}, resolved.FallbackModels...)
 		available := false
 		var earliestCooldown time.Time
 		for _, model := range priority {
@@ -137,7 +198,7 @@ func modelAssignmentStatuses(assignments config.ModelAssignments, pools []mise.M
 			}
 		}
 		status.Paused = !available && !earliestCooldown.IsZero()
-		status.PrimaryCoolingDown = poolByKey[config.DevinModelPoolFor(assignment.Model)].CoolingDown
+		status.PrimaryCoolingDown = poolByKey[config.DevinModelPoolFor(resolved.Model)].CoolingDown
 		if status.Paused {
 			status.RetryAt = &earliestCooldown
 		}
@@ -147,20 +208,13 @@ func modelAssignmentStatuses(assignments config.ModelAssignments, pools []mise.M
 }
 
 func modelRoleLabel(role string) string {
-	switch role {
-	case config.ModelRoleScheduler:
+	if role == config.ModelRoleScheduler {
 		return "Scheduler"
-	case config.ModelRoleAI1:
-		return "AI 1"
-	case config.ModelRoleAI2:
-		return "AI 2"
-	case config.ModelRoleAI3:
-		return "AI 3"
-	case config.ModelRoleAI4:
-		return "AI 4"
-	default:
-		return role
 	}
+	if strings.HasPrefix(role, "ai-") {
+		return "AI " + strings.TrimPrefix(role, "ai-")
+	}
+	return role
 }
 
 func (s *Server) currentModelPools() []mise.ModelPoolStatus {

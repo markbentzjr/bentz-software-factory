@@ -10,6 +10,13 @@ import (
 	"github.com/poteto/noodle/mise"
 )
 
+func testPools(sweCap, gptCap int) []config.ModelPoolDefinition {
+	return []config.ModelPoolDefinition{
+		{Key: "swe", Label: "SWE", Models: []string{"swe-2-1-medium", "swe-2-medium"}, MaxConcurrent: sweCap},
+		{Key: "gpt", Label: "GPT-6 Luna", Models: []string{"gpt-6-luna-medium"}, MaxConcurrent: gptCap},
+	}
+}
+
 func TestFilterModelPoolCandidatesCapsSWEAndGPTIndependently(t *testing.T) {
 	now := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
 	candidates := []dispatchCandidate{
@@ -22,7 +29,7 @@ func TestFilterModelPoolCandidatesCapsSWEAndGPTIndependently(t *testing.T) {
 	}
 
 	priority := []string{"swe-2-1-medium", "swe-2-medium", "gpt-6-luna-medium"}
-	got := filterModelPoolCandidates(candidates, 4, nil, nil, config.DevinModelPools(), priority, now)
+	got := filterModelPoolCandidates(candidates, 4, nil, nil, testPools(2, 2), priority, now)
 	if len(got) != 4 {
 		t.Fatalf("selected %d candidates, want 4", len(got))
 	}
@@ -63,7 +70,7 @@ func TestFilterModelPoolCandidatesRoutesUnassignedWorkToAvailableFallback(t *tes
 		2,
 		map[string]int{"swe": 2},
 		nil,
-		config.DevinModelPools(),
+		testPools(2, 2),
 		priority,
 		now,
 	)

@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/poteto/noodle/config"
 	"github.com/poteto/noodle/internal/ingest"
 	"github.com/poteto/noodle/internal/state"
 	"github.com/poteto/noodle/internal/stringx"
@@ -274,8 +275,8 @@ func (l *Loop) controlSetMaxConcurrency(value string) error {
 	if err != nil {
 		return fmt.Errorf("set-max-concurrency: invalid value %q", value)
 	}
-	if n < 1 {
-		return fmt.Errorf("max_concurrency must be at least 1")
+	if n < 1 || n > config.MaxAgentCount {
+		return fmt.Errorf("max_concurrency must be between 1 and %d", config.MaxAgentCount)
 	}
 	l.config.Concurrency.MaxConcurrency = n
 	return nil

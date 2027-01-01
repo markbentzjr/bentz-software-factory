@@ -127,8 +127,8 @@ func TestSetModelAssignmentPersistsAndQueuesControl(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(string(controlData))), &cmd); err != nil {
 		t.Fatalf("decode control command: %v", err)
 	}
-	if cmd.Action != "set-model-assignment" || cmd.Role != config.ModelRoleAI3 || cmd.Model != "gpt-6-luna-medium" {
-		t.Fatalf("control command = %s/%s/%s, want set-model-assignment/ai-3/gpt-6-luna-medium", cmd.Action, cmd.Role, cmd.Model)
+	if cmd.Action != "reload-model-assignments" {
+		t.Fatalf("control command action = %q, want reload-model-assignments", cmd.Action)
 	}
 }
 
