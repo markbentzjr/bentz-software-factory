@@ -98,9 +98,9 @@ type PromotionFailedPayload struct {
 
 // sessionIDPtr returns a pointer to the session ID, or nil if the cook has no session.
 func sessionIDPtr(cook *cookHandle) *string {
-	if cook.session == nil {
+	id := cookSessionID(cook)
+	if id == "" {
 		return nil
 	}
-	id := cook.session.ID()
 	return &id
 }

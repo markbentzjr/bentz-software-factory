@@ -34,6 +34,7 @@ func (l *Loop) buildWorktreePreservation(cook *cookHandle, failureKind string, m
 	}
 	if remoteBranch != "" {
 		record.RemoteBranch = remoteBranch
+		record.RemoteHead = l.remoteBranchHead(remoteBranch)
 	}
 
 	if worktreeName != "" && l.deps.Worktree != nil {
@@ -104,35 +105,33 @@ func (l *Loop) buildWorktreePreservation(cook *cookHandle, failureKind string, m
 	return record
 }
 
-func (l *Loop) prepareCancellationPreservation(cook *cookHandle) *worktreePreservation {
+func (l *Loop) prepareCancellationPreservation(cook *cookHandle) (*worktreePreservation, error) {
 	record := l.buildWorktreePreservation(cook, failureKindCancellation, nil)
 	if record == nil {
-		return nil
-	}
-	if record.Dirty {
-		checkpointPath, err := l.writeCancellationCheckpoint(record)
-		if err != nil {
-			l.logger.Warn("cancellation checkpoint failed; worktree remains preserved", "order", cook.orderID, "worktree", record.WorktreePath, "error", err)
-		} else {
-			record.CheckpointPath = checkpointPath
-		}
+		return nil, nil
 	}
 	cook.failureKind = failureKindCancellation
 	cook.preservation = record
-	return record
+	if record.Dirty {
+		checkpointPath, err := l.writeCancellationCheckpoint(record)
+		if err != nil {
+			return record, fmt.Errorf("preserve dirty cook worktree checkpoint: %w", err)
+		}
+		record.CheckpointPath = checkpointPath
+	}
+	return record, nil
 }
 
-func (l *Loop) persistWorktreePreservationMetadata(cook *cookHandle) {
+func (l *Loop) persistWorktreePreservationMetadata(cook *cookHandle) error {
 	if cook == nil || cook.preservation == nil {
-		return
+		return nil
 	}
 	if err := l.ensureCanonicalOrderFromOrders(cook.orderID); err != nil {
-		l.logger.Warn("ensure canonical order for worktree preservation failed", "order", cook.orderID, "error", err)
-		return
+		return fmt.Errorf("load canonical order for worktree preservation: %w", err)
 	}
 	node, ok := l.canonical.Orders[cook.orderID]
 	if !ok || cook.stageIndex < 0 || cook.stageIndex >= len(node.Stages) {
-		return
+		return fmt.Errorf("canonical stage %d for order %q is missing during worktree preservation", cook.stageIndex, cook.orderID)
 	}
 	stage := node.Stages[cook.stageIndex]
 	if stage.Extra == nil {
@@ -143,16 +142,27 @@ func (l *Loop) persistWorktreePreservationMetadata(cook *cookHandle) {
 	node.UpdatedAt = timeNowUTC(l.deps.Now)
 	l.canonical.Orders[cook.orderID] = node
 	if err := l.persistCanonicalCheckpoint(); err != nil {
-		l.logger.Warn("persist worktree preservation checkpoint failed", "order", cook.orderID, "error", err)
-		return
+		return fmt.Errorf("persist worktree preservation checkpoint: %w", err)
 	}
 	if err := l.writeProjectionState(); err != nil {
-		l.logger.Warn("persist worktree preservation projection failed", "order", cook.orderID, "error", err)
-		return
+		return fmt.Errorf("persist worktree preservation projection: %w", err)
 	}
 	if err := l.loadOrdersState(); err != nil {
-		l.logger.Warn("reload orders after worktree preservation failed", "order", cook.orderID, "error", err)
+		return fmt.Errorf("reload orders after worktree preservation: %w", err)
 	}
+	return nil
+}
+
+func (l *Loop) remoteBranchHead(branch string) string {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return ""
+	}
+	head, err := runGitForCheckpoint(l.projectDir, "rev-parse", "--verify", "refs/remotes/origin/"+branch)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(head))
 }
 
 func (l *Loop) writeCancellationCheckpoint(record *worktreePreservation) (string, error) {

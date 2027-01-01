@@ -522,6 +522,7 @@ func TestMergeDirtyRootGuardPreservesBranch(t *testing.T) {
 	branchHead := gitOutputIn(t, dir, "rev-parse", "dirty-root")
 
 	writeFile(t, filepath.Join(dir, "README.md"), "uncommitted root change\n")
+	writeFile(t, filepath.Join(dir, "root-untracked.txt"), "untracked root file\n")
 
 	err := app.Merge("dirty-root")
 	if err == nil {
@@ -556,6 +557,16 @@ func TestMergeDirtyRootGuardPreservesBranch(t *testing.T) {
 	}
 	if got := gitOutputIn(t, dir, "rev-parse", "dirty-root"); got != branchHead {
 		t.Fatalf("branch head changed/lost: got %q, want %q", got, branchHead)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "README.md")); err != nil {
+		t.Fatalf("read dirty tracked root file: %v", err)
+	} else if string(got) != "uncommitted root change\n" {
+		t.Fatalf("dirty tracked root file changed after refusal: %q", got)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "root-untracked.txt")); err != nil {
+		t.Fatalf("read untracked root file: %v", err)
+	} else if string(got) != "untracked root file\n" {
+		t.Fatalf("untracked root file changed after refusal: %q", got)
 	}
 }
 
@@ -624,8 +635,8 @@ func TestMergeCommandFailurePreservesBranchAndDiagnostics(t *testing.T) {
 }
 
 func TestCommandErrorRedactsCredentialsAndSecrets(t *testing.T) {
-	output := redactCommandOutput("fatal: https://user:pass@example.invalid/repo\nAuthorization: Bearer secret-token\ntoken=api-secret\nUnable to access")
-	for _, leaked := range []string{"user:pass", "secret-token", "api-secret"} {
+	output := redactCommandOutput("fatal: https://user:pass@example.invalid/repo\nAuthorization: Bearer secret-token\ntoken=api-secret\naccess_token=access-secret\ngithub_token=github-secret\nclient_secret=client-secret\nUnable to access")
+	for _, leaked := range []string{"user:pass", "secret-token", "api-secret", "access-secret", "github-secret", "client-secret"} {
 		if strings.Contains(output, leaked) {
 			t.Fatalf("command output leaked %q: %q", leaked, output)
 		}
@@ -795,6 +806,49 @@ func TestMergeDirtyWorktreeRebaseConflictPreservesClassification(t *testing.T) {
 	}
 	if got := gitOutputIn(t, wtPath, "status", "--porcelain"); !strings.Contains(got, "noise.txt") {
 		t.Fatalf("uncommitted dirty-worktree content not restored after conflict classification: %q", got)
+	}
+}
+
+func TestMergeStashPopConflictStopsBeforeRootMerge(t *testing.T) {
+	t.Parallel()
+	skipWorktreeIntegrationShort(t)
+
+	dir := setupTestRepo(t)
+	app := &App{Root: dir, Quiet: true}
+	if err := app.Create("stash-pop-conflict"); err != nil {
+		t.Fatalf("Create failed: %v", err)
+	}
+	wtPath := WorktreePath(dir, "stash-pop-conflict")
+
+	writeFile(t, filepath.Join(wtPath, "cook-commit.txt"), "committed cook work\n")
+	runGitIn(t, wtPath, "add", "cook-commit.txt")
+	runGitIn(t, wtPath, "commit", "-m", "commit disjoint cook work")
+	writeFile(t, filepath.Join(wtPath, "README.md"), "uncommitted cook edit\n")
+	writeFile(t, filepath.Join(dir, "README.md"), "root update\n")
+	runGitIn(t, dir, "add", "README.md")
+	runGitIn(t, dir, "commit", "-m", "update root README")
+
+	err := app.Merge("stash-pop-conflict")
+	if err == nil {
+		t.Fatal("merge succeeded despite a conflicting stash restoration")
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "stash") {
+		t.Fatalf("error does not identify failed stash restoration: %v", err)
+	}
+	if !fileExists(wtPath) {
+		t.Fatal("stash-pop conflict removed the cook worktree")
+	}
+	if fileExists(filepath.Join(dir, "cook-commit.txt")) {
+		t.Fatal("root merge ran after stash restoration failed")
+	}
+	if got := gitOutputIn(t, wtPath, "status", "--porcelain"); !strings.Contains(got, "README.md") {
+		t.Fatalf("conflicted cook worktree state was not retained: %q", got)
+	}
+	if got := gitOutputIn(t, wtPath, "show", "HEAD:cook-commit.txt"); got != "committed cook work" {
+		t.Fatalf("rebased cook commit was lost: %q", got)
+	}
+	if got := gitOutputIn(t, wtPath, "stash", "list"); !strings.Contains(got, "stash@{0}") {
+		t.Fatalf("stash checkpoint missing after conflict: %q", got)
 	}
 }
 

@@ -163,8 +163,8 @@ func (a *App) gitRunWithDetails(args ...string) error {
 	return nil
 }
 
-// assertRootClean returns an error if the root checkout has uncommitted changes
-// (staged or unstaged). This prevents merges from incorporating unintended state.
+// assertRootClean refuses merges with pre-existing tracked root changes. It
+// deliberately ignores untracked files, which are outside this guard's scope.
 func (a *App) assertRootClean() error {
 	status, err := a.gitOutput("status", "--porcelain", "--untracked-files=no")
 	if err != nil {

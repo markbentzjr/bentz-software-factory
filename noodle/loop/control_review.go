@@ -107,7 +107,9 @@ func (l *Loop) controlReject(orderID string) error {
 		cookIdentity: pending.cookIdentity,
 		session:      &adoptedSession{id: pending.sessionID, status: "completed"},
 	}
-	l.recordStageFailure(cook, "rejected by user", OrderFailureClassOrderTerminal, &mistake)
+	if err := l.recordStageFailure(cook, "rejected by user", OrderFailureClassOrderTerminal, &mistake); err != nil {
+		return err
+	}
 	l.classifyCookMistake(
 		"control.review_reject",
 		OrderFailureClassOrderTerminal,
@@ -161,7 +163,9 @@ func (l *Loop) controlRequestChanges(orderID, feedback string) error {
 		worktreeName: pending.worktreeName,
 		session:      &adoptedSession{id: pending.sessionID, status: "completed"},
 	}
-	l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, &mistake)
+	if err := l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, &mistake); err != nil {
+		return err
+	}
 	l.classifyCookMistake(
 		"control.request_changes",
 		OrderFailureClassStageTerminal,

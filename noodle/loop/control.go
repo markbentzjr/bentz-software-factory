@@ -355,10 +355,11 @@ func (l *Loop) controlStopKill(cook *cookHandle) error {
 		Status:      StageResultCancelled,
 		CompletedAt: l.deps.Now(),
 	})
-	l.prepareCancellationPreservation(cook)
-	l.persistWorktreePreservationMetadata(cook)
 	delete(l.cooks.activeCooksByOrder, cook.orderID)
-	return nil
+	if _, err := l.prepareCancellationPreservation(cook); err != nil {
+		return err
+	}
+	return l.persistWorktreePreservationMetadata(cook)
 }
 
 func (l *Loop) writeLastAppliedSeq() error {

@@ -219,7 +219,10 @@ func TestCancellationCheckpointCapturesUncommittedWork(t *testing.T) {
 		worktreePath: wtPath,
 	}
 
-	preservation := l.prepareCancellationPreservation(cook)
+	preservation, err := l.prepareCancellationPreservation(cook)
+	if err != nil {
+		t.Fatalf("prepare cancellation preservation: %v", err)
+	}
 	if preservation == nil {
 		t.Fatal("cancellation preservation metadata missing")
 	}
@@ -265,11 +268,22 @@ func TestRestartStaleRunningStagePreservesInterruptedCookWork(t *testing.T) {
 	runGitInRepo(t, wtPath, "add", "committed.txt")
 	runGitInRepo(t, wtPath, "commit", "-m", "partial cook commit")
 	head := strings.TrimSpace(gitOutputForLoopTest(t, projectDir, "rev-parse", worktreeName))
+	remoteDir := filepath.Join(t.TempDir(), "remote.git")
+	runGitInRepo(t, projectDir, "init", "--bare", remoteDir)
+	runGitInRepo(t, projectDir, "remote", "add", "origin", remoteDir)
+	runGitInRepo(t, projectDir, "push", "origin", "HEAD:refs/heads/noodle/remote-cook")
+	runGitInRepo(t, projectDir, "fetch", "origin")
+	remoteHead := strings.TrimSpace(gitOutputForLoopTest(t, projectDir, "rev-parse", "refs/remotes/origin/noodle/remote-cook"))
 	writeFileForLoopTest(t, filepath.Join(wtPath, "README.md"), "interrupted uncommitted edit\n")
 
 	runtimeDir := filepath.Join(projectDir, ".noodle")
-	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+	sessionID := "interrupted-session"
+	sessionDir := filepath.Join(runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
 		t.Fatalf("mkdir runtime: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionDir, "spawn.json"), []byte(`{"sync":{"type":"branch","branch":"noodle/remote-cook"}}`), 0o644); err != nil {
+		t.Fatalf("write spawn metadata: %v", err)
 	}
 	ordersPath := filepath.Join(runtimeDir, "orders.json")
 	if err := writeOrdersAtomic(ordersPath, OrdersFile{Orders: []Order{{
@@ -302,7 +316,7 @@ func TestRestartStaleRunningStagePreservesInterruptedCookWork(t *testing.T) {
 					Status:     state.StageRunning,
 					Attempts: []state.AttemptNode{{
 						AttemptID:    "order-1-0-0",
-						SessionID:    "interrupted-session",
+						SessionID:    sessionID,
 						Status:       state.AttemptRunning,
 						WorktreeName: worktreeName,
 					}},
@@ -327,7 +341,8 @@ func TestRestartStaleRunningStagePreservesInterruptedCookWork(t *testing.T) {
 	if err := json.Unmarshal(stage.Extra[worktreePreservationExtraKey], &preservation); err != nil {
 		t.Fatalf("decode restart preservation metadata: %v", err)
 	}
-	if preservation.Branch != worktreeName || preservation.WorktreePath != wtPath || preservation.Head != head {
+	if preservation.Branch != worktreeName || preservation.RemoteBranch != "noodle/remote-cook" ||
+		preservation.RemoteHead != remoteHead || preservation.WorktreePath != wtPath || preservation.Head != head {
 		t.Fatalf("incomplete restart preservation metadata: %#v", preservation)
 	}
 	if preservation.CheckpointPath == "" {
@@ -435,6 +450,94 @@ func TestPreservedWorktreeRetrySkipsResetAndPromptsReuse(t *testing.T) {
 	prompt := rt.calls[0].Prompt
 	if !strings.Contains(prompt, "Preserved recovery state") || !strings.Contains(prompt, worktreeName) {
 		t.Fatalf("retry prompt missing preserved-worktree reuse context: %q", prompt)
+	}
+}
+
+func TestRetryWithoutPreservationMetadataParksDirtyWorktree(t *testing.T) {
+	projectDir := t.TempDir()
+	worktreeName := "order-1-0-execute"
+	wtPath := createLinkedWorktreeForTest(t, projectDir, worktreeName)
+	writeFileForLoopTest(t, filepath.Join(wtPath, "README.md"), "dirty tracked edit\n")
+	writeFileForLoopTest(t, filepath.Join(wtPath, "partial.txt"), "dirty untracked edit\n")
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatalf("mkdir runtime: %v", err)
+	}
+	ordersPath := writeTestOrders(t, runtimeDir, OrdersFile{
+		Orders: []Order{testOrder("order-1", "execute", "execute", "claude", "claude-opus-4-6")},
+	})
+
+	rt := newMockRuntime()
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes:   map[string]loopruntime.Runtime{"process": rt},
+		Worktree:   &worktree.App{Root: projectDir, Quiet: true},
+		Adapter:    &fakeAdapterRunner{},
+		Mise:       &fakeMise{},
+		Monitor:    fakeMonitor{},
+		Registry:   testLoopRegistry(),
+		Now:        time.Now,
+		OrdersFile: ordersPath,
+	})
+	stage := testOrder("order-1", "execute", "execute", "claude", "claude-opus-4-6").Stages[0]
+	cand := dispatchCandidate{OrderID: "order-1", StageIndex: 0, Stage: stage}
+	if err := l.spawnCook(context.Background(), cand, Order{ID: "order-1", Stages: []Stage{stage}}, spawnOptions{attempt: 1}); err != nil {
+		t.Fatalf("spawnCook: %v", err)
+	}
+
+	readme, err := os.ReadFile(filepath.Join(wtPath, "README.md"))
+	if err != nil {
+		t.Fatalf("read dirty README: %v", err)
+	}
+	if string(readme) != "dirty tracked edit\n" {
+		t.Fatalf("dirty tracked worktree was reset: %q", readme)
+	}
+	partial, err := os.ReadFile(filepath.Join(wtPath, "partial.txt"))
+	if err != nil {
+		t.Fatalf("read dirty untracked file: %v", err)
+	}
+	if string(partial) != "dirty untracked edit\n" {
+		t.Fatalf("dirty untracked worktree file changed: %q", partial)
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	if len(rt.calls) != 0 {
+		t.Fatalf("dispatched retry against dirty worktree with no recovery record: %d call(s)", len(rt.calls))
+	}
+}
+
+func TestWorktreePreservationMetadataWriteFailureReturnsError(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(filepath.Join(runtimeDir, "state.snapshot.json"), 0o755); err != nil {
+		t.Fatalf("block canonical snapshot path: %v", err)
+	}
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes: map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree: &fakeWorktree{},
+		Adapter:  &fakeAdapterRunner{},
+		Mise:     &fakeMise{},
+		Monitor:  fakeMonitor{},
+		Registry: testLoopRegistry(),
+		Now:      time.Now,
+	})
+	l.canonicalLoaded = true
+	l.canonical.Orders = map[string]state.OrderNode{
+		"order-1": {
+			OrderID: "order-1",
+			Stages:  []state.StageNode{{StageIndex: 0, TaskKey: "execute"}},
+		},
+	}
+	cook := &cookHandle{
+		cookIdentity: cookIdentity{orderID: "order-1", stageIndex: 0},
+		preservation: &worktreePreservation{
+			OrderID:    "order-1",
+			StageIndex: 0,
+			Branch:     "order-1-0-execute",
+			Dirty:      true,
+		},
+	}
+	if err := l.persistWorktreePreservationMetadata(cook); err == nil {
+		t.Fatal("preservation metadata write failure was ignored")
 	}
 }
 

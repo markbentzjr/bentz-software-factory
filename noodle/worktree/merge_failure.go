@@ -65,7 +65,7 @@ func (e *CommandError) Unwrap() error {
 
 var (
 	urlCredentialPattern = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/@\s]+)@`)
-	secretValuePattern   = regexp.MustCompile(`(?i)\b(authorization|api[-_]?key|token|secret|password)\b(\s*[:=]\s*)[^\r\n]*`)
+	secretValuePattern   = regexp.MustCompile(`(?i)(authorization|api[-_]?key|(?:access|refresh|github)[_-]?token|client[_-]?secret|token|secret|password)(\s*[:=]\s*)[^\r\n]*`)
 )
 
 func redactCommandOutput(output string) string {

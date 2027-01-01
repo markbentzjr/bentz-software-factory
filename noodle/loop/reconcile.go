@@ -251,10 +251,15 @@ func (l *Loop) reconcileStaleDispatchStages() error {
 							Runtime: stage.Runtime,
 						},
 					},
+					sessionID:    latestSessionID(stage),
 					worktreeName: worktreeName,
 					worktreePath: l.worktreePath(worktreeName),
 				}
-				if preservation := l.prepareCancellationPreservation(cook); preservation != nil {
+				preservation, err := l.prepareCancellationPreservation(cook)
+				if err != nil {
+					return fmt.Errorf("preserve stale dispatch work for order %q stage %d: %w", orderID, i, err)
+				}
+				if preservation != nil {
 					if stage.Extra == nil {
 						stage.Extra = make(map[string]json.RawMessage)
 					}
@@ -597,7 +602,9 @@ func (l *Loop) failMergingStage(orderID string, stageIdx int, reason string) err
 	if err := l.mirrorLegacyOrderFromCanonical(orderID); err != nil {
 		return err
 	}
-	l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil)
+	if err := l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil); err != nil {
+		return err
+	}
 	l.classifyOrderHard(
 		"reconcile.merging_stage_terminal",
 		OrderFailureClassStageTerminal,

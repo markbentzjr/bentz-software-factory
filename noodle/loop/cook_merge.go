@@ -17,7 +17,7 @@ import (
 
 // mergeCookWorktree merges the cook's worktree to main.
 func (l *Loop) mergeCookWorktree(ctx context.Context, cook *cookHandle) error {
-	syncResult, hasSyncResult, err := l.readSessionSyncResult(cook.session.ID())
+	syncResult, hasSyncResult, err := l.readSessionSyncResult(cookSessionID(cook))
 	if err != nil {
 		return err
 	}
@@ -49,15 +49,21 @@ func (l *Loop) mergeCookWorktree(ctx context.Context, cook *cookHandle) error {
 // remote branch push. Returns the mode ("local" or "remote") and the branch
 // name (empty for local merges).
 func (l *Loop) resolveMergeMode(cook *cookHandle) (mode string, branch string) {
-	sessionID := ""
-	if cook != nil && cook.session != nil {
-		sessionID = cook.session.ID()
-	}
-	syncResult, hasSyncResult, _ := l.readSessionSyncResult(sessionID)
+	syncResult, hasSyncResult, _ := l.readSessionSyncResult(cookSessionID(cook))
 	if hasSyncResult && syncResult.Type == loopruntime.SyncResultTypeBranch && strings.TrimSpace(syncResult.Branch) != "" {
 		return "remote", strings.TrimSpace(syncResult.Branch)
 	}
 	return "local", ""
+}
+
+func cookSessionID(cook *cookHandle) string {
+	if cook == nil {
+		return ""
+	}
+	if cook.session != nil {
+		return strings.TrimSpace(cook.session.ID())
+	}
+	return strings.TrimSpace(cook.sessionID)
 }
 
 func (l *Loop) mergeLifecyclePayload(cook *cookHandle, mergeable bool) map[string]any {
@@ -84,11 +90,7 @@ func (l *Loop) worktreeHasChanges(cook *cookHandle) (bool, error) {
 	}
 
 	// Path 1: runtime sync metadata (remote branch push).
-	sessionID := ""
-	if cook.session != nil {
-		sessionID = cook.session.ID()
-	}
-	syncResult, hasSyncResult, err := l.readSessionSyncResult(sessionID)
+	syncResult, hasSyncResult, err := l.readSessionSyncResult(cookSessionID(cook))
 	if err != nil {
 		return false, err
 	}
@@ -154,7 +156,9 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 		if err := l.ensureCanonicalOrderFromOrders(cook.orderID); err != nil {
 			return err
 		}
-		l.persistStageFailureMetadata(cook, reason)
+		if err := l.writeStageFailureMetadata(cook, reason); err != nil {
+			return fmt.Errorf("persist merge preservation metadata before review: %w", err)
+		}
 		l.forwardToScheduler(cook, "merge_conflict", reason, nil)
 		_ = l.events.Emit(LoopEventMergeConflict, MergeConflictPayload{
 			OrderID:      cook.orderID,
@@ -192,6 +196,9 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 	if err := l.ensureCanonicalOrderFromOrders(cook.orderID); err != nil {
 		return err
 	}
+	if err := l.writeStageFailureMetadata(cook, reason); err != nil {
+		return fmt.Errorf("persist merge preservation metadata before scheduler recovery: %w", err)
+	}
 	if err := l.emitEventChecked(ingest.EventStageFailed, map[string]any{
 		"order_id":      cook.orderID,
 		"stage_index":   cook.stageIndex,
@@ -208,7 +215,9 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 	if err := l.syncPendingReviewProjection(); err != nil {
 		return err
 	}
-	l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil)
+	if err := l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil); err != nil {
+		return err
+	}
 	if err := l.queueSchedulerAfterMergeFailure(cook, reason, schedulerHint); err != nil {
 		return err
 	}

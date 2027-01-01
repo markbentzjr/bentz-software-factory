@@ -112,6 +112,7 @@ type cookHandle struct {
 	cookIdentity
 	orderStatus       orderx.OrderStatus
 	session           loopruntime.SessionHandle
+	sessionID         string
 	worktreeName      string
 	worktreePath      string
 	attempt           int

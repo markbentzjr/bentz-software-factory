@@ -54,13 +54,16 @@ func (a *App) Merge(name string, opts ...MergeOpts) error {
 	a.info(fmt.Sprintf("%d commit(s) to merge", commits))
 
 	stashed := false
-	unstaged := a.git("-C", wtPath, "diff", "--quiet").Run() != nil
-	staged := a.git("-C", wtPath, "diff", "--cached", "--quiet").Run() != nil
-	if unstaged || staged {
+	status, statusErr := a.gitOutput("-C", wtPath, "status", "--porcelain", "--untracked-files=all")
+	if statusErr != nil {
+		return a.mergeFailure(name, "local", mergeBranch, wtPath, fmt.Errorf("inspect worktree before rebase: %w", statusErr))
+	}
+	if strings.TrimSpace(status) != "" {
 		a.info("Stashing worktree changes before rebase...")
-		if a.git("-C", wtPath, "stash", "--include-untracked", "--quiet").Run() == nil {
-			stashed = true
+		if err := a.gitRunWithDetails("-C", wtPath, "stash", "--include-untracked", "--quiet"); err != nil {
+			return a.mergeFailure(name, "local", mergeBranch, wtPath, fmt.Errorf("stash worktree changes before rebase: %w", err))
 		}
+		stashed = true
 	}
 
 	a.info(fmt.Sprintf("Rebasing %s onto %s...", name, base))
@@ -68,7 +71,9 @@ func (a *App) Merge(name string, opts ...MergeOpts) error {
 		rebaseHadConflicts := a.hasMergeConflicts(wtPath)
 		if stashed {
 			_ = a.git("-C", wtPath, "rebase", "--abort").Run()
-			_ = a.git("-C", wtPath, "stash", "pop", "--quiet").Run()
+			if restoreErr := a.gitRunWithDetails("-C", wtPath, "stash", "pop", "--quiet"); restoreErr != nil {
+				err = fmt.Errorf("rebase failed and restoring stashed worktree changes also failed: %w", restoreErr)
+			}
 		}
 		if rebaseHadConflicts {
 			return a.mergeFailure(name, "local", mergeBranch, wtPath, &MergeConflictError{Branch: mergeBranch, Err: err})
@@ -77,7 +82,9 @@ func (a *App) Merge(name string, opts ...MergeOpts) error {
 	}
 
 	if stashed {
-		_ = a.git("-C", wtPath, "stash", "pop", "--quiet").Run()
+		if err := a.gitRunWithDetails("-C", wtPath, "stash", "pop", "--quiet"); err != nil {
+			return a.mergeFailure(name, "local", mergeBranch, wtPath, fmt.Errorf("restore stashed worktree changes after rebase: %w", err))
+		}
 	}
 
 	a.info(fmt.Sprintf("Merging %s into %s...", mergeBranch, base))

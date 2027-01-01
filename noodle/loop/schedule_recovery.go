@@ -2,6 +2,7 @@ package loop
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -272,10 +273,11 @@ func setStageExtraValue(stage *Stage, key string, value any) {
 	stage.Extra[key] = data
 }
 
-func (l *Loop) persistStageFailureMetadata(cook *cookHandle, reason string) {
-	if err := l.writeStageFailureMetadata(cook, reason); err != nil && l.logger != nil {
-		l.logger.Warn("persist stage failure metadata failed", "order", cook.orderID, "stage", cook.stageIndex, "error", err)
+func (l *Loop) persistStageFailureMetadata(cook *cookHandle, reason string) error {
+	if err := l.writeStageFailureMetadata(cook, reason); err != nil {
+		return fmt.Errorf("persist stage failure metadata: %w", err)
 	}
+	return nil
 }
 
 func (l *Loop) writeStageFailureMetadata(cook *cookHandle, reason string) error {
@@ -288,7 +290,7 @@ func (l *Loop) writeStageFailureMetadata(cook *cookHandle, reason string) error 
 	}
 	node, ok := l.canonical.Orders[orderID]
 	if !ok || cook.stageIndex >= len(node.Stages) {
-		return nil
+		return fmt.Errorf("canonical stage %d for order %q is missing during failure metadata persistence", cook.stageIndex, orderID)
 	}
 
 	now := timeNowUTC(l.deps.Now)

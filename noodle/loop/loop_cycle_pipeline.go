@@ -134,9 +134,13 @@ func (l *Loop) cancelSupersededCook(orderID string, cook *cookHandle, resume boo
 		Status:      StageResultCancelled,
 		CompletedAt: l.deps.Now(),
 	})
-	l.prepareCancellationPreservation(cook)
-	l.persistWorktreePreservationMetadata(cook)
 	delete(l.cooks.activeCooksByOrder, orderID)
+	if _, err := l.prepareCancellationPreservation(cook); err != nil {
+		return err
+	}
+	if err := l.persistWorktreePreservationMetadata(cook); err != nil {
+		return err
+	}
 	if resume {
 		if err := l.ensureOrderStageStatus(orderID, cook.stageIndex, StageStatusPending); err != nil {
 			return err
