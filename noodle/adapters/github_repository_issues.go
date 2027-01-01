@@ -170,7 +170,12 @@ func githubRepositoryBacklogItems(
 		if githubrepo.IsProjectRepositoryExcluded(settings, repository) {
 			continue
 		}
-		if issueID, err := projectItemRepositoryIssueID(item); err == nil {
+		if strings.EqualFold(strings.TrimSpace(item.Content.Type), "Issue") {
+			issueID, err := projectItemRepositoryIssueID(item)
+			if err != nil {
+				warnings = append(warnings, fmt.Errorf("skip project item %s because its issue reference is invalid: %w", item.ID, err))
+				continue
+			}
 			if _, done := completed[issueID]; done {
 				continue
 			}

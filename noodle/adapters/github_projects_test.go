@@ -258,6 +258,36 @@ func TestSyncKeepsOpenUpstreamProjectIssueActionable(t *testing.T) {
 	assertJSONValue(t, items[0], "factory_stage", "Ready")
 }
 
+func TestSyncFailsClosedForInvalidProjectIssueReferences(t *testing.T) {
+	tests := []struct {
+		name     string
+		itemList string
+	}{
+		{
+			name:     "missing repository",
+			itemList: `{"items":[{"id":"PVTI_missing_repo","title":"Missing repository","content":{"number":11,"title":"Missing repository","type":"Issue","url":"https://github.com/unknown/unknown/issues/11"}}]}`,
+		},
+		{
+			name:     "invalid issue number",
+			itemList: `{"items":[{"id":"PVTI_invalid_number","title":"Invalid issue number","repository":"markbentzjr/project-dashboard","content":{"number":0,"repository":"markbentzjr/project-dashboard","title":"Invalid issue number","type":"Issue","url":"https://github.com/markbentzjr/project-dashboard/issues/0"}}]}`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cli := &fakeGitHubCLI{itemList: tc.itemList}
+			var out bytes.Buffer
+			err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubProjectSyncCache{})
+			if err != nil {
+				t.Fatalf("sync: %v", err)
+			}
+			if items := decodeBacklogOutput(t, out.String()); len(items) != 0 {
+				t.Fatalf("invalid project issue reference remained actionable: %#v", items)
+			}
+		})
+	}
+}
+
 func TestSyncKeepsHealthyProjectRepositoryWhenIssueStateLookupFails(t *testing.T) {
 	cli := &fakeGitHubCLI{
 		itemList:            githubProjectItemsWithRepositoriesFixture,
