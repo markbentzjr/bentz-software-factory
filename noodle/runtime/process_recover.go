@@ -45,14 +45,27 @@ func (p *processRuntime) Recover(_ context.Context) ([]RecoveredSession, error) 
 		sessionID := entry.Name()
 		sessionDir := filepath.Join(sessionsDir, sessionID)
 
-		pid, err := procx.ReadPIDFile(filepath.Join(sessionDir, "process.json"))
-		if err != nil {
+		pid, pidErr := procx.ReadPIDFile(filepath.Join(sessionDir, "process.json"))
+		metaPath := filepath.Join(sessionDir, "meta.json")
+		data, metaErr := os.ReadFile(metaPath)
+		if os.IsNotExist(pidErr) {
+			if metaErr == nil && strings.Contains(string(data), `"status":"running"`) {
+				if err := markSessionExited(metaPath, data); err != nil {
+					return nil, fmt.Errorf("mark session %s exited: %w", sessionID, err)
+				}
+			}
 			continue
 		}
-
-		metaPath := filepath.Join(sessionDir, "meta.json")
-		data, err := os.ReadFile(metaPath)
-		if err != nil {
+		if pidErr != nil {
+			continue
+		}
+		if os.IsNotExist(metaErr) {
+			if err := procx.ForceKillProcessTree(pid); err != nil {
+				return nil, fmt.Errorf("stop process tree for session %s without metadata: %w", sessionID, err)
+			}
+			continue
+		}
+		if metaErr != nil {
 			continue
 		}
 		if !strings.Contains(string(data), `"status":"running"`) {
@@ -63,8 +76,9 @@ func (p *processRuntime) Recover(_ context.Context) ([]RecoveredSession, error) 
 			if err := procx.ForceKillProcessTree(pid); err != nil {
 				return nil, fmt.Errorf("stop orphaned process tree for session %s: %w", sessionID, err)
 			}
-			updated := strings.Replace(string(data), `"status":"running"`, `"status":"exited"`, 1)
-			_ = os.WriteFile(metaPath, []byte(updated), 0o644)
+			if err := markSessionExited(metaPath, data); err != nil {
+				return nil, fmt.Errorf("mark session %s exited: %w", sessionID, err)
+			}
 			continue
 		}
 
@@ -78,6 +92,14 @@ func (p *processRuntime) Recover(_ context.Context) ([]RecoveredSession, error) 
 	}
 
 	return recovered, nil
+}
+
+func markSessionExited(metaPath string, data []byte) error {
+	updated := strings.Replace(string(data), `"status":"running"`, `"status":"exited"`, 1)
+	if updated == string(data) {
+		return nil
+	}
+	return os.WriteFile(metaPath, []byte(updated), 0o644)
 }
 
 type recoveredSessionHandle struct {
