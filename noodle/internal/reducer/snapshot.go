@@ -13,26 +13,57 @@ import (
 // DurableSnapshot is the canonical persisted form used by the reducer loop
 // checkpoint step in the crash-consistency protocol.
 type DurableSnapshot struct {
-	State        state.State          `json:"state"`
-	EffectLedger []EffectLedgerRecord `json:"effect_ledger"`
-	GeneratedAt  time.Time            `json:"generated_at"`
+	State            state.State             `json:"state"`
+	EffectLedger     []EffectLedgerRecord    `json:"effect_ledger"`
+	AppliedMutations AppliedMutationRegistry `json:"applied_mutations"`
+	GeneratedAt      time.Time               `json:"generated_at"`
 }
 
-// BuildSnapshot materializes state + embedded effect ledger into one payload.
-func BuildSnapshot(canonical state.State, ledger *EffectLedger, generatedAt time.Time) DurableSnapshot {
+// AppliedMutation records the durable result of one canonical mutation.
+type AppliedMutation struct {
+	MutationID    string    `json:"mutation_id"`
+	MutationType  string    `json:"mutation_type"`
+	EventID       uint64    `json:"event_id"`
+	PayloadDigest string    `json:"payload_digest"`
+	Actor         string    `json:"actor,omitempty"`
+	Reason        string    `json:"reason,omitempty"`
+	AppliedAt     time.Time `json:"applied_at"`
+}
+
+// AppliedMutationRegistry is append-only evidence for applied canonical mutations.
+type AppliedMutationRegistry map[string]AppliedMutation
+
+// Clone returns a copy suitable for building the next durable snapshot.
+func (r AppliedMutationRegistry) Clone() AppliedMutationRegistry {
+	cloned := make(AppliedMutationRegistry, len(r))
+	for mutationID, mutation := range r {
+		cloned[mutationID] = mutation
+	}
+	return cloned
+}
+
+// BuildSnapshot materializes canonical state, effects, and applied mutations
+// into one atomic persistence payload.
+func BuildSnapshot(
+	canonical state.State,
+	ledger *EffectLedger,
+	generatedAt time.Time,
+	appliedMutations AppliedMutationRegistry,
+) DurableSnapshot {
 	records := []EffectLedgerRecord{}
 	if ledger != nil {
 		records = ledger.All()
 	}
 	return DurableSnapshot{
-		State:        canonical,
-		EffectLedger: records,
-		GeneratedAt:  generatedAt,
+		State:            canonical,
+		EffectLedger:     records,
+		AppliedMutations: appliedMutations.Clone(),
+		GeneratedAt:      generatedAt,
 	}
 }
 
-// WriteSnapshotAtomic atomically persists canonical state and effect ledger
-// together (temp file + rename) to keep reducer recovery deterministic.
+// WriteSnapshotAtomic atomically persists canonical state, effects, and the
+// applied-mutation registry to keep reducer recovery deterministic.
 func WriteSnapshotAtomic(path string, snapshot DurableSnapshot) error {
 	data, err := json.MarshalIndent(snapshot, "", "  ")
 	if err != nil {

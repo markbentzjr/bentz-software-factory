@@ -14,14 +14,20 @@ func (l *Loop) controlMode(value string) error {
 	value = stringx.Normalize(value)
 	switch value {
 	case string(state.RunModeAuto), string(state.RunModeSupervised), string(state.RunModeManual):
+		previousMode := l.config.Mode
 		l.config.Mode = value
 
 		// Emit V2 canonical state event for mode change.
-		l.emitEvent(ingest.EventModeChanged, map[string]any{
+		if result := l.emitEventChecked(ingest.EventModeChanged, map[string]any{
 			"mode":         value,
 			"requested_by": "control",
 			"reason":       "mode control command",
-		})
+		}); result.Err() != nil {
+			if result.Outcome != MutationApplied && result.Outcome != MutationDuplicateApplied {
+				l.config.Mode = previousMode
+			}
+			return result.Err()
+		}
 
 		return nil
 	default:
@@ -70,10 +76,12 @@ func (l *Loop) controlEnqueue(cmd ControlCommand) error {
 			"runtime":     s.Runtime,
 		}
 	}
-	l.emitEvent(ingest.EventSchedulePromoted, map[string]any{
+	if result := l.emitEventChecked(ingest.EventSchedulePromoted, map[string]any{
 		"order_id": orderID,
 		"stages":   stages,
-	})
+	}); result.Err() != nil {
+		return result.Err()
+	}
 
 	return nil
 }
@@ -198,7 +206,9 @@ func (l *Loop) controlRequeue(orderID string) error {
 		if order.ID != orderID {
 			continue
 		}
-		l.syncCanonicalOrderFromLegacy(order)
+		if err := l.syncCanonicalOrderFromLegacy(order); err != nil {
+			return err
+		}
 		if err := l.persistCanonicalCheckpoint(); err != nil {
 			return err
 		}

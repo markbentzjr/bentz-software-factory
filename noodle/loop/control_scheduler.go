@@ -49,12 +49,12 @@ func (l *Loop) controlAdvance(orderID string) error {
 		if err := l.ensureCanonicalOrderFromOrders(orderID); err != nil {
 			return err
 		}
-		if err := l.emitEventChecked(ingest.EventStageCompleted, map[string]any{
+		if result := l.emitEventChecked(ingest.EventStageCompleted, map[string]any{
 			"order_id":    orderID,
 			"stage_index": stageIdx,
 			"mergeable":   false,
-		}); err != nil {
-			return err
+		}); result.Err() != nil {
+			return result.Err()
 		}
 		return l.advanceAndPersist(context.Background(), cook)
 	}
@@ -156,7 +156,7 @@ func (l *Loop) controlParkReview(orderID, reason string) error {
 		return err
 	}
 
-	if err := l.emitEventChecked(ingest.EventStageReviewParked, map[string]any{
+	if result := l.emitEventChecked(ingest.EventStageReviewParked, map[string]any{
 		"order_id":      orderID,
 		"stage_index":   stageIdx,
 		"session_id":    sessionID,
@@ -170,8 +170,8 @@ func (l *Loop) controlParkReview(orderID, reason string) error {
 		"runtime":       stage.Runtime,
 		"skill":         stage.Skill,
 		"plan":          append([]string(nil), order.Plan...),
-	}); err != nil {
-		return err
+	}); result.Err() != nil {
+		return result.Err()
 	}
 	if err := l.mirrorLegacyOrderFromCanonical(orderID); err != nil {
 		return err

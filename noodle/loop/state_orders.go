@@ -38,7 +38,9 @@ func (l *Loop) writeOrdersState(orders OrdersFile) error {
 		return err
 	}
 	if l.canonicalLoaded {
-		l.syncCanonicalStateFromOrders(l.orders)
+		if err := l.syncCanonicalStateFromOrders(l.orders); err != nil {
+			return err
+		}
 		if err := l.persistCanonicalCheckpoint(); err != nil {
 			return err
 		}
@@ -80,8 +82,10 @@ func (l *Loop) ensureCanonicalLoadedFromBridge() error {
 	now := timeNowUTC(l.deps.Now)
 	l.canonical = synthesizeCanonicalState(l.orders, pendingReview, state.RunMode(l.config.Mode), now)
 	l.effectLedger = reducer.NewEffectLedger()
+	l.appliedMutations = reducer.AppliedMutationRegistry{}
 	l.eventCounter.Store(0)
 	l.canonicalLoaded = true
+	l.projectionDirty = true
 	return l.persistCanonicalCheckpoint()
 }
 
@@ -212,6 +216,13 @@ func (l *Loop) writeProjectionState() error {
 	if err := l.ensureCanonicalLoadedFromBridge(); err != nil {
 		return err
 	}
+	if !l.canonicalLoaded {
+		return nil
+	}
+	return l.canonicalMutationExecutor().RegenerateProjection()
+}
+
+func (l *Loop) writeProjectionStateFromCanonical() error {
 	if !l.canonicalLoaded {
 		return nil
 	}

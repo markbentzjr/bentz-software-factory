@@ -272,12 +272,12 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 			StageIndex:   cook.stageIndex,
 			WorktreeName: cook.worktreeName,
 		})
-		if err := l.emitEventChecked(ingest.EventMergeFailed, map[string]any{
+		if result := l.emitEventChecked(ingest.EventMergeFailed, map[string]any{
 			"order_id":    cook.orderID,
 			"stage_index": cook.stageIndex,
 			"error":       reason,
-		}); err != nil {
-			return err
+		}); result.Err() != nil {
+			return result.Err()
 		}
 
 		// Park for pending review so the chef can decide.
@@ -307,7 +307,7 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 	if err := l.writeStageFailureMetadata(cook, reason); err != nil {
 		return fmt.Errorf("persist merge preservation metadata before scheduler recovery: %w", err)
 	}
-	if err := l.emitEventChecked(ingest.EventStageFailed, map[string]any{
+	if result := l.emitEventChecked(ingest.EventStageFailed, map[string]any{
 		"order_id":      cook.orderID,
 		"stage_index":   cook.stageIndex,
 		"attempt_id":    dispatchAttemptID(cook.orderID, cook.stageIndex, cook.attempt),
@@ -317,8 +317,8 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 		"merge_branch":  cook.mergeBranch,
 		"merge_head":    cook.mergeHead,
 		"error":         reason,
-	}); err != nil {
-		return err
+	}); result.Err() != nil {
+		return result.Err()
 	}
 	if err := l.mirrorLegacyOrderFromCanonical(cook.orderID); err != nil {
 		return err

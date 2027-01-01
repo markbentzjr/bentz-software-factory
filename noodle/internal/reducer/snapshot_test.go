@@ -15,8 +15,19 @@ func TestBuildSnapshotIncludesLedger(t *testing.T) {
 	ledger := NewEffectLedger()
 	effect := Effect{EffectID: "event-1-effect-0", Type: EffectAck, Payload: []byte(`{"order_id":"o1"}`)}
 	ledger.Record(effect)
+	applied := AppliedMutationRegistry{
+		"cm-one": {
+			MutationID:    "cm-one",
+			MutationType:  "mode_changed",
+			EventID:       7,
+			PayloadDigest: "digest",
+			Actor:         "control",
+			Reason:        "mode change",
+			AppliedAt:     fixtureTime(),
+		},
+	}
 
-	s := BuildSnapshot(state.State{Mode: state.RunModeManual}, ledger, fixtureTime())
+	s := BuildSnapshot(state.State{Mode: state.RunModeManual}, ledger, fixtureTime(), applied)
 	if s.State.Mode != state.RunModeManual {
 		t.Fatalf("snapshot state mismatch: %+v", s.State)
 	}
@@ -26,6 +37,13 @@ func TestBuildSnapshotIncludesLedger(t *testing.T) {
 	if s.EffectLedger[0].EffectID != effect.EffectID {
 		t.Fatalf("snapshot ledger effect mismatch: %+v", s.EffectLedger[0])
 	}
+	if got := s.AppliedMutations["cm-one"]; got.EventID != 7 || got.Actor != "control" || got.Reason != "mode change" {
+		t.Fatalf("snapshot applied mutation mismatch: %+v", got)
+	}
+	delete(applied, "cm-one")
+	if _, exists := s.AppliedMutations["cm-one"]; !exists {
+		t.Fatal("snapshot registry aliases caller map")
+	}
 }
 
 func TestWriteSnapshotAtomic(t *testing.T) {
@@ -34,6 +52,9 @@ func TestWriteSnapshotAtomic(t *testing.T) {
 		State: state.State{Mode: state.RunModeAuto},
 		EffectLedger: []EffectLedgerRecord{
 			{EffectID: "event-1-effect-0", Status: EffectLedgerPending},
+		},
+		AppliedMutations: AppliedMutationRegistry{
+			"cm-one": {MutationID: "cm-one", MutationType: "mode_changed", EventID: 1, PayloadDigest: "digest"},
 		},
 		GeneratedAt: time.Date(2026, 2, 28, 20, 0, 0, 0, time.UTC),
 	}
@@ -48,7 +69,7 @@ func TestWriteSnapshotAtomic(t *testing.T) {
 	}
 
 	text := string(data)
-	for _, field := range []string{"\"state\"", "\"effect_ledger\"", "\"generated_at\""} {
+	for _, field := range []string{"\"state\"", "\"effect_ledger\"", "\"applied_mutations\"", "\"generated_at\""} {
 		if !strings.Contains(text, field) {
 			t.Fatalf("snapshot json missing field %s: %s", field, text)
 		}
@@ -63,5 +84,8 @@ func TestWriteSnapshotAtomic(t *testing.T) {
 	}
 	if len(decoded.EffectLedger) != 1 || decoded.EffectLedger[0].EffectID != "event-1-effect-0" {
 		t.Fatalf("decoded snapshot ledger mismatch: %+v", decoded.EffectLedger)
+	}
+	if got := decoded.AppliedMutations["cm-one"]; got.EventID != 1 || got.MutationType != "mode_changed" {
+		t.Fatalf("decoded snapshot registry mismatch: %+v", got)
 	}
 }

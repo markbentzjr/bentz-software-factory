@@ -158,8 +158,8 @@ func (l *Loop) handleCompletion(ctx context.Context, cook *cookHandle, resultSta
 				return err
 			}
 		}
-		if err := l.emitEventChecked(ingest.EventStageCompleted, l.mergeLifecyclePayload(cook, mergeable)); err != nil {
-			return err
+		if result := l.emitEventChecked(ingest.EventStageCompleted, l.mergeLifecyclePayload(cook, mergeable)); result.Err() != nil {
+			return result.Err()
 		}
 		if mergeable {
 			return l.completeWithMerge(ctx, cook, msg)
@@ -215,11 +215,11 @@ func (l *Loop) completeWithMerge(ctx context.Context, cook *cookHandle, msg *str
 	if err := l.mergeCookWorktree(ctx, cook); err != nil {
 		return err
 	}
-	if err := l.emitEventChecked(ingest.EventMergeCompleted, map[string]any{
+	if result := l.emitEventChecked(ingest.EventMergeCompleted, map[string]any{
 		"order_id":    cook.orderID,
 		"stage_index": cook.stageIndex,
-	}); err != nil {
-		return err
+	}); result.Err() != nil {
+		return result.Err()
 	}
 	return l.advanceAndPersist(ctx, cook, msg)
 }
@@ -276,14 +276,14 @@ func (l *Loop) failStage(_ context.Context, cook *cookHandle, reason string) err
 	if err := l.ensureCanonicalOrderFromOrders(cook.orderID); err != nil {
 		return err
 	}
-	if err := l.emitEventChecked(ingest.EventStageFailed, map[string]any{
+	if result := l.emitEventChecked(ingest.EventStageFailed, map[string]any{
 		"order_id":    cook.orderID,
 		"stage_index": cook.stageIndex,
 		"error":       reason,
 		"attempt_id":  dispatchAttemptID(cook.orderID, cook.stageIndex, cook.attempt),
 		"session_id":  sessionIDPtr(cook),
-	}); err != nil {
-		return err
+	}); result.Err() != nil {
+		return result.Err()
 	}
 	if err := l.mirrorLegacyOrderFromCanonical(cook.orderID); err != nil {
 		return err
@@ -361,7 +361,9 @@ func (l *Loop) advanceAndPersist(ctx context.Context, cook *cookHandle, message 
 					if order.ID != scheduleOrderID {
 						continue
 					}
-					l.syncCanonicalOrderFromLegacy(order)
+					if err := l.syncCanonicalOrderFromLegacy(order); err != nil {
+						return err
+					}
 					if err := l.persistCanonicalCheckpoint(); err != nil {
 						return err
 					}

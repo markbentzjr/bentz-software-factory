@@ -558,8 +558,8 @@ func TestStageCompletedPersistsCanonicalMergeRecovery(t *testing.T) {
 		session:      &adoptedSession{id: "sess-1", status: "completed"},
 	}
 
-	if err := l.emitEventChecked(ingest.EventStageCompleted, l.mergeLifecyclePayload(cook, true)); err != nil {
-		t.Fatalf("emit stage_completed: %v", err)
+	if result := l.emitEventChecked(ingest.EventStageCompleted, l.mergeLifecyclePayload(cook, true)); result.Err() != nil {
+		t.Fatalf("emit stage_completed: %v", result.Err())
 	}
 
 	stage := l.canonical.Orders["order-1"].Stages[0]
@@ -636,8 +636,8 @@ func TestStageCompletedPersistsRemoteMergeRecovery(t *testing.T) {
 		t.Fatalf("write spawn metadata: %v", err)
 	}
 
-	if err := l.emitEventChecked(ingest.EventStageCompleted, l.mergeLifecyclePayload(cook, true)); err != nil {
-		t.Fatalf("emit stage_completed: %v", err)
+	if result := l.emitEventChecked(ingest.EventStageCompleted, l.mergeLifecyclePayload(cook, true)); result.Err() != nil {
+		t.Fatalf("emit stage_completed: %v", result.Err())
 	}
 
 	stage := l.canonical.Orders["order-r"].Stages[0]
