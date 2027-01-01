@@ -675,6 +675,9 @@ func projectItemIsPullRequestBacked(item githubProjectItem) bool {
 	if strings.EqualFold(contentType, "PullRequest") {
 		return true
 	}
+	if strings.EqualFold(contentType, "Issue") {
+		return false
+	}
 	return strings.Contains(strings.ToLower(strings.TrimSpace(item.Content.URL)), "/pull/")
 }
 
