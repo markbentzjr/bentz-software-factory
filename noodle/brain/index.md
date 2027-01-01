@@ -34,6 +34,7 @@
 - [[codebase/claude-print-flag-gotchas]]
 - [[codebase/claude-subprocess-spawn-patterns]]
 - [[codebase/codex-temp-gomodcache-can-break-go-resolution]]
+- [[codebase/devin-per-role-model-routing]]
 - [[codebase/failed-target-auto-repair-for-requeued-orders]]
 - [[codebase/fixture-directories]]
 - [[codebase/github-project-repository-scope]]
