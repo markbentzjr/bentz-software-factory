@@ -117,7 +117,7 @@ func (b *Builder) Build(ctx context.Context, activeSummary ActiveSummary, recent
 
 	routing := RoutingSnapshot{
 		Defaults:          routingPolicyFromModelPolicy(b.config.Routing.Defaults),
-		Assignments:       routingAssignmentsFromConfig(b.config.Routing.Assignments),
+		Assignments:       routingAssignmentsFromConfig(b.config.Routing.Assignments, b.config.Routing.Defaults),
 		AvailableRuntimes: b.config.AvailableRuntimes(),
 		ModelPools:        cloneModelPoolStatuses(activeSummary.ModelPools),
 	}
@@ -174,12 +174,18 @@ func routingPolicyFromModelPolicy(policy config.ModelPolicy) RoutingPolicy {
 	}
 }
 
-func routingAssignmentsFromConfig(assignments config.ModelAssignments) []RoutingAssignment {
+func routingAssignmentsFromConfig(assignments config.ModelAssignments, defaults config.ModelPolicy) []RoutingAssignment {
 	all := make([]config.ModelAssignment, 0, 1+len(assignments.Agents))
 	all = append(all, assignments.Scheduler)
-	all = append(all, assignments.Agents...)
+	for _, agent := range assignments.Agents {
+		if agent.Disabled {
+			continue
+		}
+		all = append(all, agent)
+	}
 	routes := make([]RoutingAssignment, 0, len(all))
-	for _, assignment := range all {
+	for _, stored := range all {
+		assignment := stored.Resolve(defaults)
 		routes = append(routes, RoutingAssignment{
 			Role:      assignment.Role,
 			Model:     assignment.Model,

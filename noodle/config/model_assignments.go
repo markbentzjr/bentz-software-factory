@@ -53,12 +53,31 @@ func validateModelAssignments(assignments ModelAssignments) error {
 	if assignments.Scheduler.Role != ModelRoleScheduler || !supportedDevinModel(assignments.Scheduler.Model) {
 		return fmt.Errorf("model assignments are incomplete or contain unsupported scheduler model")
 	}
-	if len(assignments.Agents) != len(AgentModelRoles) {
-		return fmt.Errorf("model assignments are incomplete or contain unsupported roles")
+	if len(assignments.Agents) > MaxAgentCount {
+		return fmt.Errorf("model assignments configure %d agents, at most %d are supported", len(assignments.Agents), MaxAgentCount)
 	}
-	for i, role := range AgentModelRoles {
-		if assignments.Agents[i].Role != role || !supportedDevinModel(assignments.Agents[i].Model) {
-			return fmt.Errorf("model assignment for %s is missing or unsupported", role)
+	seen := make(map[string]struct{}, len(assignments.Agents))
+	for _, assignment := range assignments.Agents {
+		role := assignment.Role
+		if !IsAgentModelRole(role) {
+			return fmt.Errorf("model assignment role %q is not a supported agent role", role)
+		}
+		if _, dup := seen[role]; dup {
+			return fmt.Errorf("model assignment role %q is configured more than once", role)
+		}
+		seen[role] = struct{}{}
+		if !assignment.UseDefaults {
+			if !supportedDevinModel(assignment.Model) {
+				return fmt.Errorf("model assignment for %s is missing or unsupported", role)
+			}
+			for _, fallback := range assignment.FallbackModels {
+				if !supportedDevinModel(fallback) {
+					return fmt.Errorf("fallback model %q for %s is unsupported", fallback, role)
+				}
+			}
+		}
+		if assignment.MaxSubagents < 0 || assignment.MaxSubagents > MaxSubagentsPerSession {
+			return fmt.Errorf("max_subagents for %s must be between 0 and %d", role, MaxSubagentsPerSession)
 		}
 	}
 	return nil

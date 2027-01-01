@@ -27,8 +27,8 @@ explicitly linked feed remains active. Noodle checks linked repositories with
 or `ADMIN` access without requiring ownership. Noodle stores the selection in
 `.noodle/github-repositories.json`.
 
-The adapter reads linked feeds with `gh issue list --state open` and checks up to 100
-issues per repository. It deduplicates Project-board and linked items by issue ID and
+The adapter reads linked feeds with `gh api --paginate` over the open-issues
+endpoint, so repositories with more than 100 open issues are fully covered. It deduplicates Project-board and linked items by issue ID and
 normalized issue URL. Noodle stores completion markers in
 `.noodle/github-repository-issues.json` without closing GitHub issues. **Re-scan** clears
 one repository's markers so Noodle can consider its open issues again.

@@ -170,11 +170,13 @@ func (l *Loop) rateLimitRecoveryModelForRole(role, current string, now time.Time
 	return firstAvailableModel(priority, l.modelPoolCooldowns(), now)
 }
 
+// modelAssignmentForRole returns the effective assignment for a role, with
+// use_defaults profiles resolved against the routing defaults.
 func (l *Loop) modelAssignmentForRole(role string) config.ModelAssignment {
-	if assignment, ok := l.config.Routing.Assignments.ForRole(role); ok {
-		return assignment
-	}
 	policy := l.config.Routing.Defaults
+	if assignment, ok := l.config.Routing.Assignments.ForRole(role); ok {
+		return assignment.Resolve(policy)
+	}
 	return config.ModelAssignment{
 		Role:           role,
 		Model:          policy.Model,
@@ -213,8 +215,11 @@ func filterModelPoolCandidates(
 	priority []string,
 	now time.Time,
 ) []dispatchCandidate {
-	if maxCount <= 0 || len(candidates) == 0 {
+	if len(candidates) == 0 {
 		return nil
+	}
+	if maxCount < 0 {
+		maxCount = 0
 	}
 
 	limits := make(map[string]int, len(pools))
@@ -226,13 +231,21 @@ func filterModelPoolCandidates(
 		used[key] = count
 	}
 
-	selected := make([]dispatchCandidate, 0, min(maxCount, len(candidates)))
+	selected := make([]dispatchCandidate, 0, len(candidates))
+	workerCount := 0
+	selectCandidate := func(candidate dispatchCandidate, isWorker bool) {
+		selected = append(selected, candidate)
+		if isWorker {
+			workerCount++
+		}
+	}
 	for _, candidate := range candidates {
-		if len(selected) == maxCount {
-			break
+		isWorker := !isScheduleStage(candidate.Stage)
+		if isWorker && workerCount == maxCount {
+			continue
 		}
 		if !strings.EqualFold(strings.TrimSpace(candidate.Stage.Provider), "devin") {
-			selected = append(selected, candidate)
+			selectCandidate(candidate, isWorker)
 			continue
 		}
 		if candidate.ModelInherited {
@@ -248,20 +261,20 @@ func filterModelPoolCandidates(
 			if poolKey := config.DevinModelPoolFor(model); limits[poolKey] > 0 {
 				used[poolKey]++
 			}
-			selected = append(selected, candidate)
+			selectCandidate(candidate, isWorker)
 			continue
 		}
 		poolKey := config.DevinModelPoolFor(candidate.Stage.Model)
 		limit, hasLimit := limits[poolKey]
 		if !hasLimit {
-			selected = append(selected, candidate)
+			selectCandidate(candidate, isWorker)
 			continue
 		}
 		if now.Before(cooldowns[poolKey]) || used[poolKey] >= limit {
 			continue
 		}
 		used[poolKey]++
-		selected = append(selected, candidate)
+		selectCandidate(candidate, isWorker)
 	}
 	return selected
 }

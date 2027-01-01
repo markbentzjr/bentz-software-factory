@@ -111,6 +111,7 @@ func (l *Loop) spawnSchedule(ctx context.Context, order Order, attempt int, resu
 		AllowPrimaryCheckout: true,
 		Title:                order.Title,
 		RetryCount:           attempt,
+		MaxSubagents:         l.modelAssignmentForRole(config.ModelRoleScheduler).MaxSubagents,
 	}
 	attemptID := dispatchAttemptID(order.ID, stageIndex, attempt)
 	l.emitEvent(ingest.EventDispatchRequested, map[string]any{

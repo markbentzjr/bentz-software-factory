@@ -13,7 +13,7 @@ export function useRepositories() {
     queryKey: REPOSITORIES_KEY,
     queryFn: fetchRepositories,
     staleTime: 5000,
-    refetchInterval: 10000,
+    refetchInterval: 10_000,
   });
 }
 

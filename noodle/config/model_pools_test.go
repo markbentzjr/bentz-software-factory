@@ -7,11 +7,11 @@ func TestDevinModelPoolDefinitionsMatchRoutingModels(t *testing.T) {
 	if len(pools) != 2 {
 		t.Fatalf("model pools = %d, want 2", len(pools))
 	}
-	if pools[0].Key != "swe" || pools[0].MaxConcurrent != 2 {
-		t.Fatalf("SWE pool = %#v, want a two-session SWE pool", pools[0])
+	if pools[0].Key != "swe" || pools[0].MaxConcurrent != MaxAgentCount {
+		t.Fatalf("SWE pool = %#v, want a %d-session SWE pool", pools[0], MaxAgentCount)
 	}
-	if pools[1].Key != "gpt" || pools[1].MaxConcurrent != 2 {
-		t.Fatalf("GPT pool = %#v, want a two-session GPT pool", pools[1])
+	if pools[1].Key != "gpt" || pools[1].MaxConcurrent != MaxAgentCount {
+		t.Fatalf("GPT pool = %#v, want a %d-session GPT pool", pools[1], MaxAgentCount)
 	}
 
 	for _, option := range DevinModelOptions() {

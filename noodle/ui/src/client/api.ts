@@ -5,6 +5,7 @@ import type {
   ControlAck,
   ConfigDefaults,
   ModelAssignmentStatus,
+  ModelAssignmentUpdate,
   ModelRole,
   GitHubPermission,
   GitHubRepository,
@@ -156,18 +157,38 @@ export async function fetchConfig(): Promise<ConfigDefaults> {
   return jsonBody<ConfigDefaults>(res);
 }
 
-export async function setModelAssignment(
+export async function updateModelAssignment(
   role: ModelRole,
-  model: string,
+  update: ModelAssignmentUpdate,
 ): Promise<ModelAssignmentStatus[]> {
   const res = await fetch(`/api/config/models/${encodeURIComponent(role)}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model }),
+    body: JSON.stringify(update),
   });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(`setModelAssignment: ${res.status}${body ? ` — ${body.trim()}` : ""}`);
+    throw new Error(`updateModelAssignment: ${res.status}${body ? ` — ${body.trim()}` : ""}`);
+  }
+  return jsonBody<ModelAssignmentStatus[]>(res);
+}
+
+export async function addModelAgent(): Promise<ModelAssignmentStatus[]> {
+  const res = await fetch("/api/config/models", { method: "POST" });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`addModelAgent: ${res.status}${body ? ` — ${body.trim()}` : ""}`);
+  }
+  return jsonBody<ModelAssignmentStatus[]>(res);
+}
+
+export async function removeModelAgent(role: ModelRole): Promise<ModelAssignmentStatus[]> {
+  const res = await fetch(`/api/config/models/${encodeURIComponent(role)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`removeModelAgent: ${res.status}${body ? ` — ${body.trim()}` : ""}`);
   }
   return jsonBody<ModelAssignmentStatus[]>(res);
 }

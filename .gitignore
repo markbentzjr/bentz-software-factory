@@ -19,6 +19,10 @@ Thumbs.db
 # Noodle runtime state
 .noodle/
 
+# Factory runtime state and artifacts (not tracked)
+.factory/
+factory/
+
 # Factory scratch clones
 factory-repos/
 .factory/

@@ -32,8 +32,10 @@ func (l *Loop) planCycleSpawns(orders OrdersFile, brief mise.Brief, capacity int
 		blockedOrders[targetID] = "pending_review"
 	}
 
-	busyCount := len(l.canonical.OrderBusyIndex())
-	planningCapacity := capacity + busyCount + len(l.canonical.Orders) + 1
+	busyIndex := l.canonical.OrderBusyIndex()
+	workerBusyCount := l.busyWorkerOrderCount(busyIndex)
+	planningBusyCount := len(busyIndex)
+	planningCapacity := capacity + planningBusyCount + len(l.canonical.Orders) + 1
 	plan := dispatch.PlanDispatches(l.canonical, planningCapacity, blockedOrders)
 	if len(plan.Candidates) == 0 {
 		return nil, nil
@@ -47,8 +49,10 @@ func (l *Loop) planCycleSpawns(orders OrdersFile, brief mise.Brief, capacity int
 	candidates := make([]dispatchCandidate, 0, len(plan.Candidates))
 	devinRouting := strings.EqualFold(strings.TrimSpace(l.config.Routing.Defaults.Provider), "devin")
 	usedAgentRoles := make(map[string]struct{})
+	enabledAgentRoles := []string{}
 	if devinRouting {
 		usedAgentRoles = l.activeAgentModelRoles()
+		enabledAgentRoles = l.config.Routing.Assignments.EnabledAgentRoles()
 	}
 	for _, candidate := range plan.Candidates {
 		order, ok := orderMap[candidate.OrderID]
@@ -69,11 +73,11 @@ func (l *Loop) planCycleSpawns(orders OrdersFile, brief mise.Brief, capacity int
 			if isScheduleStage(stage) {
 				role = config.ModelRoleScheduler
 			} else {
-				if !isAgentModelRole(role) {
+				if !agentRoleEnabled(role, enabledAgentRoles) {
 					role = ""
 				}
 				if role == "" {
-					role = firstFreeAgentModelRole(usedAgentRoles)
+					role = firstFreeAgentModelRole(usedAgentRoles, enabledAgentRoles)
 				}
 			}
 		}
@@ -112,9 +116,10 @@ func (l *Loop) planCycleSpawns(orders OrdersFile, brief mise.Brief, capacity int
 			PersistRouting: true,
 			ModelRole:      role,
 			ModelPriority:  priority,
+			MaxSubagents:   assignment.MaxSubagents,
 		})
 	}
-	available := capacity - busyCount
+	available := capacity - workerBusyCount
 	if available < 0 {
 		available = 0
 	}
@@ -134,6 +139,21 @@ func (l *Loop) planCycleSpawns(orders OrdersFile, brief mise.Brief, capacity int
 	return candidates, nil
 }
 
+// busyWorkerOrderCount counts active execution sessions that consume the
+// user-selected worker-agent concurrency budget. Scheduler sessions keep
+// their own role and do not consume a worker slot.
+func (l *Loop) busyWorkerOrderCount(busyIndex map[string]int) int {
+	count := 0
+	for orderID, stageIndex := range busyIndex {
+		if _, stageNode, ok := l.canonical.LookupStage(orderID, stageIndex); ok {
+			if isScheduleStage(Stage{TaskKey: stageNode.TaskKey}) {
+				continue
+			}
+		}
+		count++
+	}
+	return count
+}
 func (l *Loop) activeAgentModelRoles() map[string]struct{} {
 	used := make(map[string]struct{}, len(config.AgentModelRoles))
 	seenOrders := make(map[string]struct{}, len(l.cooks.activeCooksByOrder)+len(l.cooks.adoptedTargets))
@@ -147,7 +167,7 @@ func (l *Loop) activeAgentModelRoles() map[string]struct{} {
 			return
 		}
 		role := extraString(stage.Extra, modelRoleExtraKey)
-		if isAgentModelRole(role) {
+		if config.IsAgentModelRole(role) {
 			used[role] = struct{}{}
 			return
 		}
@@ -174,8 +194,9 @@ func (l *Loop) activeAgentModelRoles() map[string]struct{} {
 			}
 		}
 	}
+	enabledRoles := l.config.Routing.Assignments.EnabledAgentRoles()
 	for i := 0; i < unassigned; i++ {
-		role := firstFreeAgentModelRole(used)
+		role := firstFreeAgentModelRole(used, enabledRoles)
 		if role == "" {
 			break
 		}
@@ -184,8 +205,9 @@ func (l *Loop) activeAgentModelRoles() map[string]struct{} {
 	return used
 }
 
-func firstFreeAgentModelRole(used map[string]struct{}) string {
-	for _, role := range config.AgentModelRoles {
+// firstFreeAgentModelRole picks the first enabled, unoccupied agent role.
+func firstFreeAgentModelRole(used map[string]struct{}, enabledRoles []string) string {
+	for _, role := range enabledRoles {
 		if _, occupied := used[role]; !occupied {
 			return role
 		}
@@ -193,9 +215,9 @@ func firstFreeAgentModelRole(used map[string]struct{}) string {
 	return ""
 }
 
-func isAgentModelRole(role string) bool {
-	for _, agentRole := range config.AgentModelRoles {
-		if role == agentRole {
+func agentRoleEnabled(role string, enabledRoles []string) bool {
+	for _, enabled := range enabledRoles {
+		if role == enabled {
 			return true
 		}
 	}

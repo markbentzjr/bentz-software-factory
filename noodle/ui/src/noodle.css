@@ -223,6 +223,61 @@
   line-height: 1.65;
   text-wrap: pretty;
 }
+.model-concurrency-control {
+  display: grid;
+  max-width: 1040px;
+  grid-template-columns: minmax(0, 1fr) minmax(190px, 260px);
+  align-items: center;
+  gap: 16px 28px;
+  margin: 0 auto 18px;
+  padding: 16px 20px;
+  border: 1px solid var(--color-border-subtle);
+  border-left: 2px solid var(--color-accent);
+  background:
+    linear-gradient(110deg, rgba(245, 197, 24, 0.07), transparent 56%), var(--color-bg-surface);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.025);
+}
+.model-concurrency-copy,
+.model-concurrency-field {
+  min-width: 0;
+}
+.model-concurrency-control .model-routing-heading {
+  margin-bottom: 7px;
+  font-size: 11px;
+  text-transform: uppercase;
+}
+.model-concurrency-control .model-routing-detail {
+  margin: 0;
+}
+.model-concurrency-control .model-routing-label {
+  display: block;
+  font-size: 11px;
+}
+.model-concurrency-control .model-routing-select {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.model-concurrency-feedback {
+  grid-column: 1 / -1;
+  margin-top: -4px;
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+.model-concurrency-unavailable {
+  max-width: 1040px;
+  margin: 0 auto 18px;
+  padding: 14px 18px;
+  border-left: 2px solid var(--color-accent);
+  background: var(--color-bg-surface);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+}
 .model-routing--page {
   display: grid;
   max-width: 1040px;
@@ -231,6 +286,16 @@
   gap: 24px 32px;
   margin: 0 auto;
   padding: 24px;
+}
+@media (max-width: 640px) {
+  .model-concurrency-control {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 14px;
+  }
+  .model-concurrency-feedback {
+    grid-column: auto;
+  }
 }
 .model-routing--page .model-routing-controls {
   min-width: 0;
@@ -364,6 +429,100 @@
 }
 .model-assignment-fallbacks li {
   overflow-wrap: anywhere;
+}
+.model-fallback-remove {
+  margin-left: 4px;
+  padding: 0 3px;
+  border: none;
+  background: none;
+  color: var(--color-text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  cursor: pointer;
+}
+.model-fallback-remove:hover:not(:disabled) {
+  color: var(--color-red);
+}
+.model-fallback-remove:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.model-fallback-add {
+  flex: 0 0 auto;
+  min-height: 22px;
+  padding: 0 6px;
+  font-size: 9px;
+}
+.model-assignment-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 14px;
+  margin-bottom: 9px;
+}
+.model-assignment-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  cursor: pointer;
+}
+.model-assignment-flag input {
+  accent-color: var(--color-accent);
+}
+.model-assignment-card.disabled {
+  border-left-color: var(--color-border-subtle);
+  opacity: 0.72;
+}
+.model-assignment-state.disabled {
+  color: var(--color-text-tertiary);
+}
+.model-assignment-state.disabled .model-assignment-state-dot {
+  box-shadow: none;
+}
+.model-assignment-footer {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 11px;
+}
+.model-assignment-subagents {
+  min-width: 0;
+  flex: 1;
+}
+.model-assignment-subagents .model-routing-select {
+  min-height: 36px;
+}
+.model-assignment-remove,
+.model-assignment-add {
+  padding: 8px 12px;
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-depth);
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  cursor: pointer;
+}
+.model-assignment-remove:hover:not(:disabled) {
+  border-color: var(--color-red);
+  color: var(--color-red);
+}
+.model-assignment-add {
+  margin-top: 10px;
+  width: 100%;
+  min-height: 40px;
+  border-style: dashed;
+}
+.model-assignment-add:hover:not(:disabled) {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+.model-assignment-remove:disabled,
+.model-assignment-add:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .model-routing--page .model-routing-heading {
   margin-bottom: 16px;

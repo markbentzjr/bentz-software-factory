@@ -10,6 +10,82 @@ import (
 	"github.com/poteto/noodle/mise"
 )
 
+func testPools(sweCap, gptCap int) []config.ModelPoolDefinition {
+	return []config.ModelPoolDefinition{
+		{Key: "swe", Label: "SWE", Models: []string{"swe-2-1-medium", "swe-2-medium"}, MaxConcurrent: sweCap},
+		{Key: "gpt", Label: "GPT-6 Luna", Models: []string{"gpt-6-luna-medium"}, MaxConcurrent: gptCap},
+	}
+}
+
+func TestFilterModelPoolCandidatesSchedulerDoesNotConsumeWorkerBudget(t *testing.T) {
+	now := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	candidates := []dispatchCandidate{
+		{OrderID: "schedule", Stage: Stage{TaskKey: "schedule", Skill: "schedule", Provider: "devin", Model: "swe-2-1-medium"}},
+		{OrderID: "worker-a", Stage: Stage{Provider: "devin", Model: "swe-2-1-medium"}},
+		{OrderID: "worker-b", Stage: Stage{Provider: "devin", Model: "gpt-6-luna-medium"}},
+	}
+
+	priority := []string{"swe-2-1-medium", "swe-2-medium", "gpt-6-luna-medium"}
+	got := filterModelPoolCandidates(candidates, 1, nil, nil, testPools(2, 2), priority, now)
+	if len(got) != 2 {
+		t.Fatalf("selected candidates = %#v, want scheduler plus one worker", got)
+	}
+	if got[0].OrderID != "schedule" {
+		t.Fatalf("first selected candidate = %q, want scheduler", got[0].OrderID)
+	}
+	if got[1].OrderID != "worker-a" {
+		t.Fatalf("second selected candidate = %q, want worker-a", got[1].OrderID)
+	}
+}
+
+func TestFilterModelPoolCandidatesSchedulerStillRunsWhenWorkerBudgetFull(t *testing.T) {
+	now := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	candidates := []dispatchCandidate{
+		{OrderID: "schedule", Stage: Stage{TaskKey: "schedule", Skill: "schedule", Provider: "devin", Model: "swe-2-1-medium"}},
+		{OrderID: "worker-a", Stage: Stage{Provider: "devin", Model: "swe-2-1-medium"}},
+	}
+
+	priority := []string{"swe-2-1-medium", "swe-2-medium", "gpt-6-luna-medium"}
+	got := filterModelPoolCandidates(candidates, 0, nil, nil, testPools(2, 2), priority, now)
+	if len(got) != 1 || got[0].OrderID != "schedule" {
+		t.Fatalf("selected candidates = %#v, want only scheduler", got)
+	}
+}
+
+func TestActiveWorkerSessionCountExcludesScheduler(t *testing.T) {
+	projectDir := t.TempDir()
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Registry: testLoopRegistry(),
+	})
+	l.cooks.activeCooksByOrder["schedule"] = &cookHandle{
+		cookIdentity: cookIdentity{
+			orderID: "schedule",
+			stage:   Stage{TaskKey: "schedule", Skill: "schedule"},
+		},
+	}
+	l.cooks.activeCooksByOrder["worker-a"] = &cookHandle{
+		cookIdentity: cookIdentity{
+			orderID: "worker-a",
+			stage:   Stage{TaskKey: "execute", Skill: "execute"},
+		},
+	}
+	l.cooks.adoptedTargets["schedule"] = "scheduler-session"
+	l.cooks.adoptedTargets["worker-b"] = "worker-session"
+
+	if got := l.activeWorkerSessionCount(); got != 2 {
+		t.Fatalf("active worker sessions = %d, want 2", got)
+	}
+
+	cfg := config.DefaultConfig()
+	cfg.Concurrency.MaxConcurrency = 1
+	l.config = cfg
+	delete(l.cooks.activeCooksByOrder, "worker-a")
+	delete(l.cooks.adoptedTargets, "worker-b")
+	if l.atMaxConcurrency() {
+		t.Fatal("scheduler sessions must not consume the worker concurrency budget")
+	}
+}
+
 func TestFilterModelPoolCandidatesCapsSWEAndGPTIndependently(t *testing.T) {
 	now := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
 	candidates := []dispatchCandidate{
@@ -22,7 +98,7 @@ func TestFilterModelPoolCandidatesCapsSWEAndGPTIndependently(t *testing.T) {
 	}
 
 	priority := []string{"swe-2-1-medium", "swe-2-medium", "gpt-6-luna-medium"}
-	got := filterModelPoolCandidates(candidates, 4, nil, nil, config.DevinModelPools(), priority, now)
+	got := filterModelPoolCandidates(candidates, 4, nil, nil, testPools(2, 2), priority, now)
 	if len(got) != 4 {
 		t.Fatalf("selected %d candidates, want 4", len(got))
 	}
@@ -63,7 +139,7 @@ func TestFilterModelPoolCandidatesRoutesUnassignedWorkToAvailableFallback(t *tes
 		2,
 		map[string]int{"swe": 2},
 		nil,
-		config.DevinModelPools(),
+		testPools(2, 2),
 		priority,
 		now,
 	)

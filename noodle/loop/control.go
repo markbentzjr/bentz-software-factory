@@ -274,6 +274,8 @@ func (l *Loop) dispatchControlCommand(cmd ControlCommand) error {
 		return l.controlSetMaxConcurrency(cmd.Value)
 	case "set-model-assignment":
 		return l.controlSetModelAssignment(cmd.Role, cmd.Model)
+	case "reload-model-assignments":
+		return l.controlReloadModelAssignments()
 	case "advance":
 		return l.controlAdvance(cmd.OrderID)
 	case "add-stage":
