@@ -36,6 +36,7 @@
 - [[codebase/codex-temp-gomodcache-can-break-go-resolution]]
 - [[codebase/dashboard-session-duration-flow]]
 - [[codebase/devin-per-role-model-routing]]
+- [[codebase/devin-subagent-gate-hook-lifecycle]]
 - [[codebase/failed-target-auto-repair-for-requeued-orders]]
 - [[codebase/fixture-directories]]
 - [[codebase/github-project-repository-scope]]

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/poteto/noodle/internal/subagentgate"
 )
 
 // MergeOpts holds optional parameters for Merge.
@@ -52,6 +54,13 @@ func (a *App) Merge(name string, opts ...MergeOpts) error {
 		return nil
 	}
 	a.info(fmt.Sprintf("%d commit(s) to merge", commits))
+
+	// A crash can leave a managed gate modification in a tracked hooks file.
+	// Drop entries whose owning process is dead before the rebase instead of
+	// stashing and popping disposable state; live gates and foreign hooks stay.
+	if err := subagentgate.RemoveDead(wtPath); err != nil {
+		return fmt.Errorf("remove stale subagent gate hook: %w", err)
+	}
 
 	stashed := false
 	unstaged := a.git("-C", wtPath, "diff", "--quiet").Run() != nil

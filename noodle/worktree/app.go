@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/poteto/noodle/internal/subagentgate"
 )
 
 // App holds the resolved git root and provides worktree operations.
@@ -185,15 +187,18 @@ func (e *RootDirtyError) Error() string {
 // self-block a merge; so is an untracked .gitignore that only contains the
 // managed .worktrees/ entry written by Create.
 func (a *App) assertRootClean() error {
-	out, err := a.gitOutput("status", "--porcelain", "--",
+	out, err := gitOutputRaw(a.Root, "status", "--porcelain", "--",
 		".", ":(exclude).worktrees", ":(exclude).noodle")
 	if err != nil {
 		return fmt.Errorf("check root checkout status: %w", err)
 	}
 	var changes []string
 	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimRight(line, " ")
+		line = strings.TrimRight(line, " \r")
 		if line == "" {
+			continue
+		}
+		if IsManagedSubagentGateStatus(a.Root, line) {
 			continue
 		}
 		if strings.HasPrefix(line, "?? .gitignore") && a.untrackedGitignoreIsManaged() {
@@ -227,6 +232,60 @@ func (a *App) untrackedGitignoreIsManaged() bool {
 		entries++
 	}
 	return entries > 0
+}
+
+// IsManagedSubagentGateStatus reports whether a porcelain entry represents
+// only Noodle's generated Devin subagent-gate hook. The check fails closed:
+// foreign hooks, staged changes, malformed JSON, read errors, or extra files
+// all remain user-visible dirt.
+func IsManagedSubagentGateStatus(repoPath, line string) bool {
+	if len(line) < 4 {
+		return false
+	}
+	xy := line[:2]
+	path := strings.TrimSpace(line[3:])
+	devinDir := filepath.Join(repoPath, ".devin")
+	hooksPath := filepath.Join(devinDir, "hooks.v1.json")
+
+	switch {
+	case xy == "??" && (path == ".devin/" || path == ".devin"):
+		managed, err := subagentgate.DirContainsOnlyManagedHook(devinDir)
+		return err == nil && managed
+
+	case xy == "??" && path == ".devin/hooks.v1.json":
+		info, err := os.Lstat(hooksPath)
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+		data, err := os.ReadFile(hooksPath)
+		if err != nil {
+			return false
+		}
+		managed, err := subagentgate.FileManagedOnly(data)
+		return err == nil && managed
+
+	case xy == "??" && strings.HasPrefix(path, ".devin/hooks.v1.json.tmp."):
+		name := strings.TrimPrefix(path, ".devin/")
+		managed, err := subagentgate.IsManagedHookTempFile(devinDir, name)
+		return err == nil && managed
+
+	case xy == " M" && path == ".devin/hooks.v1.json":
+		info, err := os.Lstat(hooksPath)
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+		working, err := os.ReadFile(hooksPath)
+		if err != nil {
+			return false
+		}
+		base, err := gitOutput(repoPath, "show", "HEAD:.devin/hooks.v1.json")
+		if err != nil {
+			return false
+		}
+		managed, err := subagentgate.HookFileMatchesBaseAfterRemovingManaged(working, []byte(base))
+		return err == nil && managed
+	}
+	return false
 }
 
 func (a *App) assertCWDSafe(name string) error {
@@ -446,11 +505,21 @@ func (a *App) cherryStatus(name string) (unmerged int, equivalent int, err error
 }
 
 func (a *App) isWorktreeClean(path string) (bool, error) {
-	out, err := a.gitOutput("-C", path, "status", "--porcelain")
+	out, err := gitOutputRaw(path, "status", "--porcelain")
 	if err != nil {
 		return false, err
 	}
-	return strings.TrimSpace(out) == "", nil
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimRight(line, " \r")
+		if line == "" {
+			continue
+		}
+		if IsManagedSubagentGateStatus(path, line) {
+			continue
+		}
+		return false, nil
+	}
+	return true, nil
 }
 
 // IsRealWorktree reports whether dir looks like a valid git worktree

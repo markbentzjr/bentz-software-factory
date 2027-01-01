@@ -9,6 +9,14 @@ import (
 	"testing"
 )
 
+type testDevinHookMatcher struct {
+	Matcher string `json:"matcher,omitempty"`
+	Hooks   []struct {
+		Type    string `json:"type"`
+		Command string `json:"command"`
+	} `json:"hooks"`
+}
+
 func TestCheckSubagentAllowanceDeniesAfterMax(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "session", "subagent-count.json")
 
@@ -32,7 +40,7 @@ func TestCheckSubagentAllowanceDeniesAfterMax(t *testing.T) {
 }
 
 func TestCheckSubagentAllowanceDeniesWhenZero(t *testing.T) {
-	statePath := filepath.Join(t.TempDir(), "subagent-count.json")
+	statePath := filepath.Join(t.TempDir(), "owner-session", "subagent-count.json")
 	allowed, count, err := CheckSubagentAllowance(statePath, 0)
 	if err != nil {
 		t.Fatalf("allowance at zero cap: %v", err)
@@ -88,7 +96,7 @@ func TestCheckSubagentAllowanceCountsAtomically(t *testing.T) {
 }
 
 func TestRunSubagentGateReportsDenial(t *testing.T) {
-	statePath := filepath.Join(t.TempDir(), "subagent-count.json")
+	statePath := filepath.Join(t.TempDir(), "owner-session", "subagent-count.json")
 	if _, _, err := CheckSubagentAllowance(statePath, 1); err != nil {
 		t.Fatalf("seed counter: %v", err)
 	}
@@ -97,12 +105,52 @@ func TestRunSubagentGateReportsDenial(t *testing.T) {
 		strings.NewReader(`{"tool_name":"run_subagent","tool_input":{}}`),
 		statePath,
 		1,
+		"owner-session",
 	)
 	if err != nil {
 		t.Fatalf("RunSubagentGate: %v", err)
 	}
 	if allowed || !strings.Contains(reason, "at most 1") {
 		t.Fatalf("gate = allowed %v reason %q, want denial with the cap", allowed, reason)
+	}
+}
+
+func TestRunSubagentGateOnlyClaimsOwnerSessionBudget(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "owner-session", "subagent-count.json")
+	payload := strings.NewReader(`{"tool_name":"run_subagent","tool_input":{}}`)
+
+	allowed, reason, err := RunSubagentGate(payload, statePath, 1, "other-session")
+	if err != nil || !allowed || reason != "" {
+		t.Fatalf("foreign session gate = allowed %v reason %q err %v; want allowed without claim", allowed, reason, err)
+	}
+	if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+		t.Fatalf("foreign session claimed owner counter: %v", err)
+	}
+
+	for index, want := range []bool{true, false} {
+		allowed, _, err := RunSubagentGate(strings.NewReader(`{}`), statePath, 1, "owner-session")
+		if err != nil {
+			t.Fatalf("owner claim %d: %v", index, err)
+		}
+		if allowed != want {
+			t.Fatalf("owner claim %d allowed = %v, want %v", index, allowed, want)
+		}
+	}
+
+	allowed, _, err = RunSubagentGate(strings.NewReader(`{}`), statePath, 1, "other-session")
+	if err != nil || !allowed {
+		t.Fatalf("foreign session was blocked by owner exhaustion: allowed %v err %v", allowed, err)
+	}
+}
+
+func TestRunSubagentGateWithoutNoodleSessionIDLeavesForeignSessionAlone(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "owner-session", "subagent-count.json")
+	allowed, _, err := RunSubagentGate(strings.NewReader(`{}`), statePath, 1, "")
+	if err != nil || !allowed {
+		t.Fatalf("missing session id = allowed %v err %v; want foreign session allowed", allowed, err)
+	}
+	if _, err := os.Stat(statePath); !os.IsNotExist(err) {
+		t.Fatalf("foreign session claimed a Noodle counter: %v", err)
 	}
 }
 
@@ -118,12 +166,13 @@ func TestInstallSubagentGateHookCreatesAndPreservesConfig(t *testing.T) {
 		t.Fatalf("seed hooks file: %v", err)
 	}
 
-	command := SubagentGateCommand("C:\\tools\\noodle.exe", SubagentGateStatePath("C:\\sess"), 4)
-	if err := InstallSubagentGateHook(worktree, command); err != nil {
+	statePath := SubagentGateStatePath("C:\\sess")
+	command := SubagentGateCommand(statePath, 4)
+	if err := InstallSubagentGateHook(worktree, command, statePath); err != nil {
 		t.Fatalf("install hook: %v", err)
 	}
 	// Reinstall to prove idempotence.
-	if err := InstallSubagentGateHook(worktree, command); err != nil {
+	if err := InstallSubagentGateHook(worktree, command, statePath); err != nil {
 		t.Fatalf("reinstall hook: %v", err)
 	}
 
@@ -132,8 +181,8 @@ func TestInstallSubagentGateHookCreatesAndPreservesConfig(t *testing.T) {
 		t.Fatalf("read hooks file: %v", err)
 	}
 	var parsed struct {
-		PreToolUse  []devinHookMatcher `json:"PreToolUse"`
-		PostToolUse []devinHookMatcher `json:"PostToolUse"`
+		PreToolUse  []testDevinHookMatcher `json:"PreToolUse"`
+		PostToolUse []testDevinHookMatcher `json:"PostToolUse"`
 	}
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		t.Fatalf("parse hooks file: %v", err)
