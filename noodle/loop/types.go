@@ -145,6 +145,7 @@ type worktreePreservation struct {
 	Dirty          bool      `json:"dirty"`
 	UntrackedFiles int       `json:"untracked_files,omitempty"`
 	CheckpointPath string    `json:"checkpoint_path,omitempty"`
+	MetadataError  string    `json:"metadata_error,omitempty"`
 	PreservedAt    time.Time `json:"preserved_at"`
 }
 

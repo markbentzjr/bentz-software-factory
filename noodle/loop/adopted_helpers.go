@@ -56,7 +56,8 @@ func (l *Loop) buildAdoptedCook(targetID string, sessionID string, status string
 				stage:      *stg,
 				plan:       order.Plan,
 			},
-			orderStatus: order.Status,
+			orderStatus:  order.Status,
+			preservation: worktreePreservationFromExtra(stg.Extra),
 			session: &adoptedSession{
 				id:     sessionID,
 				status: status,

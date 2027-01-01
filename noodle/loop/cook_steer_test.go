@@ -139,6 +139,14 @@ func TestSteerLiveInterruptAndRedirect(t *testing.T) {
 func TestSteerNonSteerableFallsBackToRespawn(t *testing.T) {
 	rt := newMockRuntime()
 	l := newSteerTestLoop(t, rt)
+	ordersPath := filepath.Join(l.runtimeDir, "orders.json")
+	if err := writeOrdersAtomic(ordersPath, OrdersFile{Orders: []Order{{
+		ID:     "order-2",
+		Status: OrderStatusActive,
+		Stages: []Stage{{TaskKey: "execute", Skill: "execute", Status: StageStatusActive}},
+	}}}); err != nil {
+		t.Fatalf("write orders: %v", err)
+	}
 
 	sess := &mockSession{id: "sess-noop", status: "running", done: make(chan struct{})}
 	l.cooks.activeCooksByOrder["order-2"] = &cookHandle{

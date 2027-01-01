@@ -254,6 +254,7 @@ func (l *Loop) reconcileStaleDispatchStages() error {
 					sessionID:    latestSessionID(stage),
 					worktreeName: worktreeName,
 					worktreePath: l.worktreePath(worktreeName),
+					preservation: worktreePreservationFromExtra(stage.Extra),
 				}
 				preservation, err := l.prepareCancellationPreservation(cook)
 				if err != nil {

@@ -16,15 +16,32 @@ import (
 )
 
 func (l *Loop) buildWorktreePreservation(cook *cookHandle, failureKind string, mergeErr error) *worktreePreservation {
+	record, _ := l.buildWorktreePreservationWithError(cook, failureKind, mergeErr)
+	return record
+}
+
+func (l *Loop) buildWorktreePreservationWithError(cook *cookHandle, failureKind string, mergeErr error) (*worktreePreservation, error) {
 	if cook == nil {
-		return nil
+		return nil, nil
 	}
 	mode, remoteBranch, remoteHead := l.resolveMergeMode(cook)
 	if mode != "remote" || remoteBranch == "" {
-		if _, hasTerminalSync, err := l.readSessionSyncResult(cookSessionID(cook)); err == nil && !hasTerminalSync {
-			if delivery, hasDelivery, err := l.readSessionDeliveryResult(cookSessionID(cook)); err == nil && hasDelivery {
+		_, hasTerminalSync, err := l.readSessionSyncResult(cookSessionID(cook))
+		if err != nil {
+			return nil, err
+		}
+		if !hasTerminalSync {
+			delivery, hasDelivery, err := l.readSessionDeliveryResult(cookSessionID(cook))
+			if err != nil {
+				return nil, err
+			}
+			if hasDelivery {
 				mode = "remote"
 				remoteBranch = strings.TrimSpace(delivery.Branch)
+				remoteHead = ""
+			} else if branch := dispatchKnownRemoteBranch(cook); branch != "" {
+				mode = "remote"
+				remoteBranch = branch
 				remoteHead = ""
 			}
 		}
@@ -117,62 +134,7 @@ func (l *Loop) buildWorktreePreservation(cook *cookHandle, failureKind string, m
 		record.Head = record.RemoteHead
 	}
 	if record.Branch == "" && record.WorktreePath == "" && record.Head == "" {
-		return nil
-	}
-	return record
-}
-
-type cancellationPreservationError struct {
-	err error
-}
-
-func (e *cancellationPreservationError) Error() string {
-	return e.err.Error()
-}
-
-func (e *cancellationPreservationError) Unwrap() error {
-	return e.err
-}
-
-// persistCancellationBaseline writes the branch/head/path recovery metadata
-// before cancellation irreversibly stops the session. The post-stop finalizer
-// refreshes this record with a dirty-work checkpoint.
-func (l *Loop) persistCancellationBaseline(cook *cookHandle) error {
-	record := l.buildWorktreePreservation(cook, failureKindCancellation, nil)
-	if record == nil {
-		return nil
-	}
-	cook.failureKind = failureKindCancellation
-	cook.preservation = record
-	if err := l.persistWorktreePreservationMetadata(cook); err != nil {
-		return &cancellationPreservationError{err: fmt.Errorf("persist cancellation recovery baseline: %w", err)}
-	}
-	return nil
-}
-
-func (l *Loop) finalizeCancellationPreservation(cook *cookHandle) error {
-	if _, err := l.prepareCancellationPreservation(cook); err != nil {
-		return &cancellationPreservationError{err: err}
-	}
-	if err := l.persistWorktreePreservationMetadata(cook); err != nil {
-		return &cancellationPreservationError{err: fmt.Errorf("persist cancellation recovery metadata: %w", err)}
-	}
-	return nil
-}
-
-func (l *Loop) prepareCancellationPreservation(cook *cookHandle) (*worktreePreservation, error) {
-	record := l.buildWorktreePreservation(cook, failureKindCancellation, nil)
-	if record == nil {
 		return nil, nil
-	}
-	cook.failureKind = failureKindCancellation
-	cook.preservation = record
-	if record.Dirty {
-		checkpointPath, err := l.writeCancellationCheckpoint(record)
-		if err != nil {
-			return record, fmt.Errorf("preserve dirty cook worktree checkpoint: %w", err)
-		}
-		record.CheckpointPath = checkpointPath
 	}
 	return record, nil
 }
@@ -351,24 +313,31 @@ func sanitizeRecoveryName(value string) string {
 	}, value)
 }
 
-func hasWorktreePreservationMetadata(extra map[string]json.RawMessage) bool {
+func worktreePreservationFromExtra(extra map[string]json.RawMessage) *worktreePreservation {
 	if len(extra) == 0 {
-		return false
+		return nil
 	}
 	raw, ok := extra[worktreePreservationExtraKey]
 	if !ok || len(raw) == 0 {
-		return false
+		return nil
 	}
 	var record worktreePreservation
-	return json.Unmarshal(raw, &record) == nil && (record.Branch != "" || record.RemoteBranch != "" || record.WorktreePath != "" || record.Head != "" || record.RemoteHead != "")
+	if json.Unmarshal(raw, &record) != nil {
+		return nil
+	}
+	if record.Branch == "" && record.RemoteBranch == "" && record.WorktreePath == "" && record.Head == "" && record.RemoteHead == "" {
+		return nil
+	}
+	return &record
+}
+
+func hasWorktreePreservationMetadata(extra map[string]json.RawMessage) bool {
+	return worktreePreservationFromExtra(extra) != nil
 }
 
 func preservedWorktreeResumeContext(extra map[string]json.RawMessage) string {
-	if !hasWorktreePreservationMetadata(extra) {
-		return ""
-	}
-	var record worktreePreservation
-	if err := json.Unmarshal(extra[worktreePreservationExtraKey], &record); err != nil {
+	record := worktreePreservationFromExtra(extra)
+	if record == nil {
 		return ""
 	}
 	parts := []string{}

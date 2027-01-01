@@ -180,24 +180,36 @@ func (l *Loop) worktreeHasChanges(cook *cookHandle) (bool, error) {
 	return l.deps.Worktree.HasUnmergedCommits(worktreeName)
 }
 
-func (l *Loop) readSessionSyncResult(sessionID string) (loopruntime.SyncResult, bool, error) {
+type sessionSpawnMetadata struct {
+	Sync     loopruntime.SyncResult `json:"sync"`
+	Delivery loopruntime.SyncResult `json:"delivery"`
+	Runtime  string                 `json:"runtime"`
+}
+
+func (l *Loop) readSessionSpawnMetadata(sessionID string) (sessionSpawnMetadata, bool, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
-		return loopruntime.SyncResult{}, false, nil
+		return sessionSpawnMetadata{}, false, nil
 	}
 	path := filepath.Join(l.runtimeDir, "sessions", sessionID, "spawn.json")
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return loopruntime.SyncResult{}, false, nil
+			return sessionSpawnMetadata{}, false, nil
 		}
-		return loopruntime.SyncResult{}, false, fmt.Errorf("read spawn metadata: %w", err)
+		return sessionSpawnMetadata{}, false, fmt.Errorf("read spawn metadata: %w", err)
 	}
-	var payload struct {
-		Sync loopruntime.SyncResult `json:"sync"`
-	}
+	var payload sessionSpawnMetadata
 	if err := json.Unmarshal(data, &payload); err != nil {
-		return loopruntime.SyncResult{}, false, fmt.Errorf("parse spawn metadata: %w", err)
+		return sessionSpawnMetadata{}, false, fmt.Errorf("parse spawn metadata: %w", err)
+	}
+	return payload, true, nil
+}
+
+func (l *Loop) readSessionSyncResult(sessionID string) (loopruntime.SyncResult, bool, error) {
+	payload, found, err := l.readSessionSpawnMetadata(sessionID)
+	if err != nil || !found {
+		return loopruntime.SyncResult{}, false, err
 	}
 	if strings.TrimSpace(payload.Sync.Type) == "" && strings.TrimSpace(payload.Sync.Branch) == "" {
 		return loopruntime.SyncResult{}, false, nil
@@ -213,28 +225,16 @@ func (l *Loop) readSessionSyncResult(sessionID string) (loopruntime.SyncResult, 
 // cancellation preservation.
 func (l *Loop) readSessionDeliveryResult(sessionID string) (loopruntime.SyncResult, bool, error) {
 	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return loopruntime.SyncResult{}, false, nil
+	payload, found, err := l.readSessionSpawnMetadata(sessionID)
+	if err != nil || !found {
+		return loopruntime.SyncResult{}, false, err
 	}
-	sessionDir := filepath.Join(l.runtimeDir, "sessions", sessionID)
-	spawnPath := filepath.Join(sessionDir, "spawn.json")
-	data, err := os.ReadFile(spawnPath)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			return loopruntime.SyncResult{}, false, fmt.Errorf("read spawn metadata: %w", err)
-		}
-	} else {
-		var payload struct {
-			Delivery loopruntime.SyncResult `json:"delivery"`
-		}
-		if err := json.Unmarshal(data, &payload); err != nil {
-			return loopruntime.SyncResult{}, false, fmt.Errorf("parse spawn metadata: %w", err)
-		}
-		if branch := strings.TrimSpace(payload.Delivery.Branch); branch != "" {
-			return loopruntime.SyncResult{Type: loopruntime.SyncResultTypeBranch, Branch: branch}, true, nil
-		}
+	if branch := strings.TrimSpace(payload.Delivery.Branch); branch != "" {
+		return loopruntime.SyncResult{Type: loopruntime.SyncResultTypeBranch, Branch: branch}, true, nil
 	}
-
+	if branch := remoteDeliveryBranchForRuntime(payload.Runtime, sessionID); branch != "" {
+		return loopruntime.SyncResult{Type: loopruntime.SyncResultTypeBranch, Branch: branch}, true, nil
+	}
 	return loopruntime.SyncResult{}, false, nil
 }
 

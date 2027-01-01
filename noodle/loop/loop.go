@@ -199,6 +199,7 @@ func (l *Loop) Shutdown() {
 		activeSessions := l.activeSessionsSnapshot()
 		adoptedSessions := l.adoptedSessionIDsSnapshot()
 
+		l.preserveActiveCooksForShutdown()
 		l.terminateActiveSessions(activeSessions)
 		l.terminateAdoptedSessions(adoptedSessions)
 		if l.waitForActiveSessionExit(shutdownDeadline, activeSessions) {
@@ -255,8 +256,20 @@ func (l *Loop) terminateActiveSessions(sessions []loopruntime.SessionHandle) {
 }
 
 func (l *Loop) forceKillActiveSessions(sessions []loopruntime.SessionHandle) {
+	cooksBySession := make(map[string]*cookHandle, len(l.cooks.activeCooksByOrder))
+	for _, cook := range l.cooks.activeCooksByOrder {
+		if cook != nil && cook.session != nil {
+			cooksBySession[cook.session.ID()] = cook
+		}
+	}
 	for _, session := range sessions {
-		if err := session.ForceKill(); err != nil {
+		var err error
+		if cook := cooksBySession[session.ID()]; cook != nil {
+			err = l.forceKillCookDuringShutdown(cook)
+		} else {
+			err = session.ForceKill()
+		}
+		if err != nil {
 			l.logger.Warn("shutdown force kill session failed", "session", session.ID(), "error", err)
 		}
 	}
@@ -636,7 +649,7 @@ func (l *Loop) shutdownAndDrain() {
 			"leaked_watchers", l.watcherCount.Load(),
 		)
 		for orderID, cook := range l.cooks.activeCooksByOrder {
-			if err := cook.session.ForceKill(); err != nil {
+			if err := l.forceKillCookDuringShutdown(cook); err != nil {
 				l.logger.Warn("force kill leaked session failed", "order_id", orderID, "session_id", cook.session.ID(), "error", err)
 			}
 			l.logger.Warn("cancelled leaked session", "order_id", orderID, "session_id", cook.session.ID())
