@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/poteto/noodle/internal/githubrepo"
@@ -106,6 +107,24 @@ func repositoryName(item githubProjectItem) string {
 		return ""
 	}
 	return name
+}
+
+func projectRepositoriesFromItems(items []githubProjectItem) []string {
+	repositories := make([]string, 0, len(items))
+	seen := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		name := repositoryName(item)
+		if name == "" {
+			continue
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		repositories = append(repositories, name)
+	}
+	sort.Strings(repositories)
+	return repositories
 }
 
 func repositoryURL(repository string) string {

@@ -25,15 +25,17 @@ const (
 )
 
 type githubProjectSyncCache struct {
-	Path        string
-	TTL         time.Duration
-	Fingerprint string
+	Path                    string
+	ProjectRepositoriesPath string
+	TTL                     time.Duration
+	Fingerprint             string
 }
 
 type githubProjectSyncCacheFile struct {
-	FetchedAt   time.Time `json:"fetched_at"`
-	Fingerprint string    `json:"fingerprint"`
-	Output      string    `json:"output"`
+	FetchedAt           time.Time `json:"fetched_at"`
+	Fingerprint         string    `json:"fingerprint"`
+	Output              string    `json:"output"`
+	ProjectRepositories []string  `json:"project_repositories"`
 }
 
 var errGitHubProjectItemNotFound = errors.New("github project item not found")
@@ -181,7 +183,11 @@ func githubProjectsEdit(id string) error {
 func defaultGitHubProjectSyncCache() githubProjectSyncCache {
 	return githubProjectSyncCache{
 		Path: envOrDefault("NOODLE_GITHUB_PROJECTS_CACHE_PATH", filepath.Join(".noodle", "cache", "github-projects-sync.json")),
-		TTL:  githubProjectSyncCacheTTLFromEnv(),
+		ProjectRepositoriesPath: envOrDefault(
+			"NOODLE_GITHUB_PROJECT_REPOSITORIES_PATH",
+			githubrepo.ProjectRepositoryCatalogPath(".noodle"),
+		),
+		TTL: githubProjectSyncCacheTTLFromEnv(),
 	}
 }
 
@@ -218,14 +224,15 @@ func readGitHubProjectSyncCache(cache githubProjectSyncCache) (githubProjectSync
 	return cached, true
 }
 
-func writeGitHubProjectSyncCache(cache githubProjectSyncCache, output string) {
+func writeGitHubProjectSyncCache(cache githubProjectSyncCache, output string, projectRepositories []string) {
 	if strings.TrimSpace(cache.Path) == "" || cache.TTL <= 0 || output == "" {
 		return
 	}
 	payload, err := json.Marshal(githubProjectSyncCacheFile{
-		FetchedAt:   time.Now().UTC(),
-		Fingerprint: cache.Fingerprint,
-		Output:      output,
+		FetchedAt:           time.Now().UTC(),
+		Fingerprint:         cache.Fingerprint,
+		Output:              output,
+		ProjectRepositories: projectRepositories,
 	})
 	if err != nil {
 		return

@@ -64,6 +64,26 @@ describe("RepositorySettingsPage", () => {
     expect(screen.getByText("Uses your signed-in GitHub CLI account")).toBeInTheDocument();
   });
 
+  it("lists Kyron and project-dashboard as independent Project exclusions", async () => {
+    currentSettings = {
+      ...currentSettings,
+      excluded_project_repositories: [],
+      project_repositories: ["markbentzjr/kyron", "markbentzjr/project-dashboard"],
+    };
+    renderPage();
+
+    expect(
+      await screen.findByRole("checkbox", {
+        name: "Include markbentzjr/kyron from the project board",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Include markbentzjr/project-dashboard from the project board",
+      }),
+    ).toBeInTheDocument();
+  });
+
   it("updates project-board inclusion from its checkbox", async () => {
     const user = userEvent.setup();
     renderPage();

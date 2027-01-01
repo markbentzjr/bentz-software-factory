@@ -65,7 +65,10 @@ func syncGitHubProjectBacklogWithSettings(
 	reportGitHubSyncWarnings(verificationWarnings)
 	cacheAllowed := len(verificationWarnings) == 0
 	if cacheAllowed {
-		if cached, ok := readGitHubProjectSyncCache(cache); ok && time.Since(cached.FetchedAt) < cache.TTL {
+		if cached, ok := readGitHubProjectSyncCache(cache); ok &&
+			time.Since(cached.FetchedAt) < cache.TTL &&
+			cached.ProjectRepositories != nil {
+			writeGitHubProjectRepositoryCatalog(cache, cached.ProjectRepositories)
 			_, err := io.WriteString(out, cached.Output)
 			return err
 		}
@@ -75,12 +78,18 @@ func syncGitHubProjectBacklogWithSettings(
 	if err != nil {
 		if cacheAllowed {
 			if cached, ok := readGitHubProjectSyncCache(cache); ok {
+				if cached.ProjectRepositories != nil {
+					writeGitHubProjectRepositoryCatalog(cache, cached.ProjectRepositories)
+				}
 				_, writeErr := io.WriteString(out, cached.Output)
 				return writeErr
 			}
 		}
 		return err
 	}
+
+	projectRepositories := projectRepositoriesFromItems(items)
+	writeGitHubProjectRepositoryCatalog(cache, projectRepositories)
 
 	backlogItems, issueWarnings := githubRepositoryBacklogItems(ctx, cli, items, verifiedSettings, state)
 	reportGitHubSyncWarnings(issueWarnings)
@@ -93,10 +102,19 @@ func syncGitHubProjectBacklogWithSettings(
 		}
 	}
 	if cacheAllowed && len(issueWarnings) == 0 {
-		writeGitHubProjectSyncCache(cache, encoded.String())
+		writeGitHubProjectSyncCache(cache, encoded.String(), projectRepositories)
 	}
 	_, err = out.Write(encoded.Bytes())
 	return err
+}
+
+func writeGitHubProjectRepositoryCatalog(cache githubProjectSyncCache, repositories []string) {
+	if strings.TrimSpace(cache.ProjectRepositoriesPath) == "" {
+		return
+	}
+	if err := githubrepo.WriteProjectRepositoryCatalog(cache.ProjectRepositoriesPath, repositories); err != nil {
+		reportGitHubSyncWarnings([]error{err})
+	}
 }
 
 func githubRepositorySyncFingerprint(

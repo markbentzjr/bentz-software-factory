@@ -205,7 +205,7 @@ func TestGetConfigReturnsModelSelectionOptionsAndAgentAssignments(t *testing.T) 
 	}
 }
 
-func TestGetRepositoriesReturnsSettingsAndLatestProjectTargets(t *testing.T) {
+func TestGetRepositoriesReturnsProjectCatalogAndKeepsIssueSettings(t *testing.T) {
 	runtimeDir := t.TempDir()
 	if err := githubrepo.WriteSettings(githubrepo.SettingsPath(runtimeDir), githubrepo.Settings{
 		IssueSources:                []githubrepo.Repository{{Name: "contributor/repo", Permission: "WRITE"}},
@@ -213,12 +213,13 @@ func TestGetRepositoriesReturnsSettingsAndLatestProjectTargets(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("write settings: %v", err)
 	}
-	miseData := `{"backlog":[
-		{"id":"1","title":"first","repository":"owner/alpha"},
-		{"id":"2","title":"second","repository_url":"https://github.com/Owner/Beta/issues/2"},
-		{"id":"3","title":"duplicate","repository":"owner/alpha"},
-		{"id":"4","title":"linked issue","source":"github-repository","repository":"owner/direct"}
-	]}`
+	if err := githubrepo.WriteProjectRepositoryCatalog(
+		githubrepo.ProjectRepositoryCatalogPath(runtimeDir),
+		[]string{"markbentzjr/project-dashboard", "markbentzjr/kyron"},
+	); err != nil {
+		t.Fatalf("write project repository catalog: %v", err)
+	}
+	miseData := `{"backlog":[{"id":"1","title":"only active item","repository":"markbentzjr/kyron"}]}`
 	if err := os.WriteFile(filepath.Join(runtimeDir, "mise.json"), []byte(miseData), 0o644); err != nil {
 		t.Fatalf("write mise: %v", err)
 	}
@@ -245,7 +246,7 @@ func TestGetRepositoriesReturnsSettingsAndLatestProjectTargets(t *testing.T) {
 	if len(response.ExcludedProjectRepositories) != 1 || response.ExcludedProjectRepositories[0] != "blocked/repo" {
 		t.Fatalf("excluded repositories = %#v", response.ExcludedProjectRepositories)
 	}
-	if got := strings.Join(response.ProjectRepositories, ","); got != "owner/alpha,owner/beta" {
+	if got := strings.Join(response.ProjectRepositories, ","); got != "markbentzjr/kyron,markbentzjr/project-dashboard" {
 		t.Fatalf("Project repositories = %q", got)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -198,6 +199,7 @@ func TestSyncGitHubBacklogFiltersAndAddsLinkedRepositoryIssues(t *testing.T) {
 		itemList: githubProjectItemsWithRepositoriesFixture,
 		issues:   linkedRepositoryIssuesFixture,
 	}
+	catalogPath := githubrepo.ProjectRepositoryCatalogPath(t.TempDir())
 	settings := githubrepo.Settings{
 		IssueSources: []githubrepo.Repository{{
 			Name:       "contributor/repo",
@@ -211,12 +213,19 @@ func TestSyncGitHubBacklogFiltersAndAddsLinkedRepositoryIssues(t *testing.T) {
 		&out,
 		cli,
 		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
-		githubProjectSyncCache{},
+		githubProjectSyncCache{ProjectRepositoriesPath: catalogPath},
 		settings,
 		githubrepo.IssueState{},
 	)
 	if err != nil {
 		t.Fatalf("sync: %v", err)
+	}
+	projectRepositories, err := githubrepo.ReadProjectRepositoryCatalog(catalogPath)
+	if err != nil {
+		t.Fatalf("read project repository catalog: %v", err)
+	}
+	if got := strings.Join(projectRepositories, ","); got != "blocked/repo,contributor/repo,markbentzjr/project-dashboard" {
+		t.Fatalf("project repository catalog = %q", got)
 	}
 
 	items := decodeBacklogOutput(t, out.String())
@@ -646,6 +655,7 @@ func TestSyncGitHubProjectBacklogCachesSuccessfulOutput(t *testing.T) {
 		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
 		TTL:  5 * time.Minute,
 	}
+	catalogPath := githubrepo.ProjectRepositoryCatalogPath(t.TempDir())
 	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
 	cfg := githubProjectConfig{Owner: "markbentzjr", Number: "2"}
 
@@ -654,6 +664,7 @@ func TestSyncGitHubProjectBacklogCachesSuccessfulOutput(t *testing.T) {
 		t.Fatalf("first sync: %v", err)
 	}
 	var second bytes.Buffer
+	cache.ProjectRepositoriesPath = catalogPath
 	if err := syncGitHubProjectBacklogDefault(context.Background(), &second, cli, cfg, cache); err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
@@ -662,6 +673,13 @@ func TestSyncGitHubProjectBacklogCachesSuccessfulOutput(t *testing.T) {
 	}
 	if second.String() != first.String() {
 		t.Fatalf("cached output changed\nfirst: %q\nsecond: %q", first.String(), second.String())
+	}
+	repositories, err := githubrepo.ReadProjectRepositoryCatalog(catalogPath)
+	if err != nil {
+		t.Fatalf("read repository catalog from cache: %v", err)
+	}
+	if got := strings.Join(repositories, ","); got != "markbentzjr/project-dashboard" {
+		t.Fatalf("repository catalog = %q", got)
 	}
 }
 
@@ -676,7 +694,7 @@ func TestSyncGitHubProjectBacklogFreshCacheSkipsGitHub(t *testing.T) {
 		githubrepo.IssueState{},
 	)
 	cachedOutput := "{\"id\":\"cached-item\"}\n"
-	writeGitHubProjectSyncCache(cache, cachedOutput)
+	writeGitHubProjectSyncCache(cache, cachedOutput, []string{})
 	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture, failOn: "item-list"}
 
 	var out bytes.Buffer
@@ -692,12 +710,63 @@ func TestSyncGitHubProjectBacklogFreshCacheSkipsGitHub(t *testing.T) {
 	}
 }
 
+func TestSyncGitHubProjectBacklogRefreshesFreshCacheWithoutRepositoryCatalog(t *testing.T) {
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  5 * time.Minute,
+	}
+	cache.Fingerprint = githubRepositorySyncFingerprint(
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	)
+	cache.ProjectRepositoriesPath = githubrepo.ProjectRepositoryCatalogPath(t.TempDir())
+	cacheFile, err := json.Marshal(githubProjectSyncCacheFile{
+		FetchedAt:   time.Now().UTC(),
+		Fingerprint: cache.Fingerprint,
+		Output:      "{\"id\":\"old-cache-item\"}\n",
+	})
+	if err != nil {
+		t.Fatalf("encode old cache: %v", err)
+	}
+	if err := os.WriteFile(cache.Path, cacheFile, 0o644); err != nil {
+		t.Fatalf("write old cache: %v", err)
+	}
+	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
+
+	var out bytes.Buffer
+	err = syncGitHubProjectBacklogDefault(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		cache,
+	)
+	if err != nil {
+		t.Fatalf("sync without cached repository catalog: %v", err)
+	}
+	if len(cli.calls) == 0 {
+		t.Fatal("sync reused a cache without repository metadata")
+	}
+	if strings.Contains(out.String(), "old-cache-item") {
+		t.Fatalf("sync reused outdated cache output: %q", out.String())
+	}
+
+	repositories, err := githubrepo.ReadProjectRepositoryCatalog(cache.ProjectRepositoriesPath)
+	if err != nil {
+		t.Fatalf("read refreshed project repository catalog: %v", err)
+	}
+	if got := strings.Join(repositories, ","); got != "markbentzjr/project-dashboard" {
+		t.Fatalf("refreshed project repository catalog = %q", got)
+	}
+}
+
 func TestSyncGitHubProjectBacklogInvalidatesCacheWithoutScopeFingerprint(t *testing.T) {
 	cache := githubProjectSyncCache{
 		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
 		TTL:  5 * time.Minute,
 	}
-	writeGitHubProjectSyncCache(cache, "{\"id\":\"pre-scope-cache\"}\n")
+	writeGitHubProjectSyncCache(cache, "{\"id\":\"pre-scope-cache\"}\n", []string{})
 	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
 
 	var out bytes.Buffer
@@ -729,7 +798,7 @@ func TestSyncGitHubProjectBacklogFallsBackToStaleCache(t *testing.T) {
 		githubrepo.IssueState{},
 	)
 	cachedOutput := "{\"id\":\"cached-item\"}\n"
-	writeGitHubProjectSyncCache(cache, cachedOutput)
+	writeGitHubProjectSyncCache(cache, cachedOutput, []string{})
 	time.Sleep(time.Millisecond)
 	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture, failOn: "item-list"}
 
