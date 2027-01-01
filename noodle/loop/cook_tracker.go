@@ -5,5 +5,6 @@ type cookTracker struct {
 	activeCooksByOrder map[string]*cookHandle
 	adoptedTargets     map[string]string
 	adoptedSessions    []string
+	adoptedCooks       map[string]*cookHandle
 	pendingReview      map[string]*pendingReviewCook
 }

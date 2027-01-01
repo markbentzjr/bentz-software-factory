@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -78,12 +79,23 @@ func (l *Loop) applyStageResult(ctx context.Context, result StageResult) error {
 	if cook.generation != result.Generation {
 		return nil
 	}
-	l.trackCookCompleted(cook, result)
-	delete(l.cooks.activeCooksByOrder, cook.orderID)
+	cancelled := result.Status == StageResultCancelled
+	if !cancelled {
+		l.trackCookCompleted(cook, result)
+		delete(l.cooks.activeCooksByOrder, cook.orderID)
+	}
 	if err := l.handleCompletion(ctx, cook, result.Status, string(result.Status)); err != nil {
+		var preservationErr *cancellationPreservationError
+		if cancelled && errors.As(err, &preservationErr) {
+			return err
+		}
 		if conflictErr := l.handleMergeConflict(cook, err); conflictErr != nil {
 			return conflictErr
 		}
+	}
+	if cancelled {
+		l.trackCookCompleted(cook, result)
+		delete(l.cooks.activeCooksByOrder, cook.orderID)
 	}
 	return nil
 }
@@ -141,6 +153,11 @@ func (l *Loop) handleCompletion(ctx context.Context, cook *cookHandle, resultSta
 			return l.parkPendingReview(cook, reason)
 		}
 		mergeable := canMerge && canAutoMerge
+		if mergeable {
+			if err := l.validateMergeLifecycle(cook); err != nil {
+				return err
+			}
+		}
 		if err := l.emitEventChecked(ingest.EventStageCompleted, l.mergeLifecyclePayload(cook, mergeable)); err != nil {
 			return err
 		}
@@ -240,9 +257,17 @@ func (l *Loop) handleStageFailure(ctx context.Context, cook *cookHandle, resultS
 	reason := "cook exited with status " + status
 	if resultStatus == StageResultCancelled {
 		reason = "cook cancelled with status " + status
+		if err := l.finalizeCancellationPreservation(cook); err != nil {
+			return err
+		}
 	}
 	if detail := l.terminalFailureDetail(cook); detail != "" && !strings.Contains(reason, detail) {
 		reason += ": " + detail
+	}
+	if resultStatus == StageResultCancelled {
+		if summary := worktreePreservationSummary(cook.preservation); summary != "" {
+			reason += "; " + summary
+		}
 	}
 	return l.failStage(nil, cook, reason)
 }
@@ -266,7 +291,9 @@ func (l *Loop) failStage(_ context.Context, cook *cookHandle, reason string) err
 	if err := l.syncPendingReviewProjection(); err != nil {
 		return err
 	}
-	l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil)
+	if err := l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil); err != nil {
+		return err
+	}
 	l.classifyOrderHard(
 		"cycle.stage_terminal",
 		OrderFailureClassStageTerminal,
@@ -277,7 +304,9 @@ func (l *Loop) failStage(_ context.Context, cook *cookHandle, reason string) err
 	)
 
 	l.forwardToScheduler(cook, "stage_failed", reason, nil)
-	l.cleanupCookWorktree(cook)
+	if cook.failureKind != failureKindCancellation {
+		l.cleanupCookWorktree(cook)
+	}
 	return nil
 }
 
@@ -419,6 +448,10 @@ func (l *Loop) collectAdoptedCompletions(ctx context.Context) error {
 		l.logger.Info("adopted session completed", "order", targetID, "session", sessionID, "status", status)
 		resultStatus, _ := stageResultFromSessionMetaStatus(status)
 		if err := l.handleCompletion(ctx, cook, resultStatus, status); err != nil {
+			var preservationErr *cancellationPreservationError
+			if resultStatus == StageResultCancelled && errors.As(err, &preservationErr) {
+				return err
+			}
 			if conflictErr := l.handleMergeConflict(cook, err); conflictErr != nil {
 				return conflictErr
 			}

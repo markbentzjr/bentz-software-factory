@@ -22,6 +22,8 @@ import (
 
 func TestMergeCookWorktreeUsesRemoteBranchSyncResult(t *testing.T) {
 	projectDir := t.TempDir()
+	initGitRepoForTest(t, projectDir)
+	runGitInRepo(t, projectDir, "update-ref", "refs/remotes/origin/noodle/session-a", "HEAD")
 	runtimeDir := filepath.Join(projectDir, ".noodle")
 	sessionID := "session-a"
 	sessionPath := filepath.Join(runtimeDir, "sessions", sessionID)
@@ -58,8 +60,109 @@ func TestMergeCookWorktreeUsesRemoteBranchSyncResult(t *testing.T) {
 	if len(wt.remoteMerged) != 1 || wt.remoteMerged[0] != "noodle/session-a" {
 		t.Fatalf("unexpected remote merges: %#v", wt.remoteMerged)
 	}
+	if len(wt.remoteMergeHeads) != 1 || wt.remoteMergeHeads[0] == "" {
+		t.Fatalf("remote merge did not pin an exact head: %#v", wt.remoteMergeHeads)
+	}
 	if len(wt.merged) != 0 {
 		t.Fatalf("expected no local merge, got %#v", wt.merged)
+	}
+}
+
+func TestMergeCookWorktreeRemoteRequiresExactHead(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	sessionID := "session-unpinned"
+	sessionPath := filepath.Join(runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionPath, 0o755); err != nil {
+		t.Fatalf("mkdir session path: %v", err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(sessionPath, "spawn.json"),
+		[]byte(`{"sync":{"type":"branch","branch":"noodle/session-unpinned"}}`),
+		0o644,
+	); err != nil {
+		t.Fatalf("write spawn metadata: %v", err)
+	}
+
+	wt := &fakeWorktree{}
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes: map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree: wt,
+		Adapter:  &fakeAdapterRunner{},
+		Mise:     &fakeMise{},
+		Monitor:  fakeMonitor{},
+		Registry: testLoopRegistry(),
+		Now:      time.Now,
+	})
+	cook := &cookHandle{
+		cookIdentity: cookIdentity{orderID: "42", stage: Stage{TaskKey: "execute", Skill: "execute", Provider: "claude", Model: "claude-sonnet-4-6"}},
+		session:      &mockSession{id: sessionID, status: "completed", done: make(chan struct{})},
+		worktreeName: "42",
+	}
+	if err := l.mergeCookWorktree(context.Background(), cook); err == nil {
+		t.Fatal("remote merge without an exact head was not rejected")
+	}
+	if len(wt.remoteMerged) != 0 {
+		t.Fatalf("unpinned remote merge was attempted: %#v", wt.remoteMerged)
+	}
+}
+
+func TestRequeuedRemoteMergeRetainsRemoteIdentity(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatalf("mkdir runtime: %v", err)
+	}
+	ordersPath := filepath.Join(runtimeDir, "orders.json")
+	orders := OrdersFile{Orders: []Order{testOrder("order-remote", "execute", "execute", "claude", "claude-opus-4-6")}}
+	if err := writeOrdersAtomic(ordersPath, orders); err != nil {
+		t.Fatalf("write orders: %v", err)
+	}
+
+	wt := &fakeWorktree{}
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes:   map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree:   wt,
+		Adapter:    &fakeAdapterRunner{},
+		Mise:       &fakeMise{},
+		Monitor:    fakeMonitor{},
+		Registry:   testLoopRegistry(),
+		Now:        time.Now,
+		OrdersFile: ordersPath,
+	})
+	l.mergeQueue.Close()
+	l.mergeQueue = nil
+	l.canonicalLoaded = true
+	l.syncCanonicalOrderFromLegacy(orders.Orders[0])
+	stage := l.canonical.Orders["order-remote"].Stages[0]
+	stage.Status = state.StageMerging
+	remoteHead := strings.Repeat("a", 40)
+	stage.Merge = &state.MergeRecoveryNode{
+		WorktreeName: "order-remote-0-execute",
+		Mode:         "remote",
+		Branch:       "noodle/remote-branch",
+		RemoteHead:   remoteHead,
+	}
+	order := l.canonical.Orders["order-remote"]
+	order.Stages[0] = stage
+	l.canonical.Orders["order-remote"] = order
+
+	md := mergeRecoveryStage{
+		orderID:     "order-remote",
+		stage:       stage,
+		checkBranch: "noodle/remote-branch",
+	}
+	if err := l.requeueStaleMerge(md); err != nil {
+		t.Fatalf("requeueStaleMerge: %v", err)
+	}
+	if len(wt.remoteMerged) != 1 || wt.remoteMerged[0] != "noodle/remote-branch" {
+		t.Fatalf("requeued remote merge did not use remote branch: remote=%#v local=%#v", wt.remoteMerged, wt.merged)
+	}
+	if len(wt.merged) != 0 {
+		t.Fatalf("requeued remote merge used local worktree: %#v", wt.merged)
+	}
+	if len(wt.remoteMergeHeads) != 1 || wt.remoteMergeHeads[0] != remoteHead {
+		t.Fatalf("requeued remote merge heads = %#v, want [%s]", wt.remoteMergeHeads, remoteHead)
 	}
 }
 
@@ -103,6 +206,8 @@ func TestCycleMergeConflictMarksFailedAndSkips(t *testing.T) {
 	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
 		t.Fatalf("mkdir runtime: %v", err)
 	}
+	initGitRepoForTest(t, projectDir)
+	runGitInRepo(t, projectDir, "update-ref", "refs/remotes/origin/noodle/session-a", "HEAD")
 	orders := OrdersFile{Orders: []Order{testOrder("42", "execute", "execute", "claude", "claude-sonnet-4-6")}}
 	ordersPath := filepath.Join(runtimeDir, "orders.json")
 	if err := writeOrdersAtomic(ordersPath, orders); err != nil {
@@ -157,6 +262,22 @@ func TestCycleMergeConflictMarksFailedAndSkips(t *testing.T) {
 	pending := l.cooks.pendingReview["42"]
 	if !strings.Contains(pending.reason, "merge conflict") {
 		t.Fatalf("pending review reason = %q, want 'merge conflict'", pending.reason)
+	}
+
+	updated, err := readOrders(ordersPath)
+	if err != nil {
+		t.Fatalf("read orders after conflict: %v", err)
+	}
+	stage := updated.Orders[0].Stages[0]
+	if got := extraString(stage.Extra, failureKindExtraKey); got != string(worktree.MergeFailureKindConflict) {
+		t.Fatalf("failure kind = %q, want %q", got, worktree.MergeFailureKindConflict)
+	}
+	var preservation worktreePreservation
+	if err := json.Unmarshal(stage.Extra[worktreePreservationExtraKey], &preservation); err != nil {
+		t.Fatalf("decode conflict preservation metadata: %v", err)
+	}
+	if preservation.OrderID != "42" || preservation.StageIndex != 0 || preservation.Branch == "" || preservation.WorktreePath == "" {
+		t.Fatalf("incomplete conflict preservation metadata: %#v", preservation)
 	}
 }
 
@@ -339,6 +460,8 @@ func TestAutoMergeWithRemoteSyncResult(t *testing.T) {
 	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
 		t.Fatalf("mkdir runtime: %v", err)
 	}
+	initGitRepoForTest(t, projectDir)
+	runGitInRepo(t, projectDir, "update-ref", "refs/remotes/origin/noodle/session-a", "HEAD")
 	orders := OrdersFile{Orders: []Order{testOrder("42", "execute", "execute", "claude", "claude-opus-4-6")}}
 	ordersPath := filepath.Join(runtimeDir, "orders.json")
 	if err := writeOrdersAtomic(ordersPath, orders); err != nil {
@@ -468,6 +591,9 @@ func TestStageCompletedPersistsRemoteMergeRecovery(t *testing.T) {
 	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
 		t.Fatalf("mkdir runtime: %v", err)
 	}
+	initGitRepoForTest(t, projectDir)
+	runGitInRepo(t, projectDir, "update-ref", "refs/remotes/origin/noodle/remote-branch", "HEAD")
+	remoteHead := strings.TrimSpace(gitOutputForLoopTest(t, projectDir, "rev-parse", "HEAD"))
 	ordersPath := filepath.Join(runtimeDir, "orders.json")
 	orders := OrdersFile{Orders: []Order{testOrder("order-r", "execute", "execute", "claude", "claude-opus-4-6")}}
 	if err := writeOrdersAtomic(ordersPath, orders); err != nil {
@@ -523,6 +649,9 @@ func TestStageCompletedPersistsRemoteMergeRecovery(t *testing.T) {
 	}
 	if stage.Merge.Branch != "noodle/remote-branch" {
 		t.Fatalf("merge branch = %q, want %q", stage.Merge.Branch, "noodle/remote-branch")
+	}
+	if stage.Merge.RemoteHead != remoteHead {
+		t.Fatalf("merge remote head = %q, want %q", stage.Merge.RemoteHead, remoteHead)
 	}
 }
 
@@ -659,14 +788,27 @@ func TestReconcileMergingStagesMissingMetadataFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("currentOrders: %v", err)
 	}
-	if len(got.Orders) != 1 {
-		t.Fatalf("orders count = %d, want 1", len(got.Orders))
+	var failedOrder *Order
+	var scheduleRecovery *Order
+	for i := range got.Orders {
+		if got.Orders[i].ID == "stuck-1" {
+			failedOrder = &got.Orders[i]
+		}
+		if isScheduleOrder(got.Orders[i]) {
+			scheduleRecovery = &got.Orders[i]
+		}
 	}
-	if got.Orders[0].Status != OrderStatusFailed {
-		t.Errorf("order status = %q, want %q", got.Orders[0].Status, OrderStatusFailed)
+	if failedOrder == nil {
+		t.Fatalf("failed order missing after merging-stage reconciliation: %#v", got.Orders)
 	}
-	if gotStage := got.Orders[0].Stages[0].Status; gotStage != StageStatusFailed {
+	if failedOrder.Status != OrderStatusFailed {
+		t.Errorf("order status = %q, want %q", failedOrder.Status, OrderStatusFailed)
+	}
+	if gotStage := failedOrder.Stages[0].Status; gotStage != StageStatusFailed {
 		t.Errorf("stage status = %q, want %q", gotStage, StageStatusFailed)
+	}
+	if scheduleRecovery == nil || !strings.Contains(scheduleRecovery.Rationale, "stuck-1") {
+		t.Fatalf("merging-stage failure did not create a durable scheduler handoff: %#v", got.Orders)
 	}
 }
 
@@ -795,5 +937,193 @@ func TestExtraString(t *testing.T) {
 				t.Errorf("extraString() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestUnpinnedRemoteMergeFailurePreservesIdentityThroughArchival(t *testing.T) {
+	projectDir := t.TempDir()
+	initGitRepoForTest(t, projectDir)
+	remoteDir := filepath.Join(t.TempDir(), "remote.git")
+	runGitInRepo(t, projectDir, "init", "--bare", remoteDir)
+	runGitInRepo(t, projectDir, "remote", "add", "origin", remoteDir)
+	runGitInRepo(t, projectDir, "push", "origin", "HEAD:refs/heads/noodle/unpinned-cook")
+	remoteHead := strings.TrimSpace(gitOutputForLoopTest(t, projectDir, "rev-parse", "HEAD"))
+
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatalf("mkdir runtime: %v", err)
+	}
+	ordersPath := filepath.Join(runtimeDir, "orders.json")
+	orders := OrdersFile{Orders: []Order{{
+		ID:     "order-unpinned",
+		Title:  "unpinned remote merge recovery",
+		Status: OrderStatusActive,
+		Stages: []Stage{{
+			TaskKey: "execute",
+			Skill:   "execute",
+			Runtime: "process",
+			Status:  StageStatusMerging,
+		}},
+	}}}
+	if err := writeOrdersAtomic(ordersPath, orders); err != nil {
+		t.Fatalf("write orders: %v", err)
+	}
+
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes:   map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree:   &fakeWorktree{},
+		Adapter:    &fakeAdapterRunner{},
+		Mise:       &fakeMise{},
+		Monitor:    fakeMonitor{},
+		Registry:   testLoopRegistry(),
+		Now:        time.Now,
+		OrdersFile: ordersPath,
+	})
+	l.canonical = state.State{
+		Orders: map[string]state.OrderNode{
+			"order-unpinned": {
+				OrderID: "order-unpinned",
+				Status:  state.OrderActive,
+				Stages: []state.StageNode{{
+					StageIndex: 0,
+					TaskKey:    "execute",
+					Skill:      "execute",
+					Runtime:    "process",
+					Status:     state.StageMerging,
+					Merge: &state.MergeRecoveryNode{
+						WorktreeName: "order-unpinned-0-execute",
+						Mode:         "remote",
+						Branch:       "noodle/unpinned-cook",
+						RemoteHead:   "",
+					},
+					Attempts: []state.AttemptNode{{
+						AttemptID:    "order-unpinned-0-0",
+						SessionID:    "cloud-session-unpinned",
+						Status:       state.AttemptCompleted,
+						WorktreeName: "order-unpinned-0-execute",
+					}},
+				}},
+			},
+		},
+		PendingReviews: map[string]state.PendingReviewNode{},
+		Mode:           state.RunModeAuto,
+		SchemaVersion:  statever.Current,
+	}
+	l.canonicalLoaded = true
+
+	if err := l.reconcileMergingStages(); err != nil {
+		t.Fatalf("reconcileMergingStages: %v", err)
+	}
+
+	stage := l.canonical.Orders["order-unpinned"].Stages[0]
+	if stage.Status != state.StageFailed {
+		t.Fatalf("stage status = %q, want %q", stage.Status, state.StageFailed)
+	}
+	if stage.Merge != nil {
+		t.Fatalf("terminal stage retained merge node: %#v", stage.Merge)
+	}
+	if len(stage.Attempts) == 0 || stage.Attempts[len(stage.Attempts)-1].RemoteBranch != "noodle/unpinned-cook" {
+		t.Fatalf("remote branch missing from ordinary attempt metadata: %#v", stage.Attempts)
+	}
+	var preservation worktreePreservation
+	if err := json.Unmarshal(stage.Extra[worktreePreservationExtraKey], &preservation); err != nil {
+		t.Fatalf("decode preservation metadata: %v", err)
+	}
+	if preservation.SessionID != "cloud-session-unpinned" {
+		t.Fatalf("preservation session = %q", preservation.SessionID)
+	}
+	if preservation.Mode != "remote" || preservation.RemoteBranch != "noodle/unpinned-cook" {
+		t.Fatalf("remote identity not preserved: %#v", preservation)
+	}
+	if preservation.RemoteHead != remoteHead {
+		t.Fatalf("remote head = %q, want recovered exact head %q", preservation.RemoteHead, remoteHead)
+	}
+	if preservation.Head != remoteHead {
+		t.Fatalf("head = %q, want recovered exact head %q", preservation.Head, remoteHead)
+	}
+	if reason := extraString(stage.Extra, failureReasonExtraKey); !strings.Contains(reason, "noodle/unpinned-cook") || !strings.Contains(reason, remoteHead) {
+		t.Fatalf("failure reason missing recovery handle: %q", reason)
+	}
+
+	if err := l.reconcileFailedOrders(); err != nil {
+		t.Fatalf("reconcileFailedOrders: %v", err)
+	}
+	updated, err := readOrders(ordersPath)
+	if err != nil {
+		t.Fatalf("read orders after archival: %v", err)
+	}
+	found := false
+	for _, order := range updated.Orders {
+		if order.ID == "order-unpinned" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("startup archival deleted a failed order with unresolved merge preservation")
+	}
+	var scheduleRecovery *Order
+	for i := range updated.Orders {
+		if isScheduleOrder(updated.Orders[i]) {
+			scheduleRecovery = &updated.Orders[i]
+			break
+		}
+	}
+	if scheduleRecovery == nil || !strings.Contains(scheduleRecovery.Rationale, "order-unpinned") {
+		t.Fatalf("failed order retained without durable scheduler handoff: %#v", updated.Orders)
+	}
+	if _, ok := l.canonical.Orders["order-unpinned"]; !ok {
+		t.Fatal("startup archival deleted canonical recovery state")
+	}
+	if len(l.reconciledFailures) != 1 || l.reconciledFailures[0].OrderID != "order-unpinned" {
+		t.Fatalf("preserved failure was not handed to scheduler recovery: %#v", l.reconciledFailures)
+	}
+}
+
+type warningFakeWorktree struct {
+	fakeWorktree
+	warnings []string
+}
+
+func (f *warningFakeWorktree) MergeWithWarnings(name string, opts ...worktree.MergeOpts) (worktree.MergeReport, error) {
+	err := f.fakeWorktree.Merge(name, opts...)
+	return worktree.MergeReport{Warnings: append([]string(nil), f.warnings...)}, err
+}
+
+func TestMergeCookWorktreeEmitsStructuredCleanupWarnings(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatalf("mkdir runtime: %v", err)
+	}
+	wt := &warningFakeWorktree{warnings: []string{"preserved dirty worktree after merge"}}
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes:   map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree:   wt,
+		Adapter:    &fakeAdapterRunner{},
+		Mise:       &fakeMise{},
+		Monitor:    fakeMonitor{},
+		Registry:   testLoopRegistry(),
+		Now:        time.Now,
+		OrdersFile: filepath.Join(runtimeDir, "orders.json"),
+	})
+	cook := &cookHandle{
+		cookIdentity: cookIdentity{orderID: "order-warning", stageIndex: 0},
+		worktreeName: "order-warning-0-execute",
+		mergeMode:    "local",
+	}
+	if err := l.mergeCookWorktree(context.Background(), cook); err != nil {
+		t.Fatalf("mergeCookWorktree: %v", err)
+	}
+	events := readNDJSON(t, filepath.Join(runtimeDir, "loop-events.ndjson"))
+	merged := findEvents(events, LoopEventWorktreeMerged)
+	if len(merged) != 1 {
+		t.Fatalf("worktree.merged events = %d, want 1", len(merged))
+	}
+	var payload WorktreeMergedPayload
+	if err := json.Unmarshal(merged[0].Payload, &payload); err != nil {
+		t.Fatalf("decode worktree merged payload: %v", err)
+	}
+	if len(payload.Warnings) != 1 || !strings.Contains(payload.Warnings[0], "preserved dirty worktree") {
+		t.Fatalf("durable merge event missing cleanup warning: %#v", payload)
 	}
 }

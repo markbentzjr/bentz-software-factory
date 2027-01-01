@@ -59,6 +59,7 @@ type orderStagePayload struct {
 	WorktreeName string `json:"worktree_name"`
 	MergeMode    string `json:"merge_mode"`
 	MergeBranch  string `json:"merge_branch"`
+	MergeHead    string `json:"merge_head"`
 	Error        string `json:"error"`
 	Mergeable    *bool  `json:"mergeable"`
 	ExitCode     *int   `json:"exit_code"`
@@ -220,6 +221,7 @@ func reduceStageCompleted(current state.State, event ingest.StateEvent) (state.S
 			"worktree_name": mergeRecovery.WorktreeName,
 			"merge_mode":    mergeRecovery.Mode,
 			"merge_branch":  mergeRecovery.Branch,
+			"merge_head":    mergeRecovery.RemoteHead,
 		})
 		if err != nil {
 			return current, nil, fmt.Errorf("reduce stage_completed merge: %w", err)
@@ -800,6 +802,9 @@ func finalizeAttempt(stage *state.StageNode, payload orderStagePayload, event in
 	if strings.TrimSpace(payload.WorktreeName) != "" {
 		attempt.WorktreeName = strings.TrimSpace(payload.WorktreeName)
 	}
+	if strings.TrimSpace(payload.MergeBranch) != "" {
+		attempt.RemoteBranch = strings.TrimSpace(payload.MergeBranch)
+	}
 	stage.Attempts[attemptIndex] = attempt
 }
 
@@ -826,6 +831,7 @@ func mergeRecoveryForStage(stage state.StageNode, payload orderStagePayload) (*s
 
 	mergeMode := stringx.Normalize(payload.MergeMode)
 	mergeBranch := strings.TrimSpace(payload.MergeBranch)
+	mergeHead := strings.TrimSpace(payload.MergeHead)
 	switch mergeMode {
 	case "":
 		if mergeBranch != "" {
@@ -835,9 +841,13 @@ func mergeRecoveryForStage(stage state.StageNode, payload orderStagePayload) (*s
 		}
 	case "local":
 		mergeBranch = ""
+		mergeHead = ""
 	case "remote":
 		if mergeBranch == "" {
 			return nil, fmt.Errorf("remote merge missing branch")
+		}
+		if !isHexCommitID(mergeHead) {
+			return nil, fmt.Errorf("remote merge missing exact head")
 		}
 	default:
 		return nil, fmt.Errorf("invalid merge mode %q", payload.MergeMode)
@@ -847,7 +857,21 @@ func mergeRecoveryForStage(stage state.StageNode, payload orderStagePayload) (*s
 		WorktreeName: worktreeName,
 		Mode:         mergeMode,
 		Branch:       mergeBranch,
+		RemoteHead:   mergeHead,
 	}, nil
+}
+
+func isHexCommitID(value string) bool {
+	if len(value) != 40 && len(value) != 64 {
+		return false
+	}
+	for _, r := range value {
+		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F') {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func stageMergeable(stage state.StageNode, payload orderStagePayload) bool {

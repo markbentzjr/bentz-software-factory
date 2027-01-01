@@ -24,10 +24,12 @@ func newShutdownTestSession(id string) *shutdownTestSession {
 	}
 }
 
-func (s *shutdownTestSession) ID() string                          { return s.id }
-func (s *shutdownTestSession) Status() string                      { return "running" }
-func (s *shutdownTestSession) Outcome() loopruntime.SessionOutcome { return loopruntime.SessionOutcome{} }
-func (s *shutdownTestSession) Done() <-chan struct{}               { return s.done }
+func (s *shutdownTestSession) ID() string     { return s.id }
+func (s *shutdownTestSession) Status() string { return "running" }
+func (s *shutdownTestSession) Outcome() loopruntime.SessionOutcome {
+	return loopruntime.SessionOutcome{}
+}
+func (s *shutdownTestSession) Done() <-chan struct{} { return s.done }
 func (s *shutdownTestSession) TotalCost() float64    { return 0 }
 func (s *shutdownTestSession) VerdictPath() string   { return "" }
 func (s *shutdownTestSession) Controller() loopruntime.AgentController {
@@ -54,12 +56,18 @@ func (s *shutdownTestSession) ForceKill() error {
 
 func TestShutdownEscalatesToForceKillWhenSessionStaysAlive(t *testing.T) {
 	session := newShutdownTestSession("session-1")
+	adopted := newShutdownTestSession("adopted-session-1")
 	loop := &Loop{
 		runtimeDir: t.TempDir(),
 		logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 		cooks: cookTracker{
 			activeCooksByOrder: map[string]*cookHandle{
 				"order-1": {session: session},
+			},
+			adoptedTargets:  map[string]string{"order-adopted": adopted.ID()},
+			adoptedSessions: []string{adopted.ID()},
+			adoptedCooks: map[string]*cookHandle{
+				"order-adopted": {session: adopted},
 			},
 		},
 	}
@@ -71,6 +79,12 @@ func TestShutdownEscalatesToForceKillWhenSessionStaysAlive(t *testing.T) {
 	}
 	if got := session.forceKillCalls.Load(); got != 1 {
 		t.Fatalf("force kill calls = %d, want 1", got)
+	}
+	if got := adopted.terminateCalls.Load(); got != 1 {
+		t.Fatalf("adopted terminate calls = %d, want 1", got)
+	}
+	if got := adopted.forceKillCalls.Load(); got != 1 {
+		t.Fatalf("adopted force kill calls = %d, want 1", got)
 	}
 	select {
 	case <-session.done:

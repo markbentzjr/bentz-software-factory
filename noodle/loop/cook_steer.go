@@ -20,7 +20,7 @@ func (l *Loop) killCook(name string) error {
 	}
 	for _, cook := range l.cooks.activeCooksByOrder {
 		if cook.worktreeName == name || cook.session.ID() == name {
-			return cook.session.ForceKill()
+			return l.forceKillCookWithPreservation(cook, cancellationCompletionWatcher)
 		}
 	}
 	return fmt.Errorf("session not found")
@@ -156,15 +156,9 @@ func (l *Loop) steerRespawn(cook *cookHandle, prompt string) error {
 		steerPrompt = "Resume context: " + resumeCtx + "\n\nChef steering: " + steerPrompt
 	}
 
-	if err := cook.session.ForceKill(); err != nil {
+	if err := l.forceKillCookWithPreservation(cook, cancellationCompletionSuppress); err != nil {
 		return err
 	}
-	l.trackCookCompleted(cook, StageResult{
-		SessionID:   cook.session.ID(),
-		Status:      StageResultCancelled,
-		CompletedAt: l.deps.Now(),
-	})
-	delete(l.cooks.activeCooksByOrder, cook.orderID)
 	cand := dispatchCandidate{
 		OrderID:    cook.orderID,
 		StageIndex: cook.stageIndex,

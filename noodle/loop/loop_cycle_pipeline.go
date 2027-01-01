@@ -123,18 +123,13 @@ func (l *Loop) cancelSupersededCook(orderID string, cook *cookHandle, resume boo
 		"order", orderID,
 		"session", cook.session.ID(),
 		"stage", cook.stage.TaskKey)
-	if err := cook.session.ForceKill(); err != nil {
+	if err := l.forceKillCookWithPreservation(cook, cancellationCompletionSuppress); err != nil {
 		l.logger.Warn("cancel superseded cook force kill failed",
 			"order", orderID,
 			"session", cook.session.ID(),
 			"error", err)
+		return err
 	}
-	l.trackCookCompleted(cook, StageResult{
-		SessionID:   cook.session.ID(),
-		Status:      StageResultCancelled,
-		CompletedAt: l.deps.Now(),
-	})
-	delete(l.cooks.activeCooksByOrder, orderID)
 	if resume {
 		if err := l.ensureOrderStageStatus(orderID, cook.stageIndex, StageStatusPending); err != nil {
 			return err
@@ -154,7 +149,6 @@ func (l *Loop) cancelSupersededCook(orderID string, cook *cookHandle, resume boo
 			break
 		}
 	}
-	l.cleanupCookWorktree(cook)
 	return nil
 }
 

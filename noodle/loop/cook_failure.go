@@ -13,7 +13,7 @@ import (
 // builds failure metadata and emits StageFailed + OrderFailed loop events.
 // It does NOT classify the order — callers handle classification after calling
 // this (classifyOrderHard, classifyCookMistake, etc.).
-func (l *Loop) recordStageFailure(cook *cookHandle, reason string, orderClass OrderFailureClass, mistake *AgentMistakeEnvelope) {
+func (l *Loop) recordStageFailure(cook *cookHandle, reason string, orderClass OrderFailureClass, mistake *AgentMistakeEnvelope) error {
 	if cook != nil {
 		l.recordModelRateLimit(
 			nonEmpty(cook.stage.Provider, l.config.Routing.Defaults.Provider),
@@ -21,7 +21,9 @@ func (l *Loop) recordStageFailure(cook *cookHandle, reason string, orderClass Or
 			reason,
 		)
 	}
-	l.persistStageFailureMetadata(cook, reason)
+	if err := l.persistStageFailureMetadata(cook, reason); err != nil {
+		return err
+	}
 	failureMetadata := eventFailureMetadataForLoop(
 		CycleFailureClassOrderHard,
 		orderClass,
@@ -44,6 +46,7 @@ func (l *Loop) recordStageFailure(cook *cookHandle, reason string, orderClass Or
 		AgentMistake: mistake,
 		Failure:      &failureMetadata,
 	})
+	return nil
 }
 
 func (l *Loop) terminalFailureDetail(cook *cookHandle) string {

@@ -75,9 +75,10 @@ type ScheduleCompletedPayload struct {
 }
 
 type WorktreeMergedPayload struct {
-	OrderID      string `json:"order_id"`
-	StageIndex   int    `json:"stage_index"`
-	WorktreeName string `json:"worktree_name"`
+	OrderID      string   `json:"order_id"`
+	StageIndex   int      `json:"stage_index"`
+	WorktreeName string   `json:"worktree_name"`
+	Warnings     []string `json:"warnings,omitempty"`
 }
 
 type MergeConflictPayload struct {
@@ -98,9 +99,9 @@ type PromotionFailedPayload struct {
 
 // sessionIDPtr returns a pointer to the session ID, or nil if the cook has no session.
 func sessionIDPtr(cook *cookHandle) *string {
-	if cook.session == nil {
+	id := cookSessionID(cook)
+	if id == "" {
 		return nil
 	}
-	id := cook.session.ID()
 	return &id
 }

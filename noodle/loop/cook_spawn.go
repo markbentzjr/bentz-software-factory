@@ -90,8 +90,21 @@ func (l *Loop) spawnCook(ctx context.Context, cand dispatchCandidate, order Orde
 	resumePrompt := opts.resume
 	worktreePath := l.worktreePath(name)
 	if !created {
-		if opts.attempt > 0 {
+		hasPreservation := hasWorktreePreservationMetadata(stage.Extra)
+		if opts.attempt > 0 && !hasPreservation {
+			state, inspectErr := l.deps.Worktree.Inspect(name)
+			if inspectErr != nil {
+				return l.handleCookWorktreeSetupFailure(cand, order, name, opts.attempt,
+					fmt.Errorf("inspect retry worktree before reset: %w", inspectErr))
+			}
+			if state.Dirty {
+				return l.handleCookWorktreeSetupFailure(cand, order, name, opts.attempt,
+					fmt.Errorf("retry parked because worktree %q is dirty without preservation metadata", name))
+			}
 			resetWorktreeState(worktreePath)
+		}
+		if hint := preservedWorktreeResumeContext(stage.Extra); hint != "" {
+			resumePrompt = stringx.JoinNonEmpty("\n\n", hint, resumePrompt)
 		}
 		if hint := worktreeResumeContext(worktreePath, name); hint != "" {
 			resumePrompt = stringx.JoinNonEmpty("\n\n", hint, resumePrompt)
@@ -219,7 +232,7 @@ func (l *Loop) dispatchSession(ctx context.Context, req loopruntime.DispatchRequ
 }
 
 func (l *Loop) handleCookDispatchFailure(cand dispatchCandidate, stage Stage, worktreeName string, created bool, attemptID string, err error) error {
-	if created {
+	if created && !hasWorktreePreservationMetadata(stage.Extra) {
 		_ = l.deps.Worktree.Cleanup(worktreeName, worktree.CleanupOpts{Force: true})
 	}
 	envelope, ok := asDispatchFailureEnvelope(err)
@@ -245,7 +258,9 @@ func (l *Loop) handleCookDispatchFailure(cand dispatchCandidate, stage Stage, wo
 			stage:      stage,
 		},
 	}
-	l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil)
+	if err := l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil); err != nil {
+		return err
+	}
 	l.emitEvent(ingest.EventStageFailed, map[string]any{
 		"order_id":      cand.OrderID,
 		"stage_index":   cand.StageIndex,
@@ -292,7 +307,9 @@ func (l *Loop) handleCookWorktreeSetupFailure(cand dispatchCandidate, order Orde
 		worktreePath: l.worktreePath(worktreeName),
 		attempt:      attempt,
 	}
-	l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil)
+	if err := l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil); err != nil {
+		return err
+	}
 	l.emitEvent(ingest.EventStageFailed, map[string]any{
 		"order_id":      cand.OrderID,
 		"stage_index":   cand.StageIndex,

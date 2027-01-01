@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/poteto/noodle/internal/filex"
 	"github.com/poteto/noodle/internal/ingest"
 	"github.com/poteto/noodle/internal/state"
 	"github.com/poteto/noodle/internal/stringx"
@@ -98,6 +99,7 @@ func (l *Loop) reconcile(ctx context.Context) error {
 func (l *Loop) recoverAdoptedSessions(ctx context.Context) error {
 	l.cooks.adoptedTargets = map[string]string{}
 	l.cooks.adoptedSessions = l.cooks.adoptedSessions[:0]
+	l.cooks.adoptedCooks = map[string]*cookHandle{}
 
 	orders, err := l.currentOrders()
 	if err != nil {
@@ -125,25 +127,48 @@ func (l *Loop) recoverAdoptedSessions(ctx context.Context) error {
 		}
 		for _, rs := range recovered {
 			targetID := strings.TrimSpace(rs.OrderID)
+			sessionID := ""
+			if rs.SessionHandle != nil {
+				sessionID = rs.SessionHandle.ID()
+			}
 			_, orderExists := orderMap[targetID]
 			isSchedule := strings.EqualFold(targetID, ScheduleTaskKey())
 			if !isSchedule && (targetID == "" || !orderExists) {
+				tombstonePath, tombstoneErr := l.writeOrphanedRecoveryTombstone(rs, targetID)
+				if tombstoneErr != nil {
+					l.logger.Warn("orphaned recovered session left running because tombstone persistence failed",
+						"session", sessionID,
+						"order", targetID,
+						"error", tombstoneErr,
+					)
+					continue
+				}
+				if rs.SessionHandle == nil {
+					l.logger.Warn("orphaned recovered session handle missing after tombstone",
+						"session", sessionID,
+						"order", targetID,
+						"tombstone", tombstonePath,
+					)
+					continue
+				}
 				if err := rs.SessionHandle.ForceKill(); err != nil {
 					l.logger.Warn("orphaned recovered session stop failed",
-						"session", rs.SessionHandle.ID(),
+						"session", sessionID,
 						"order", targetID,
+						"tombstone", tombstonePath,
 						"error", err,
 					)
 				} else {
 					l.logger.Info("orphaned recovered session stopped",
-						"session", rs.SessionHandle.ID(),
+						"session", sessionID,
 						"order", targetID,
+						"tombstone", tombstonePath,
 					)
 				}
 				continue
 			}
 			if targetID != "" {
-				l.cooks.adoptedTargets[targetID] = rs.SessionHandle.ID()
+				l.cooks.adoptedTargets[targetID] = sessionID
 				stageIndex := 0
 				var activeStage *Stage
 				if order, ok := orderMap[targetID]; ok {
@@ -152,18 +177,139 @@ func (l *Loop) recoverAdoptedSessions(ctx context.Context) error {
 						activeStage = s
 					}
 				}
+				if cook, processable, err := l.buildAdoptedCook(targetID, sessionID, "running"); err != nil {
+					return l.classifySystemHard(
+						"reconcile.adopted_recovery_handle",
+						"reconcile build adopted recovery handle failed",
+						err,
+					)
+				} else if processable {
+					cook.session = rs.SessionHandle
+					cook.sessionID = sessionID
+					cook.dispatchedRuntime = stringx.Normalize(rs.RuntimeName)
+					l.repairRecoveredCookIdentity(cook)
+					l.cooks.adoptedCooks[targetID] = cook
+				}
 				l.emitEvent(ingest.EventSessionAdopted, map[string]any{
 					"order_id":    targetID,
 					"stage_index": stageIndex,
-					"attempt_id":  "adopted-" + rs.SessionHandle.ID(),
-					"session_id":  rs.SessionHandle.ID(),
+					"attempt_id":  "adopted-" + sessionID,
+					"session_id":  sessionID,
 				})
 				l.trackAdoptedInSummary(activeStage)
 			}
-			l.cooks.adoptedSessions = append(l.cooks.adoptedSessions, rs.SessionHandle.ID())
+			l.cooks.adoptedSessions = append(l.cooks.adoptedSessions, sessionID)
 		}
 	}
 	return nil
+}
+
+func (l *Loop) repairRecoveredCookIdentity(cook *cookHandle) {
+	if cook == nil {
+		return
+	}
+	spawn, found, err := l.readSessionSpawnMetadata(cookSessionID(cook))
+	if err == nil && found {
+		if path := strings.TrimSpace(spawn.WorktreePath); path != "" {
+			cook.worktreePath = path
+		}
+		if cook.dispatchedRuntime == "" {
+			cook.dispatchedRuntime = stringx.Normalize(spawn.Runtime)
+		}
+		if branch := strings.TrimSpace(spawn.Delivery.Branch); branch != "" {
+			cook.deliveryMode = "remote"
+			cook.deliveryBranch = branch
+		}
+	}
+	if cook.deliveryBranch == "" {
+		if branch := remoteDeliveryBranchForRuntime(cook.dispatchedRuntime, cookSessionID(cook)); branch != "" {
+			cook.deliveryMode = "remote"
+			cook.deliveryBranch = branch
+		}
+	}
+}
+
+type orphanedRecoveryTombstone struct {
+	SessionID      string    `json:"session_id"`
+	Runtime        string    `json:"runtime"`
+	OrderID        string    `json:"order_id,omitempty"`
+	Reason         string    `json:"reason"`
+	RecoveryReason string    `json:"recovery_reason,omitempty"`
+	PromptExcerpt  string    `json:"prompt_excerpt,omitempty"`
+	WorktreePath   string    `json:"worktree_path,omitempty"`
+	Mode           string    `json:"mode,omitempty"`
+	Branch         string    `json:"branch,omitempty"`
+	RemoteBranch   string    `json:"remote_branch,omitempty"`
+	RemoteHead     string    `json:"remote_head,omitempty"`
+	MetadataError  string    `json:"metadata_error,omitempty"`
+	FailureKind    string    `json:"failure_kind"`
+	PreservedAt    time.Time `json:"preserved_at"`
+}
+
+func (l *Loop) writeOrphanedRecoveryTombstone(rs loopruntime.RecoveredSession, targetID string) (string, error) {
+	sessionID := ""
+	if rs.SessionHandle != nil {
+		sessionID = strings.TrimSpace(rs.SessionHandle.ID())
+	}
+	if sessionID == "" {
+		return "", fmt.Errorf("orphaned recovered session id missing")
+	}
+	tombstone := orphanedRecoveryTombstone{
+		SessionID:      sessionID,
+		Runtime:        stringx.Normalize(rs.RuntimeName),
+		OrderID:        strings.TrimSpace(targetID),
+		Reason:         "orphaned recovered session has no canonical active order",
+		RecoveryReason: strings.TrimSpace(rs.Reason),
+		FailureKind:    failureKindCancellation,
+		PreservedAt:    timeNowUTC(l.deps.Now),
+	}
+	sessionDir := filepath.Join(l.runtimeDir, "sessions", sessionID)
+	if prompt, err := os.ReadFile(filepath.Join(sessionDir, "prompt.txt")); err == nil {
+		excerpt := strings.Join(strings.Fields(string(prompt)), " ")
+		if len(excerpt) > 600 {
+			excerpt = excerpt[:600]
+		}
+		tombstone.PromptExcerpt = excerpt
+	}
+	spawn, found, err := l.readSessionSpawnMetadata(sessionID)
+	if err != nil {
+		tombstone.MetadataError = err.Error()
+	} else if found {
+		tombstone.WorktreePath = strings.TrimSpace(spawn.WorktreePath)
+		if tombstone.Runtime == "" {
+			tombstone.Runtime = stringx.Normalize(spawn.Runtime)
+		}
+		if branch := strings.TrimSpace(spawn.Delivery.Branch); branch != "" {
+			tombstone.Mode = "remote"
+			tombstone.RemoteBranch = branch
+		}
+	}
+	if tombstone.RemoteBranch == "" {
+		if branch := remoteDeliveryBranchForRuntime(tombstone.Runtime, sessionID); branch != "" {
+			tombstone.Mode = "remote"
+			tombstone.RemoteBranch = branch
+		}
+	}
+	if tombstone.RemoteBranch != "" {
+		tombstone.Branch = tombstone.RemoteBranch
+		tombstone.RemoteHead = l.remoteBranchHead(tombstone.RemoteBranch)
+	}
+	if tombstone.Mode == "" && tombstone.WorktreePath != "" {
+		tombstone.Mode = "local"
+	}
+	payload, err := json.MarshalIndent(tombstone, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("encode orphaned recovered session tombstone: %w", err)
+	}
+	recoveryDir := filepath.Join(l.runtimeDir, "recoveries")
+	if err := os.MkdirAll(recoveryDir, 0o755); err != nil {
+		return "", fmt.Errorf("create orphaned recovery tombstone directory: %w", err)
+	}
+	path := filepath.Join(recoveryDir, "orphaned-session-"+sanitizeRecoveryName(sessionID)+".json")
+	if err := filex.WriteFileAtomic(path, payload); err != nil {
+		return "", fmt.Errorf("write orphaned recovered session tombstone: %w", err)
+	}
+	return path, nil
 }
 
 func (l *Loop) ensureScheduleOrderPresent() error {
@@ -240,6 +386,36 @@ func (l *Loop) reconcileStaleDispatchStages() error {
 					}
 				}
 			}
+			if worktreeName := latestStageWorktree(stage); worktreeName != "" {
+				cook := &cookHandle{
+					cookIdentity: cookIdentity{
+						orderID:    orderID,
+						stageIndex: i,
+						stage: Stage{
+							TaskKey: stage.TaskKey,
+							Skill:   stage.Skill,
+							Runtime: stage.Runtime,
+						},
+					},
+					sessionID:    latestSessionID(stage),
+					worktreeName: worktreeName,
+					worktreePath: l.worktreePath(worktreeName),
+					preservation: worktreePreservationFromExtra(stage.Extra),
+				}
+				preservation, err := l.prepareCancellationPreservation(cook)
+				if err != nil {
+					return fmt.Errorf("preserve stale dispatch work for order %q stage %d: %w", orderID, i, err)
+				}
+				if preservation != nil {
+					if stage.Extra == nil {
+						stage.Extra = make(map[string]json.RawMessage)
+					}
+					writeRawJSONValue(stage.Extra, failureKindExtraKey, failureKindCancellation)
+					writeRawJSONValue(stage.Extra, failureReasonExtraKey, "restart cleared stale dispatch; preserved interrupted cook work")
+					writeRawJSONValue(stage.Extra, failureTimestampExtraKey, now.Format(time.RFC3339Nano))
+					writeRawJSONValue(stage.Extra, worktreePreservationExtraKey, preservation)
+				}
+			}
 			order.Stages[i] = stage
 			orderChanged = true
 			changed = true
@@ -271,6 +447,9 @@ func (l *Loop) reconcileStaleDispatchStages() error {
 					continue
 				}
 				order.Stages[si].Status = StageStatusPending
+				if canonicalOrder, ok := l.canonical.Orders[order.ID]; ok && si < len(canonicalOrder.Stages) {
+					order.Stages[si].Extra = cloneLegacyExtra(canonicalOrder.Stages[si].Extra)
+				}
 				ordersChanged = true
 			}
 		}
@@ -298,8 +477,9 @@ func (l *Loop) reconcileFailedOrders() error {
 			continue
 		}
 		f := reconciledFailure{
-			OrderID: order.ID,
-			Title:   order.Title,
+			OrderID:   order.ID,
+			Title:     order.Title,
+			Preserved: l.failedOrderHasWorktreePreservation(order),
 		}
 		for _, stage := range order.Stages {
 			if stage.Status == StageStatusFailed {
@@ -321,7 +501,7 @@ func (l *Loop) reconcileFailedOrders() error {
 	if err := l.mutateOrdersState(func(orders *OrdersFile) (bool, error) {
 		kept := orders.Orders[:0]
 		for _, order := range orders.Orders {
-			if order.Status == OrderStatusFailed && !isScheduleOrder(order) {
+			if order.Status == OrderStatusFailed && !isScheduleOrder(order) && !l.failedOrderHasWorktreePreservation(order) {
 				continue
 			}
 			kept = append(kept, order)
@@ -334,7 +514,11 @@ func (l *Loop) reconcileFailedOrders() error {
 
 	l.reconciledFailures = failures
 	for _, f := range failures {
-		l.logger.Info("startup archived failed order",
+		message := "startup archived failed order"
+		if f.Preserved {
+			message = "startup retained failed order with worktree preservation"
+		}
+		l.logger.Info(message,
 			"order", f.OrderID, "title", f.Title, "task_key", f.TaskKey)
 	}
 	return nil
@@ -347,12 +531,29 @@ func timeNowUTC(nowFn func() time.Time) time.Time {
 	return time.Now().UTC()
 }
 
-// reconciledFailure holds a summary of a failed order archived during startup.
+func (l *Loop) failedOrderHasWorktreePreservation(order Order) bool {
+	for _, stage := range order.Stages {
+		if hasWorktreePreservationMetadata(stage.Extra) {
+			return true
+		}
+	}
+	if node, ok := l.canonical.Orders[order.ID]; ok {
+		for _, stage := range node.Stages {
+			if hasWorktreePreservationMetadata(stage.Extra) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// reconciledFailure holds a summary of a failed order collected during startup.
 type reconciledFailure struct {
-	OrderID string
-	Title   string
-	TaskKey string
-	Reason  string
+	OrderID   string
+	Title     string
+	TaskKey   string
+	Reason    string
+	Preserved bool
 }
 
 // mergeRecoveryStage holds the canonical recovery data for a stage stuck in
@@ -424,6 +625,28 @@ func (l *Loop) reconcileOneMergingStage(md mergeRecoveryStage) error {
 	if _, adopted := l.cooks.adoptedTargets[md.orderID]; adopted {
 		return l.handleAlreadyAdoptedStage(md)
 	}
+
+	if strings.EqualFold(strings.TrimSpace(md.stage.Merge.Mode), "remote") {
+		branch := strings.TrimSpace(md.stage.Merge.Branch)
+		if branch == "" {
+			return l.failMissingMetadataStage(md)
+		}
+		head := strings.TrimSpace(md.stage.Merge.RemoteHead)
+		if !isCommitID(head) {
+			l.logger.Warn("remote merging stage missing exact head, failing",
+				"order", md.orderID, "stage", md.stage.StageIndex, "branch", branch)
+			return l.failMergingStage(md.orderID, md.stage.StageIndex,
+				"remote merging stage missing exact remote head after crash")
+		}
+		if isBranchMerged(l.projectDir, head) {
+			return l.handleAlreadyMergedStage(md)
+		}
+		if remoteBranchExists(l.projectDir, branch) {
+			return l.requeueStaleMerge(md)
+		}
+		return l.failMissingBranchStage(md)
+	}
+
 	if isBranchMerged(l.projectDir, md.checkBranch) {
 		return l.handleAlreadyMergedStage(md)
 	}
@@ -504,7 +727,11 @@ func (l *Loop) requeueStaleMerge(md mergeRecoveryStage) error {
 		},
 		worktreeName: md.stage.Merge.WorktreeName,
 		worktreePath: l.worktreePath(md.stage.Merge.WorktreeName),
-		session:      &adoptedSession{id: "crash-recovery", status: "completed"},
+		sessionID:    recoverySessionID(md.stage),
+		session:      &adoptedSession{id: recoverySessionID(md.stage), status: "completed"},
+		mergeMode:    strings.TrimSpace(md.stage.Merge.Mode),
+		mergeBranch:  strings.TrimSpace(md.stage.Merge.Branch),
+		mergeHead:    strings.TrimSpace(md.stage.Merge.RemoteHead),
 	}
 	if l.mergeQueue != nil {
 		l.mergeQueue.Enqueue(MergeRequest{Cook: cook})
@@ -535,7 +762,10 @@ func (l *Loop) failMissingBranchStage(md mergeRecoveryStage) error {
 }
 
 // failMergingStage transitions a stuck merging stage to failed through the
-// canonical reducer and mirrors the legacy projection afterward.
+// canonical reducer and mirrors the legacy projection afterward. The original
+// merge recovery node is translated into durable worktree-preservation metadata
+// before the reducer clears terminal merge state, so fail-closed recovery does
+// not destroy the branch/session locator that explains what work was at risk.
 func (l *Loop) failMergingStage(orderID string, stageIdx int, reason string) error {
 	order, ok := l.canonical.Orders[orderID]
 	if !ok {
@@ -555,7 +785,25 @@ func (l *Loop) failMergingStage(orderID string, stageIdx int, reason string) err
 				Runtime: stage.Runtime,
 			},
 		},
-		worktreeName: latestStageMergeWorktree(stage),
+		worktreeName: latestStageWorktree(stage),
+		sessionID:    latestSessionID(stage),
+	}
+	if cook.worktreeName != "" {
+		cook.worktreePath = l.worktreePath(cook.worktreeName)
+	}
+	if stage.Merge != nil {
+		cook.mergeMode = strings.TrimSpace(stage.Merge.Mode)
+		cook.mergeBranch = strings.TrimSpace(stage.Merge.Branch)
+		cook.mergeHead = strings.TrimSpace(stage.Merge.RemoteHead)
+	}
+	cook.failureKind = failureKindMergeRecovery
+	cook.preservation = l.buildWorktreePreservation(cook, failureKindMergeRecovery, nil)
+	applyPreservationMergeIdentity(cook)
+	if summary := worktreePreservationSummary(cook.preservation); summary != "" && !strings.Contains(reason, summary) {
+		reason += "; " + summary
+	}
+	if err := l.writeStageFailureMetadata(cook, reason); err != nil {
+		return fmt.Errorf("persist merging-stage recovery metadata before failure transition: %w", err)
 	}
 	if err := l.emitEventChecked(ingest.EventStageFailed, map[string]any{
 		"order_id":      orderID,
@@ -563,6 +811,9 @@ func (l *Loop) failMergingStage(orderID string, stageIdx int, reason string) err
 		"attempt_id":    latestAttemptID(stage),
 		"session_id":    latestSessionID(stage),
 		"worktree_name": latestStageWorktree(stage),
+		"merge_mode":    cook.mergeMode,
+		"merge_branch":  cook.mergeBranch,
+		"merge_head":    cook.mergeHead,
 		"error":         reason,
 	}); err != nil {
 		return err
@@ -570,7 +821,12 @@ func (l *Loop) failMergingStage(orderID string, stageIdx int, reason string) err
 	if err := l.mirrorLegacyOrderFromCanonical(orderID); err != nil {
 		return err
 	}
-	l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil)
+	if err := l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil); err != nil {
+		return err
+	}
+	if err := l.queueSchedulerAfterMergeFailure(cook, reason, mergeFailureSchedulerHint(cook, reason)); err != nil {
+		return err
+	}
 	l.classifyOrderHard(
 		"reconcile.merging_stage_terminal",
 		OrderFailureClassStageTerminal,
@@ -628,20 +884,59 @@ func latestStageWorktree(stage state.StageNode) string {
 	return ""
 }
 
-func latestStageMergeWorktree(stage state.StageNode) string {
-	if stage.Merge == nil {
-		return latestStageWorktree(stage)
+func recoverySessionID(stage state.StageNode) string {
+	if sessionID := latestSessionID(stage); sessionID != "" {
+		return sessionID
 	}
-	return strings.TrimSpace(stage.Merge.WorktreeName)
+	return "crash-recovery"
 }
 
-// isBranchMerged checks if a branch is an ancestor of HEAD (already merged).
+func isCommitID(value string) bool {
+	value = strings.TrimSpace(value)
+	if len(value) != 40 && len(value) != 64 {
+		return false
+	}
+	for _, r := range value {
+		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// isBranchMerged checks if a branch or commit is an ancestor of HEAD (already
+// merged). Bare branch names also probe origin/<branch> because remote cook
+// branches usually have no local branch ref in the primary checkout.
 func isBranchMerged(projectDir string, branch string) bool {
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
 		return false
 	}
-	cmd := exec.Command("git", "-C", projectDir, "merge-base", "--is-ancestor", branch, "HEAD")
+	if exec.Command("git", "-C", projectDir, "merge-base", "--is-ancestor", branch, "HEAD").Run() == nil {
+		return true
+	}
+	if strings.HasPrefix(branch, "origin/") || strings.HasPrefix(branch, "refs/") || isCommitID(branch) {
+		return false
+	}
+	return exec.Command("git", "-C", projectDir, "merge-base", "--is-ancestor", "origin/"+branch, "HEAD").Run() == nil
+}
+
+// remoteBranchExists checks the remote-tracking ref first, then asks origin
+// for the exact branch. The ls-remote fallback matters when a crash happened
+// before the first fetch of a branch pushed by a remote cook runtime.
+func remoteBranchExists(projectDir string, branch string) bool {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return false
+	}
+	if exec.Command("git", "-C", projectDir, "show-ref", "--verify", "--quiet", "refs/remotes/origin/"+branch).Run() == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", projectDir, "ls-remote", "--exit-code", "origin", "refs/heads/"+branch)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	return cmd.Run() == nil
 }
 
@@ -669,6 +964,7 @@ func (l *Loop) refreshAdoptedTargets() {
 	}
 	nextTargets := make(map[string]string, len(l.cooks.adoptedTargets))
 	nextSessions := make([]string, 0, len(l.cooks.adoptedTargets))
+	nextCooks := make(map[string]*cookHandle, len(l.cooks.adoptedTargets))
 	for target, sessionID := range l.cooks.adoptedTargets {
 		metaPath := filepath.Join(l.runtimeDir, "sessions", sessionID, "meta.json")
 		data, metaErr := os.ReadFile(metaPath)
@@ -695,9 +991,13 @@ func (l *Loop) refreshAdoptedTargets() {
 		}
 		nextTargets[target] = sessionID
 		nextSessions = append(nextSessions, sessionID)
+		if cook := l.cooks.adoptedCooks[target]; cook != nil {
+			nextCooks[target] = cook
+		}
 	}
 	l.cooks.adoptedTargets = nextTargets
 	l.cooks.adoptedSessions = nextSessions
+	l.cooks.adoptedCooks = nextCooks
 }
 
 // adoptedSession is a minimal SessionHandle for crash-recovery merge scenarios

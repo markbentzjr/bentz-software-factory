@@ -12,8 +12,28 @@ type MergeOpts struct {
 	Into string
 }
 
+// MergeRemoteOpts holds optional parameters for MergeRemoteBranch.
+type MergeRemoteOpts struct {
+	// ExpectedHead is the exact remote head commit that may be merged. When
+	// set, the freshly fetched remote-tracking ref must match it before merge.
+	ExpectedHead string
+}
+
+// MergeReport describes non-fatal recovery state left behind by a merge.
+type MergeReport struct {
+	Warnings []string
+}
+
 // Merge rebases the worktree branch onto a target branch, merges, and cleans up.
 func (a *App) Merge(name string, opts ...MergeOpts) error {
+	_, err := a.MergeWithWarnings(name, opts...)
+	return err
+}
+
+// MergeWithWarnings is Merge plus structured cleanup warnings for programmatic
+// callers that run with Quiet output suppressed.
+func (a *App) MergeWithWarnings(name string, opts ...MergeOpts) (MergeReport, error) {
+	report := MergeReport{}
 	var o MergeOpts
 	if len(opts) > 0 {
 		o = opts[0]
@@ -25,69 +45,78 @@ func (a *App) Merge(name string, opts ...MergeOpts) error {
 	wtPath := WorktreePath(a.Root, name)
 	mergeBranch := a.resolveBranchName(name)
 	if err := a.acquireMergeLock(); err != nil {
-		return err
+		return report, err
 	}
 	defer a.releaseMergeLock()
 
 	if _, err := os.Stat(wtPath); os.IsNotExist(err) {
-		return fmt.Errorf("worktree '%s' does not exist at %s", name, wtPath)
+		return report, fmt.Errorf("worktree '%s' does not exist at %s", name, wtPath)
 	}
 	if err := a.assertCWDSafe(name); err != nil {
-		return err
+		return report, err
 	}
 
 	branch, _ := a.gitOutput("branch", "--show-current")
 	if branch != base {
-		return fmt.Errorf("not on %s branch (on '%s'). Run: git checkout %s", base, branch, base)
+		return report, fmt.Errorf("not on %s branch (on '%s'). Run: git checkout %s", base, branch, base)
 	}
 
 	if err := a.assertRootClean(); err != nil {
-		return err
+		return report, a.mergeFailure(name, "local", mergeBranch, wtPath, err)
 	}
 
 	commits := a.countUnmergedCommits(name)
 	if commits == 0 {
 		a.info(fmt.Sprintf("No commits on '%s' — nothing to merge", name))
 		a.info(fmt.Sprintf("Use '%s cleanup %s' to remove without merging", a.cmdName(), name))
-		return nil
+		return report, nil
 	}
 	a.info(fmt.Sprintf("%d commit(s) to merge", commits))
 
 	stashed := false
-	unstaged := a.git("-C", wtPath, "diff", "--quiet").Run() != nil
-	staged := a.git("-C", wtPath, "diff", "--cached", "--quiet").Run() != nil
-	if unstaged || staged {
+	status, statusErr := a.gitOutput("-C", wtPath, "status", "--porcelain", "--untracked-files=all")
+	if statusErr != nil {
+		return report, a.mergeFailure(name, "local", mergeBranch, wtPath, fmt.Errorf("inspect worktree before rebase: %w", statusErr))
+	}
+	if strings.TrimSpace(status) != "" {
 		a.info("Stashing worktree changes before rebase...")
-		if a.git("-C", wtPath, "stash", "--include-untracked", "--quiet").Run() == nil {
-			stashed = true
+		if err := a.gitRunWithDetails("-C", wtPath, "stash", "--include-untracked", "--quiet"); err != nil {
+			return report, a.mergeFailure(name, "local", mergeBranch, wtPath, fmt.Errorf("stash worktree changes before rebase: %w", err))
 		}
+		stashed = true
 	}
 
 	a.info(fmt.Sprintf("Rebasing %s onto %s...", name, base))
-	if err := a.git("-C", wtPath, "rebase", base).Run(); err != nil {
+	if err := a.gitRunWithDetails("-C", wtPath, "rebase", base); err != nil {
+		rebaseHadConflicts := a.hasMergeConflicts(wtPath)
 		if stashed {
 			_ = a.git("-C", wtPath, "rebase", "--abort").Run()
-			_ = a.git("-C", wtPath, "stash", "pop", "--quiet").Run()
+			if restoreErr := a.gitRunWithDetails("-C", wtPath, "stash", "pop", "--quiet"); restoreErr != nil {
+				err = fmt.Errorf("rebase failed and restoring stashed worktree changes also failed: %w", restoreErr)
+			}
 		}
-		if a.hasMergeConflicts(wtPath) {
-			return &MergeConflictError{Branch: mergeBranch, Err: err}
+		if rebaseHadConflicts {
+			return report, a.mergeFailure(name, "local", mergeBranch, wtPath, &MergeConflictError{Branch: mergeBranch, Err: err})
 		}
-		return fmt.Errorf("rebase failed — resolve conflicts manually in %s", wtPath)
+		return report, a.mergeFailure(name, "local", mergeBranch, wtPath, fmt.Errorf("rebase failed — resolve conflicts manually in %s: %w", wtPath, err))
 	}
 
 	if stashed {
-		_ = a.git("-C", wtPath, "stash", "pop", "--quiet").Run()
+		if err := a.gitRunWithDetails("-C", wtPath, "stash", "pop", "--quiet"); err != nil {
+			return report, a.mergeFailure(name, "local", mergeBranch, wtPath, fmt.Errorf("restore stashed worktree changes after rebase: %w", err))
+		}
 	}
 
 	a.info(fmt.Sprintf("Merging %s into %s...", mergeBranch, base))
-	if err := a.gitRun("merge", mergeBranch); err != nil {
+	if err := a.gitRunWithDetails("merge", mergeBranch); err != nil {
 		if a.hasMergeConflicts(a.Root) {
-			return &MergeConflictError{Branch: mergeBranch, Err: err}
+			return report, a.mergeFailure(name, "local", mergeBranch, wtPath, &MergeConflictError{Branch: mergeBranch, Err: err})
 		}
-		return fmt.Errorf("merge failed: %w", err)
+		return report, a.mergeFailure(name, "local", mergeBranch, wtPath, fmt.Errorf("merge failed: %w", err))
 	}
 
 	warnings := a.cleanupWorktreeAndBranch(wtPath, mergeBranch, false)
+	report.Warnings = append([]string(nil), warnings...)
 
 	a.installDeps(a.Root)
 	for _, warning := range warnings {
@@ -95,10 +124,10 @@ func (a *App) Merge(name string, opts ...MergeOpts) error {
 	}
 
 	a.printf("\nDone. %s merged into %s and cleaned up.\n", name, base)
-	return nil
+	return report, nil
 }
 
-func (a *App) MergeRemoteBranch(branch string) error {
+func (a *App) MergeRemoteBranch(branch string, opts ...MergeRemoteOpts) error {
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
 		return fmt.Errorf("remote branch not set")
@@ -115,21 +144,36 @@ func (a *App) MergeRemoteBranch(branch string) error {
 		return fmt.Errorf("not on %s branch (on '%s'). Run: git checkout %s", base, current, base)
 	}
 	if err := a.assertRootClean(); err != nil {
-		return err
+		return a.mergeFailure("", "remote", branch, "", err)
 	}
 
 	a.info(fmt.Sprintf("Fetching remote branch %s...", branch))
-	if err := a.gitRun("fetch", "origin", branch); err != nil {
-		return fmt.Errorf("fetch remote branch %s: %w", branch, err)
+	fetchRefspec := "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
+	if err := a.gitRunWithDetails("fetch", "origin", fetchRefspec); err != nil {
+		return a.mergeFailure("", "remote", branch, "", fmt.Errorf("fetch remote branch %s: %w", branch, err))
+	}
+
+	expectedHead := ""
+	if len(opts) > 0 {
+		expectedHead = strings.TrimSpace(opts[0].ExpectedHead)
+	}
+	if expectedHead != "" {
+		actualHead, err := a.gitOutput("rev-parse", "--verify", "refs/remotes/origin/"+branch)
+		if err != nil {
+			return a.mergeFailure("", "remote", branch, "", fmt.Errorf("verify remote branch %s head: %w", branch, err))
+		}
+		if !strings.EqualFold(strings.TrimSpace(actualHead), expectedHead) {
+			return a.mergeFailure("", "remote", branch, "", fmt.Errorf("remote branch %s head mismatch: expected %s, got %s", branch, expectedHead, strings.TrimSpace(actualHead)))
+		}
 	}
 
 	mergeRef := "origin/" + branch
 	a.info(fmt.Sprintf("Merging %s into %s...", mergeRef, base))
-	if err := a.gitRun("merge", mergeRef); err != nil {
+	if err := a.gitRunWithDetails("merge", mergeRef); err != nil {
 		if a.hasMergeConflicts(a.Root) {
-			return &MergeConflictError{Branch: mergeRef, Err: err}
+			return a.mergeFailure("", "remote", branch, "", &MergeConflictError{Branch: mergeRef, Err: err})
 		}
-		return fmt.Errorf("merge remote branch %s: %w", branch, err)
+		return a.mergeFailure("", "remote", branch, "", fmt.Errorf("merge remote branch %s: %w", branch, err))
 	}
 
 	a.cleanRemote(branch)

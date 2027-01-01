@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
 	sprites "github.com/superfly/sprites-go"
 
 	"github.com/poteto/noodle/event"
@@ -104,7 +105,7 @@ func (d *SpritesDispatcher) Dispatch(ctx context.Context, req DispatchRequest) (
 		return nil, err
 	}
 
-	if err := writeDispatchMetadata(d.runtimeDir, sessionID, req, nowUTC()); err != nil {
+	if err := writeDispatchMetadata(d.runtimeDir, sessionID, req, nowUTC(), &SyncResult{Type: SyncResultTypeBranch, Branch: "noodle/" + sessionID}); err != nil {
 		_ = cmd.Signal("SIGKILL")
 		return nil, fmt.Errorf("write spawn metadata: %w", err)
 	}

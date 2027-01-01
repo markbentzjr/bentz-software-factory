@@ -14,7 +14,11 @@ func (e *MergeConflictError) Error() string {
 	if branch == "" {
 		branch = "unknown"
 	}
-	return fmt.Sprintf("merge conflict on branch %s", branch)
+	message := fmt.Sprintf("merge conflict on branch %s", branch)
+	if e.Err != nil {
+		message += ": " + e.Err.Error()
+	}
+	return message
 }
 
 func (e *MergeConflictError) Unwrap() error {

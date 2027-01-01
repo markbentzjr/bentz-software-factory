@@ -206,7 +206,7 @@ func (d *ProcessDispatcher) startSessionProcess(
 		_ = process.ForceKill()
 		return nil, nil, fmt.Errorf("write process metadata: %w", err)
 	}
-	if err := writeDispatchMetadata(d.runtimeDir, sessionID, req, nowUTC()); err != nil {
+	if err := writeDispatchMetadata(d.runtimeDir, sessionID, req, nowUTC(), nil); err != nil {
 		_ = process.ForceKill()
 		return nil, nil, fmt.Errorf("write spawn metadata: %w", err)
 	}

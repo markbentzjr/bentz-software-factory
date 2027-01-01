@@ -3,6 +3,9 @@
 ## Architecture
 - [[architecture]]
 
+## Recovery notes
+- [[kyron-manual-rollup-recovery]]
+
 ## Principles
 - [[principles]]
 

@@ -47,6 +47,14 @@ func (l *Loop) buildAdoptedCook(targetID string, sessionID string, status string
 		if idx < 0 || stg == nil {
 			return nil, false, nil
 		}
+		if l.cooks.adoptedCooks != nil {
+			if cook := l.cooks.adoptedCooks[targetID]; cook != nil && cookSessionID(cook) == sessionID {
+				if preservation := worktreePreservationFromExtra(cook.stage.Extra); preservation != nil {
+					cook.preservation = preservation
+				}
+				return cook, true, nil
+			}
+		}
 		name := cookBaseName(order.ID, idx, stg.TaskKey)
 		worktreePath := l.worktreePath(name)
 		return &cookHandle{
@@ -56,7 +64,8 @@ func (l *Loop) buildAdoptedCook(targetID string, sessionID string, status string
 				stage:      *stg,
 				plan:       order.Plan,
 			},
-			orderStatus: order.Status,
+			orderStatus:  order.Status,
+			preservation: worktreePreservationFromExtra(stg.Extra),
 			session: &adoptedSession{
 				id:     sessionID,
 				status: status,
@@ -86,6 +95,7 @@ func (l *Loop) markSessionRecoveryComplete(sessionID string) {
 func (l *Loop) dropAdoptedTarget(targetID string, sessionID string) {
 	l.markSessionRecoveryComplete(sessionID)
 	delete(l.cooks.adoptedTargets, targetID)
+	delete(l.cooks.adoptedCooks, targetID)
 	filtered := l.cooks.adoptedSessions[:0]
 	for _, id := range l.cooks.adoptedSessions {
 		if id == sessionID {

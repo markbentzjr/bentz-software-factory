@@ -34,6 +34,11 @@ func (l *Loop) controlMerge(orderID string) error {
 	if err != nil {
 		return fmt.Errorf("merge check: %w", err)
 	}
+	if canMerge {
+		if err := l.validateMergeLifecycle(cook); err != nil {
+			return err
+		}
+	}
 	if err := l.emitEventChecked(ingest.EventStageReviewApproved, map[string]any{
 		"order_id":    cook.orderID,
 		"stage_index": cook.stageIndex,
@@ -107,7 +112,9 @@ func (l *Loop) controlReject(orderID string) error {
 		cookIdentity: pending.cookIdentity,
 		session:      &adoptedSession{id: pending.sessionID, status: "completed"},
 	}
-	l.recordStageFailure(cook, "rejected by user", OrderFailureClassOrderTerminal, &mistake)
+	if err := l.recordStageFailure(cook, "rejected by user", OrderFailureClassOrderTerminal, &mistake); err != nil {
+		return err
+	}
 	l.classifyCookMistake(
 		"control.review_reject",
 		OrderFailureClassOrderTerminal,
@@ -161,7 +168,9 @@ func (l *Loop) controlRequestChanges(orderID, feedback string) error {
 		worktreeName: pending.worktreeName,
 		session:      &adoptedSession{id: pending.sessionID, status: "completed"},
 	}
-	l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, &mistake)
+	if err := l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, &mistake); err != nil {
+		return err
+	}
 	l.classifyCookMistake(
 		"control.request_changes",
 		OrderFailureClassStageTerminal,

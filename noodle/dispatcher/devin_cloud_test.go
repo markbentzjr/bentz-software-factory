@@ -374,7 +374,7 @@ func TestDevinCloudResumeReattachesAndCompletes(t *testing.T) {
 	}
 	req := devinCloudDispatchRequest(worktreePath)
 	req.Name = "cloud-resume"
-	if err := writeDispatchMetadata(runtimeDir, sessionID, req, time.Now().UTC()); err != nil {
+	if err := writeDispatchMetadata(runtimeDir, sessionID, req, time.Now().UTC(), nil); err != nil {
 		t.Fatalf("write spawn metadata: %v", err)
 	}
 	if err := writeDevinMetadata(sessionDir, devinMetadata{
@@ -566,4 +566,45 @@ func waitForDevinCloudTestCondition(t *testing.T, description string, condition 
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", description)
+}
+
+func TestDevinCloudDispatchWritesDeliveryBranchBeforeTerminalSync(t *testing.T) {
+	worktreePath := setupLinkedDevinCloudWorktree(t)
+	api := &fakeDevinCloudAPI{
+		createSession: devinCloudTestSession("devin-remote", devinapi.SessionStatusRunning, devinapi.SessionStatusDetailWorking),
+		sessionScript: []devinapi.Session{
+			devinCloudTestSession("devin-remote", devinapi.SessionStatusRunning, devinapi.SessionStatusDetailWorking),
+		},
+	}
+	runtimeDir := filepath.Join(t.TempDir(), ".noodle")
+	dispatcher := newDevinCloudTestDispatcher(t, api, runtimeDir)
+
+	session, err := dispatcher.Dispatch(context.Background(), devinCloudDispatchRequest(worktreePath))
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	sessionDir := filepath.Join(runtimeDir, "sessions", session.ID())
+	spawnPayload, err := os.ReadFile(filepath.Join(sessionDir, "spawn.json"))
+	if err != nil {
+		t.Fatalf("read spawn metadata before terminal sync: %v", err)
+	}
+	var spawn map[string]json.RawMessage
+	if err := json.Unmarshal(spawnPayload, &spawn); err != nil {
+		t.Fatalf("parse spawn metadata: %v", err)
+	}
+	if _, ok := spawn["sync"]; ok {
+		t.Fatalf("terminal sync metadata exists before terminal synchronization: %s", spawnPayload)
+	}
+	var delivery SyncResult
+	if err := json.Unmarshal(spawn["delivery"], &delivery); err != nil {
+		t.Fatalf("parse dispatch delivery metadata: %v", err)
+	}
+	if delivery.Type != SyncResultTypeBranch || delivery.Branch != "noodle/"+session.ID() {
+		t.Fatalf("dispatch delivery metadata = %#v, session %q", delivery, session.ID())
+	}
+
+	if err := session.ForceKill(); err != nil {
+		t.Fatalf("ForceKill cleanup: %v", err)
+	}
+	waitForDevinCloudDone(t, session)
 }

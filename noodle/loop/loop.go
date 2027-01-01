@@ -8,13 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/poteto/noodle/config"
 	"github.com/poteto/noodle/event"
 	"github.com/poteto/noodle/internal/ingest"
+	"github.com/poteto/noodle/internal/procx"
 	"github.com/poteto/noodle/internal/reducer"
 	"github.com/poteto/noodle/internal/state"
 	"github.com/poteto/noodle/internal/taskreg"
@@ -103,6 +103,7 @@ func New(projectDir, noodleBin string, cfg config.Config, deps Dependencies) *Lo
 			activeCooksByOrder: map[string]*cookHandle{},
 			adoptedTargets:     map[string]string{},
 			adoptedSessions:    []string{},
+			adoptedCooks:       map[string]*cookHandle{},
 			pendingReview:      map[string]*pendingReviewCook{},
 		},
 		cmds: cmdProcessor{
@@ -196,29 +197,36 @@ func (l *Loop) Shutdown() {
 			}
 		}
 
+		l.materializeAdoptedCookHandles()
 		activeSessions := l.activeSessionsSnapshot()
-		adoptedSessions := l.adoptedSessionIDsSnapshot()
+		adoptedSessions := l.adoptedSessionHandlesSnapshot()
+		adoptedSessionIDs := l.adoptedSessionIDsSnapshot()
+		pidOnlyAdoptedSessions := unhandledAdoptedSessionIDs(adoptedSessionIDs, adoptedSessions)
+		allSessions := append(append([]loopruntime.SessionHandle(nil), activeSessions...), adoptedSessions...)
 
+		l.preserveActiveCooksForShutdown()
 		l.terminateActiveSessions(activeSessions)
 		l.terminateAdoptedSessions(adoptedSessions)
-		if l.waitForActiveSessionExit(shutdownDeadline, activeSessions) {
+		l.terminateAdoptedSessionsByPID(pidOnlyAdoptedSessions)
+		if l.waitForActiveSessionExit(shutdownDeadline, allSessions, pidOnlyAdoptedSessions) {
 			return
 		}
 
 		l.logger.Warn("shutdown terminate deadline exceeded; escalating to force kill",
 			"timeout", shutdownDeadline,
-			"active_sessions_pending", countPendingDone(activeSessions),
+			"sessions_pending", l.countPendingSessions(allSessions, pidOnlyAdoptedSessions),
 		)
 
 		l.forceKillActiveSessions(activeSessions)
 		l.forceKillAdoptedSessions(adoptedSessions)
-		if l.waitForActiveSessionExit(shutdownDeadline, activeSessions) {
+		l.forceKillAdoptedSessionsByPID(pidOnlyAdoptedSessions)
+		if l.waitForActiveSessionExit(shutdownDeadline, allSessions, pidOnlyAdoptedSessions) {
 			return
 		}
 
 		l.logger.Warn("shutdown force kill deadline exceeded",
 			"timeout", shutdownDeadline,
-			"active_sessions_pending", countPendingDone(activeSessions),
+			"sessions_pending", l.countPendingSessions(allSessions, pidOnlyAdoptedSessions),
 		)
 	})
 }
@@ -246,6 +254,81 @@ func (l *Loop) adoptedSessionIDsSnapshot() []string {
 	return sessionIDs
 }
 
+// materializeAdoptedCookHandles upgrades metadata-only adoption entries into
+// recovery handles before shutdown preservation. Entries recovered through the
+// normal runtime path already have kill-capable handles; entries rebuilt only
+// from order metadata keep placeholder sessions for identity and continue to
+// use PID-file termination fallback.
+func (l *Loop) materializeAdoptedCookHandles() {
+	if len(l.cooks.adoptedTargets) == 0 {
+		return
+	}
+	if l.cooks.adoptedCooks == nil {
+		l.cooks.adoptedCooks = map[string]*cookHandle{}
+	}
+	for targetID, sessionID := range l.cooks.adoptedTargets {
+		if cook := l.cooks.adoptedCooks[targetID]; cook != nil {
+			continue
+		}
+		status, found, err := l.readSessionStatus(sessionID)
+		if err != nil {
+			l.logger.Warn("shutdown adopted session status read degraded", "order", targetID, "session", sessionID, "error", err)
+		}
+		if err != nil || !found {
+			status = "running"
+		}
+		cook, processable, err := l.buildAdoptedCook(targetID, sessionID, status)
+		if err != nil {
+			l.logger.Warn("shutdown adopted recovery handle build failed", "order", targetID, "session", sessionID, "error", err)
+			continue
+		}
+		if !processable {
+			continue
+		}
+		l.repairRecoveredCookIdentity(cook)
+		l.cooks.adoptedCooks[targetID] = cook
+	}
+}
+
+func (l *Loop) adoptedSessionHandlesSnapshot() []loopruntime.SessionHandle {
+	sessions := make([]loopruntime.SessionHandle, 0, len(l.cooks.adoptedCooks))
+	seen := map[string]struct{}{}
+	for _, cook := range l.cooks.adoptedCooks {
+		if cook == nil || cook.session == nil {
+			continue
+		}
+		if _, placeholder := cook.session.(*adoptedSession); placeholder {
+			continue
+		}
+		id := strings.TrimSpace(cook.session.ID())
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		sessions = append(sessions, cook.session)
+	}
+	return sessions
+}
+
+func unhandledAdoptedSessionIDs(sessionIDs []string, handles []loopruntime.SessionHandle) []string {
+	handled := make(map[string]struct{}, len(handles))
+	for _, session := range handles {
+		if session != nil {
+			handled[session.ID()] = struct{}{}
+		}
+	}
+	unhandled := make([]string, 0, len(sessionIDs))
+	for _, sessionID := range sessionIDs {
+		if _, ok := handled[sessionID]; !ok {
+			unhandled = append(unhandled, sessionID)
+		}
+	}
+	return unhandled
+}
+
 func (l *Loop) terminateActiveSessions(sessions []loopruntime.SessionHandle) {
 	for _, session := range sessions {
 		if err := session.Terminate(); err != nil {
@@ -255,67 +338,109 @@ func (l *Loop) terminateActiveSessions(sessions []loopruntime.SessionHandle) {
 }
 
 func (l *Loop) forceKillActiveSessions(sessions []loopruntime.SessionHandle) {
+	cooksBySession := make(map[string]*cookHandle, len(l.cooks.activeCooksByOrder))
+	for _, cook := range l.cooks.activeCooksByOrder {
+		if cook != nil && cook.session != nil {
+			cooksBySession[cook.session.ID()] = cook
+		}
+	}
 	for _, session := range sessions {
-		if err := session.ForceKill(); err != nil {
+		var err error
+		if cook := cooksBySession[session.ID()]; cook != nil {
+			err = l.forceKillCookDuringShutdown(cook)
+		} else {
+			err = session.ForceKill()
+		}
+		if err != nil {
 			l.logger.Warn("shutdown force kill session failed", "session", session.ID(), "error", err)
 		}
 	}
 }
 
-func (l *Loop) terminateAdoptedSessions(sessionIDs []string) {
+func (l *Loop) terminateAdoptedSessions(sessions []loopruntime.SessionHandle) {
+	for _, session := range sessions {
+		if err := session.Terminate(); err != nil {
+			l.logger.Warn("shutdown terminate adopted session failed", "session", session.ID(), "error", err)
+		}
+	}
+}
+
+func (l *Loop) forceKillAdoptedSessions(sessions []loopruntime.SessionHandle) {
+	for _, session := range sessions {
+		if err := session.ForceKill(); err != nil {
+			l.logger.Warn("shutdown force kill adopted session failed", "session", session.ID(), "error", err)
+		}
+	}
+}
+
+func (l *Loop) terminateAdoptedSessionsByPID(sessionIDs []string) {
 	for _, sessionID := range sessionIDs {
 		monitor.TerminateSessionByPID(l.runtimeDir, sessionID)
 	}
 }
 
-func (l *Loop) forceKillAdoptedSessions(sessionIDs []string) {
+func (l *Loop) forceKillAdoptedSessionsByPID(sessionIDs []string) {
 	for _, sessionID := range sessionIDs {
 		monitor.ForceKillSessionByPID(l.runtimeDir, sessionID)
 	}
 }
 
-func (l *Loop) waitForActiveSessionExit(timeout time.Duration, sessions []loopruntime.SessionHandle) bool {
-	if len(sessions) == 0 {
+func (l *Loop) waitForActiveSessionExit(timeout time.Duration, sessions []loopruntime.SessionHandle, pidOnlySessionIDs []string) bool {
+	deadline := time.Now().Add(timeout)
+	for {
+		if l.allSessionsExited(sessions, pidOnlySessionIDs) {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (l *Loop) allSessionsExited(sessions []loopruntime.SessionHandle, pidOnlySessionIDs []string) bool {
+	for _, session := range sessions {
+		if !l.sessionHandleExited(session) {
+			return false
+		}
+	}
+	for _, sessionID := range pidOnlySessionIDs {
+		if monitor.SessionPIDAlive(l.runtimeDir, sessionID) {
+			return false
+		}
+	}
+	return true
+}
+
+func (l *Loop) sessionHandleExited(session loopruntime.SessionHandle) bool {
+	if session == nil {
 		return true
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
-	var wg sync.WaitGroup
-	for _, session := range sessions {
-		doneCh := session.Done()
-		wg.Add(1)
-		go func(done <-chan struct{}) {
-			defer wg.Done()
-			select {
-			case <-done:
-			case <-ctx.Done():
-			}
-		}(doneCh)
+	pidPath := filepath.Join(l.runtimeDir, "sessions", session.ID(), "process.json")
+	if pid, err := procx.ReadPIDFile(pidPath); err == nil {
+		return !procx.IsPIDAlive(pid)
 	}
-
-	wait := make(chan struct{})
-	go func() {
-		defer close(wait)
-		wg.Wait()
-	}()
-
+	done := session.Done()
+	if done == nil {
+		return false
+	}
 	select {
-	case <-wait:
-		return ctx.Err() == nil
-	case <-ctx.Done():
-		<-wait
+	case <-done:
+		return true
+	default:
 		return false
 	}
 }
 
-func countPendingDone(sessions []loopruntime.SessionHandle) int {
+func (l *Loop) countPendingSessions(sessions []loopruntime.SessionHandle, pidOnlySessionIDs []string) int {
 	pending := 0
 	for _, session := range sessions {
-		select {
-		case <-session.Done():
-		default:
+		if !l.sessionHandleExited(session) {
+			pending++
+		}
+	}
+	for _, sessionID := range pidOnlySessionIDs {
+		if monitor.SessionPIDAlive(l.runtimeDir, sessionID) {
 			pending++
 		}
 	}
@@ -636,7 +761,7 @@ func (l *Loop) shutdownAndDrain() {
 			"leaked_watchers", l.watcherCount.Load(),
 		)
 		for orderID, cook := range l.cooks.activeCooksByOrder {
-			if err := cook.session.ForceKill(); err != nil {
+			if err := l.forceKillCookDuringShutdown(cook); err != nil {
 				l.logger.Warn("force kill leaked session failed", "order_id", orderID, "session_id", cook.session.ID(), "error", err)
 			}
 			l.logger.Warn("cancelled leaked session", "order_id", orderID, "session_id", cook.session.ID())

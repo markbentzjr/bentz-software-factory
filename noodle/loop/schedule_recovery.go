@@ -2,6 +2,7 @@ package loop
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -9,13 +10,17 @@ import (
 )
 
 const (
-	scheduleRetryBaseDelay    = 2 * time.Minute
-	scheduleRetryMaxDelay     = 30 * time.Minute
-	scheduleRetryAttemptsKey  = "schedule_retry_attempts"
-	scheduleRetryNotBeforeKey = "schedule_retry_not_before"
-	scheduleRetryExhaustedKey = "schedule_retry_exhausted"
-	failureReasonExtraKey     = "failure_reason"
-	failureTimestampExtraKey  = "failure_at"
+	scheduleRetryBaseDelay       = 2 * time.Minute
+	scheduleRetryMaxDelay        = 30 * time.Minute
+	scheduleRetryAttemptsKey     = "schedule_retry_attempts"
+	scheduleRetryNotBeforeKey    = "schedule_retry_not_before"
+	scheduleRetryExhaustedKey    = "schedule_retry_exhausted"
+	failureReasonExtraKey        = "failure_reason"
+	failureTimestampExtraKey     = "failure_at"
+	failureKindExtraKey          = "failure_kind"
+	worktreePreservationExtraKey = "worktree_preservation"
+	failureKindCancellation      = "cancellation"
+	failureKindMergeRecovery     = "merge_recovery"
 )
 
 func isScheduleStage(stage Stage) bool {
@@ -269,10 +274,11 @@ func setStageExtraValue(stage *Stage, key string, value any) {
 	stage.Extra[key] = data
 }
 
-func (l *Loop) persistStageFailureMetadata(cook *cookHandle, reason string) {
-	if err := l.writeStageFailureMetadata(cook, reason); err != nil && l.logger != nil {
-		l.logger.Warn("persist stage failure metadata failed", "order", cook.orderID, "stage", cook.stageIndex, "error", err)
+func (l *Loop) persistStageFailureMetadata(cook *cookHandle, reason string) error {
+	if err := l.writeStageFailureMetadata(cook, reason); err != nil {
+		return fmt.Errorf("persist stage failure metadata: %w", err)
 	}
+	return nil
 }
 
 func (l *Loop) writeStageFailureMetadata(cook *cookHandle, reason string) error {
@@ -285,7 +291,7 @@ func (l *Loop) writeStageFailureMetadata(cook *cookHandle, reason string) error 
 	}
 	node, ok := l.canonical.Orders[orderID]
 	if !ok || cook.stageIndex >= len(node.Stages) {
-		return nil
+		return fmt.Errorf("canonical stage %d for order %q is missing during failure metadata persistence", cook.stageIndex, orderID)
 	}
 
 	now := timeNowUTC(l.deps.Now)
@@ -295,6 +301,12 @@ func (l *Loop) writeStageFailureMetadata(cook *cookHandle, reason string) error 
 	}
 	writeRawJSONValue(stage.Extra, failureReasonExtraKey, strings.TrimSpace(reason))
 	writeRawJSONValue(stage.Extra, failureTimestampExtraKey, now.Format(time.RFC3339Nano))
+	if strings.TrimSpace(cook.failureKind) != "" {
+		writeRawJSONValue(stage.Extra, failureKindExtraKey, strings.TrimSpace(cook.failureKind))
+	}
+	if cook.preservation != nil {
+		writeRawJSONValue(stage.Extra, worktreePreservationExtraKey, cook.preservation)
+	}
 	if isScheduleOrder(Order{ID: orderID}) && isScheduleStage(Stage{TaskKey: stage.TaskKey}) {
 		attempts := extraInt(stage.Extra, scheduleRetryAttemptsKey) + 1
 		writeRawJSONValue(stage.Extra, scheduleRetryAttemptsKey, attempts)

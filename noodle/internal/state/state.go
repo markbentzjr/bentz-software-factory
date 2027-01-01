@@ -128,6 +128,7 @@ type AttemptNode struct {
 	CompletedAt  time.Time     `json:"completed_at"`
 	ExitCode     *int          `json:"exit_code"`
 	WorktreeName string        `json:"worktree_name"`
+	RemoteBranch string        `json:"remote_branch,omitempty"`
 	Error        string        `json:"error"`
 }
 
@@ -137,6 +138,7 @@ type MergeRecoveryNode struct {
 	WorktreeName string `json:"worktree_name"`
 	Mode         string `json:"mode"`
 	Branch       string `json:"branch,omitempty"`
+	RemoteHead   string `json:"remote_head,omitempty"`
 }
 
 // PendingReviewNode records a stage parked for human review.

@@ -127,6 +127,50 @@ func TestEnqueueTerminalActiveCompletionsFromMeta(t *testing.T) {
 	}
 }
 
+func TestEnqueueTerminalCancelledCompletionPreservesBeforeMonitorClose(t *testing.T) {
+	l, ordersPath := newCancellationInvariantTestLoop(t, "order-monitor-cancelled", 1)
+	sessionID := "monitor-cancelled-session"
+	sessionDir := filepath.Join(l.runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		t.Fatalf("mkdir session: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionDir, "meta.json"), []byte(`{"status":"killed"}`), 0o644); err != nil {
+		t.Fatalf("write meta.json: %v", err)
+	}
+
+	baselineBeforeKill := false
+	base := &mockSession{id: sessionID, status: "running", done: make(chan struct{})}
+	session := &hookedForceKillSession{
+		mockSession: base,
+		onForceKill: func() {
+			orders, err := readOrders(ordersPath)
+			if err == nil && len(orders.Orders) > 0 && hasWorktreePreservationMetadata(orders.Orders[0].Stages[0].Extra) {
+				baselineBeforeKill = true
+			}
+		},
+	}
+	cook := newCancellationInvariantCook(l, "order-monitor-cancelled", "order-monitor-cancelled-0-execute", session)
+
+	if err := l.enqueueTerminalActiveCompletions(context.Background()); err != nil {
+		t.Fatalf("enqueueTerminalActiveCompletions: %v", err)
+	}
+	if !baselineBeforeKill {
+		t.Fatal("monitor close force-killed before cancellation baseline")
+	}
+	select {
+	case result := <-l.completionBuf.completions:
+		if result.Status != StageResultCancelled {
+			t.Fatalf("result status = %q, want %q", result.Status, StageResultCancelled)
+		}
+	default:
+		t.Fatal("expected cancelled completion to be enqueued")
+	}
+	preservation := readCancellationPreservationForTest(t, ordersPath, cook.orderID, 0)
+	if preservation.SessionID != sessionID || preservation.FailureKind != failureKindCancellation {
+		t.Fatalf("incomplete monitor cancellation preservation: %#v", preservation)
+	}
+}
+
 func TestEnqueueTerminalBootstrapCompletionFromMeta(t *testing.T) {
 	projectDir := t.TempDir()
 	runtimeDir := filepath.Join(projectDir, ".noodle")

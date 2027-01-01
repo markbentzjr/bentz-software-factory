@@ -158,7 +158,7 @@ func (d *DevinCloudDispatcher) Dispatch(ctx context.Context, req DispatchRequest
 		return nil, fmt.Errorf("devin cloud session id missing")
 	}
 
-	if err := writeDispatchMetadata(d.runtimeDir, sessionID, req, nowUTC()); err != nil {
+	if err := writeDispatchMetadata(d.runtimeDir, sessionID, req, nowUTC(), &SyncResult{Type: SyncResultTypeBranch, Branch: syncBranch}); err != nil {
 		d.terminateRemoteBestEffort(remoteID)
 		return nil, fmt.Errorf("write spawn metadata: %w", err)
 	}

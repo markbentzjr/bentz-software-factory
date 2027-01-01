@@ -63,7 +63,10 @@ func TestCLIIntegrationStartScaffolds(t *testing.T) {
 	}
 	cmd := exec.Command(binPath, "start", "--once")
 	cmd.Dir = projectDir
-	cmd.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = withEnvOverrides(os.Environ(), map[string]string{
+		"PATH":               binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"NOODLE_PROJECT_DIR": "",
+	})
 
 	output, err := cmd.CombinedOutput()
 	// start --once exits non-zero in a fresh project because skills haven't
@@ -105,7 +108,10 @@ func TestCLIIntegrationStartScaffolds(t *testing.T) {
 	// Run again — should be idempotent
 	cmd2 := exec.Command(binPath, "start", "--once")
 	cmd2.Dir = projectDir
-	cmd2.Env = append(os.Environ(), "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd2.Env = withEnvOverrides(os.Environ(), map[string]string{
+		"PATH":               binDir + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"NOODLE_PROJECT_DIR": "",
+	})
 	output2, err := cmd2.CombinedOutput()
 	if err != nil {
 		if !strings.Contains(string(output2), "skill") {
