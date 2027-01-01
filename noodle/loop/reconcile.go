@@ -90,6 +90,17 @@ func (l *Loop) reconcile(ctx context.Context) error {
 		)
 	}
 
+	// Retry completion actions that failed before shutdown, then prune only
+	// safe stale Noodle worktrees once adoption/protection state is known.
+	if err := l.retryPendingBacklogDone(ctx); err != nil {
+		return l.classifySystemHard(
+			"reconcile.backlog_done_retry",
+			"reconcile backlog done retry failed",
+			err,
+		)
+	}
+	l.pruneStaleWorktrees()
+
 	return nil
 }
 

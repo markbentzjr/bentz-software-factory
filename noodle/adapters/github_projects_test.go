@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,7 @@ type fakeGitHubCLI struct {
 	project    string
 	fields     string
 	permission string
+	issueState string
 	calls      [][]string
 	failOn     string
 	failError  error
@@ -56,6 +58,20 @@ func (f *fakeGitHubCLI) Run(_ context.Context, args ...string) ([]byte, error) {
 	}
 	if len(args) >= 2 && args[0] == "issue" && args[1] == "list" {
 		return []byte(f.issues), nil
+	}
+	if len(args) >= 2 && args[0] == "issue" && args[1] == "view" {
+		state := f.issueState
+		if state == "" {
+			state = "OPEN"
+		}
+		response, _ := json.Marshal(map[string]string{"state": state})
+		return response, nil
+	}
+	if len(args) >= 2 && args[0] == "issue" && args[1] == "close" {
+		return []byte(`{}`), nil
+	}
+	if len(args) >= 2 && args[0] == "project" && args[1] == "item-archive" {
+		return []byte(`{}`), nil
 	}
 	if len(args) >= 3 && args[0] == "repo" && args[1] == "view" {
 		permission := f.permission
@@ -892,9 +908,121 @@ func TestCompleteGitHubProjectBacklogItemUnknownIDIsNoop(t *testing.T) {
 		t.Fatalf("complete unknown item: %v", err)
 	}
 	for _, call := range cli.calls {
-		if len(call) >= 2 && call[0] == "project" && call[1] == "item-edit" {
-			t.Fatalf("unknown item triggered project edit: %#v", call)
+		if len(call) >= 2 && call[0] == "project" && (call[1] == "item-edit" || call[1] == "item-archive") {
+			t.Fatalf("unknown item triggered project mutation: %#v", call)
 		}
+		if len(call) >= 2 && call[0] == "issue" {
+			t.Fatalf("unknown item triggered issue call: %#v", call)
+		}
+	}
+}
+
+func findGitHubCallIndex(calls [][]string, prefix ...string) int {
+	for i, call := range calls {
+		if len(call) < len(prefix) {
+			continue
+		}
+		match := true
+		for j := range prefix {
+			if call[j] != prefix[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestCompleteGitHubProjectBacklogItemClosesSetsDoneThenArchives(t *testing.T) {
+	cli := &fakeGitHubCLI{
+		itemList:   githubProjectItemsFixture,
+		project:    `{"id":"PVT_project"}`,
+		fields:     `{"fields":[{"id":"FIELD_STAGE","name":"Factory Stage","options":[{"id":"OPT_STAGE_DONE","name":"Done"}]},{"id":"FIELD_STATUS","name":"Status","options":[{"id":"OPT_STATUS_DONE","name":"Done"}]}]}`,
+		issueState: "OPEN",
+	}
+	err := completeGitHubProjectBacklogItem(context.Background(), "gh-markbentzjr-project-dashboard-2", cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"})
+	if err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+
+	viewIdx := findGitHubCallIndex(cli.calls, "issue", "view")
+	closeIdx := findGitHubCallIndex(cli.calls, "issue", "close")
+	stageIdx := findGitHubCallIndex(cli.calls, "project", "item-edit")
+	archiveIdx := findGitHubCallIndex(cli.calls, "project", "item-archive")
+
+	if viewIdx < 0 {
+		t.Fatal("expected issue view call")
+	}
+	if closeIdx < 0 {
+		t.Fatal("expected issue close call for open linked issue")
+	}
+	if archiveIdx < 0 {
+		t.Fatal("expected project item-archive call")
+	}
+	if !(viewIdx < closeIdx && closeIdx < stageIdx && stageIdx < archiveIdx) {
+		t.Fatalf("completion order wrong: view=%d close=%d edit=%d archive=%d", viewIdx, closeIdx, stageIdx, archiveIdx)
+	}
+	// The archive targets the resolved project item ID, never a guess.
+	last := cli.calls[archiveIdx]
+	if last[len(last)-1] != "PVTI_ready" {
+		t.Fatalf("archive call targets %q, want PVTI_ready", last[len(last)-1])
+	}
+}
+
+func TestCompleteGitHubProjectBacklogItemLeavesClosedIssueAlone(t *testing.T) {
+	cli := &fakeGitHubCLI{
+		itemList:   githubProjectItemsFixture,
+		project:    `{"id":"PVT_project"}`,
+		fields:     `{"fields":[{"id":"FIELD_STAGE","name":"Factory Stage","options":[{"id":"OPT_DONE","name":"Done"}]},{"id":"FIELD_STATUS","name":"Status","options":[{"id":"OPT_DONE","name":"Done"}]}]}`,
+		issueState: "CLOSED",
+	}
+	err := completeGitHubProjectBacklogItem(context.Background(), "gh-markbentzjr-project-dashboard-2", cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"})
+	if err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	if idx := findGitHubCallIndex(cli.calls, "issue", "view"); idx < 0 {
+		t.Fatal("expected issue state check")
+	}
+	if idx := findGitHubCallIndex(cli.calls, "issue", "close"); idx >= 0 {
+		t.Fatal("already-closed issue must not be closed again")
+	}
+	if idx := findGitHubCallIndex(cli.calls, "project", "item-archive"); idx < 0 {
+		t.Fatal("expected archive to still run for closed-issue item")
+	}
+}
+
+func TestCompleteGitHubProjectBacklogItemSkipsMissingIssueURL(t *testing.T) {
+	cli := &fakeGitHubCLI{
+		itemList: `{"items":[{"id":"PVTI_draft","title":"Draft item","factory Stage":"Ready","content":{"type":"DraftIssue"}}]}`,
+		project:  `{"id":"PVT_project"}`,
+		fields:   `{"fields":[{"id":"FIELD_STAGE","name":"Factory Stage","options":[{"id":"OPT_DONE","name":"Done"}]},{"id":"FIELD_STATUS","name":"Status","options":[{"id":"OPT_DONE","name":"Done"}]}]}`,
+	}
+	err := completeGitHubProjectBacklogItem(context.Background(), "PVTI_draft", cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"})
+	if err != nil {
+		t.Fatalf("complete: %v", err)
+	}
+	if idx := findGitHubCallIndex(cli.calls, "issue"); idx >= 0 {
+		t.Fatalf("no issue calls expected when linked-issue metadata is absent, got %#v", cli.calls[idx])
+	}
+	if idx := findGitHubCallIndex(cli.calls, "project", "item-archive"); idx < 0 {
+		t.Fatal("expected archive for draft project item")
+	}
+}
+
+func TestCompleteGitHubProjectBacklogItemArchiveFailurePropagates(t *testing.T) {
+	cli := &fakeGitHubCLI{
+		itemList:  githubProjectItemsFixture,
+		project:   `{"id":"PVT_project"}`,
+		fields:    `{"fields":[{"id":"FIELD_STAGE","name":"Factory Stage","options":[{"id":"OPT_DONE","name":"Done"}]},{"id":"FIELD_STATUS","name":"Status","options":[{"id":"OPT_DONE","name":"Done"}]}]}`,
+		failOn:    "item-archive",
+		failError: errors.New("archive denied"),
+	}
+	err := completeGitHubProjectBacklogItem(context.Background(), "gh-markbentzjr-project-dashboard-2", cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"})
+	if err == nil {
+		t.Fatal("archive failure must propagate so the caller retries")
 	}
 }
 

@@ -11,6 +11,7 @@ func (l *Loop) drainMergeResults(ctx context.Context) error {
 	if l.mergeQueue == nil {
 		return nil
 	}
+	mergedAny := false
 	for {
 		results := l.mergeQueue.DrainResults()
 		for _, result := range results {
@@ -24,6 +25,7 @@ func (l *Loop) drainMergeResults(ctx context.Context) error {
 				}
 				continue
 			}
+			mergedAny = true
 			// Emit V2 canonical merge completion on the main goroutine.
 			if err := l.emitEventChecked(ingest.EventMergeCompleted, map[string]any{
 				"order_id":    cook.orderID,
@@ -37,6 +39,9 @@ func (l *Loop) drainMergeResults(ctx context.Context) error {
 		}
 
 		if l.mergeQueue.Pending() == 0 && l.mergeQueue.InFlight() == 0 {
+			if mergedAny {
+				l.pruneStaleWorktrees()
+			}
 			return nil
 		}
 		select {

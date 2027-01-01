@@ -154,6 +154,17 @@ func (a *App) List() error {
 // patch equivalence (`git cherry` has no "+" lines), and
 // 2) the worktree has no uncommitted changes.
 func (a *App) Prune() error {
+	return a.prune(nil, false)
+}
+
+// PruneExcept is Prune for automated callers such as the scheduler loop. It
+// only removes Noodle-managed worktrees under .worktrees/ and skips every name
+// in protected (active, adopted, and pending-review worktrees).
+func (a *App) PruneExcept(protected map[string]bool) error {
+	return a.prune(protected, true)
+}
+
+func (a *App) prune(protected map[string]bool, noodleOnly bool) error {
 	base := a.integrationBranch()
 	entries, err := a.allWorktreeEntries()
 	if err != nil {
@@ -164,6 +175,14 @@ func (a *App) Prune() error {
 	skipped := 0
 	warnings := []string{}
 	for _, e := range entries {
+		if noodleOnly && e.Source != "noodle" {
+			continue
+		}
+		if protected[e.Name] {
+			a.info(fmt.Sprintf("%s — protected, skipping", e.Name))
+			skipped++
+			continue
+		}
 		if !IsRealWorktree(e.Path) {
 			skipped++
 			warnings = append(warnings, fmt.Sprintf("worktree path missing for %s: %s", e.Name, e.Path))

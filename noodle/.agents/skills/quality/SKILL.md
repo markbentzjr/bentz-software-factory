@@ -31,7 +31,7 @@ When the prompt references `factory/deliveries/<order-id>.md`, the review target
 - When a PR contains a disclosed reconstructed or ported baseline that is absent from the target default branch, verify it is isolated from the feature commit(s), that the delivery record/PR names the source and exclusions, and treat missing provenance as blocking scope risk. A disclosed baseline can be accepted with explicit maintainer-review risk when feature verification is strong.
 - List other open draft PRs whose head branches start with `noodle/` in the same target repository. Compare file ownership and shared contracts with parallel sibling work; unresolved overlap or semantic conflict is blocking.
 - When a delivery declares a stacked base, verify the PR actually targets that base branch and that the recorded merge order is correct; a PR pointed at the wrong base would merge onto the wrong tree.
-- Never merge the PR, close the issue, or update the GitHub Project item.
+- Never merge the PR, close the issue, or update the GitHub Project item. An accepted verdict hands the PR to the `merge-pr` stage, which owns the merge.
 - Reject when implementation or required verification is missing, when the agent claims success without a draft PR, or when the PR merges unrelated scope.
 - Before yielding, append a `## Quality Review` section to `factory/deliveries/<order-id>.md` with the verdict, evidence/provenance assessment, check classification, adjacent-PR assessment, and non-blocking concerns. Commit only that record update in the outer factory worktree so the reflect stage and maintainer have a durable audit trail.
 

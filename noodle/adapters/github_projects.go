@@ -307,9 +307,14 @@ func completeGitHubProjectBacklogItem(ctx context.Context, backlogID string, cli
 	}
 	item, err := findGitHubProjectItem(ctx, cli, cfg, backlogID)
 	if err != nil {
+		// An item absent from item-list is already archived or never
+		// existed — completion stays a no-op so retries are safe.
 		if errors.Is(err, errGitHubProjectItemNotFound) {
 			return nil
 		}
+		return err
+	}
+	if err := closeGitHubLinkedIssue(ctx, cli, item); err != nil {
 		return err
 	}
 	if err := setGitHubProjectSingleSelectByName(ctx, cli, cfg, item.ID, "Factory Stage", "Done"); err != nil {
@@ -317,6 +322,48 @@ func completeGitHubProjectBacklogItem(ctx context.Context, backlogID string, cli
 	}
 	if err := setGitHubProjectSingleSelectByName(ctx, cli, cfg, item.ID, "Status", "Done"); err != nil {
 		return fmt.Errorf("set Status Done: %w", err)
+	}
+	return archiveGitHubProjectItem(ctx, cli, cfg, item.ID)
+}
+
+// closeGitHubLinkedIssue closes the item's linked GitHub issue when it is
+// still open. Items without issue metadata (draft items, missing URL) are
+// left alone; a URL is never invented from other fields.
+func closeGitHubLinkedIssue(ctx context.Context, cli githubCLI, item githubProjectItem) error {
+	issueURL := strings.TrimSpace(item.Content.URL)
+	if issueURL == "" || !strings.EqualFold(strings.TrimSpace(item.Content.Type), "Issue") {
+		return nil
+	}
+	output, err := cli.Run(ctx, "issue", "view", issueURL, "--json", "state")
+	if err != nil {
+		return fmt.Errorf("read linked issue state: %w", err)
+	}
+	var state struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(output, &state); err != nil {
+		return fmt.Errorf("parse linked issue state: %w", err)
+	}
+	if !strings.EqualFold(strings.TrimSpace(state.State), "OPEN") {
+		return nil
+	}
+	if _, err := cli.Run(ctx, "issue", "close", issueURL); err != nil {
+		return fmt.Errorf("close linked issue: %w", err)
+	}
+	return nil
+}
+
+func archiveGitHubProjectItem(ctx context.Context, cli githubCLI, cfg githubProjectConfig, itemID string) error {
+	itemID = strings.TrimSpace(itemID)
+	if itemID == "" {
+		return fmt.Errorf("project item id required for archive")
+	}
+	if _, err := cli.Run(ctx,
+		"project", "item-archive", cfg.Number,
+		"--owner", cfg.Owner,
+		"--id", itemID,
+	); err != nil {
+		return fmt.Errorf("archive project item: %w", err)
 	}
 	return nil
 }

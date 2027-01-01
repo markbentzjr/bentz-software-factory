@@ -51,6 +51,9 @@ type fakeWorktree struct {
 	createErr          error
 	createErrByName    map[string]error
 	hasUnmergedCommits map[string]bool
+	pruneExceptCalls   int
+	pruneProtected     []map[string]bool
+	pruneErr           error
 }
 
 func (f *fakeWorktree) Create(name string, _ ...worktree.CreateOpts) error {
@@ -82,14 +85,28 @@ func (f *fakeWorktree) HasUnmergedCommits(name string) (bool, error) {
 	}
 	return true, nil
 }
+func (f *fakeWorktree) PruneExcept(protected map[string]bool) error {
+	f.pruneExceptCalls++
+	f.pruneProtected = append(f.pruneProtected, protected)
+	return f.pruneErr
+}
 
 type fakeAdapterRunner struct {
-	doneCalls []string
+	doneCalls         []string
+	doneFailRemaining int
+	doneErr           error
 }
 
 func (f *fakeAdapterRunner) Run(_ context.Context, adapterName, action string, opts adapter.RunOptions) (string, error) {
 	if adapterName == "backlog" && action == "done" && len(opts.Args) > 0 {
 		f.doneCalls = append(f.doneCalls, opts.Args[0])
+		if f.doneFailRemaining > 0 {
+			f.doneFailRemaining--
+			if f.doneErr != nil {
+				return "", f.doneErr
+			}
+			return "", errors.New("backlog done failed")
+		}
 	}
 	return "", nil
 }

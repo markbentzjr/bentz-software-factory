@@ -53,7 +53,7 @@ After verification:
 1. Push `noodle/<order-id>` to the target repository origin. Do not force-push.
 2. Reuse an existing open draft PR for that branch when present. Otherwise create a draft PR in the target repository.
 3. The PR body must link the issue, summarize the implementation, list verification commands/results, include claim-by-claim provenance for externally sourced scope/restriction corrections, explain intentional broad generated-output diffs, and call out remaining risks or human-only steps.
-4. Never merge the PR, enable auto-merge, close the issue, or mark the Project item done. Noodle writes the Project completion state after the order finishes.
+4. Never merge the PR, enable auto-merge, close the issue, or mark the Project item done. A later `merge-pr` stage merges the PR after an accepted quality review, and Noodle writes the Project completion state after the order finishes.
 
 ## Factory Completion Record
 

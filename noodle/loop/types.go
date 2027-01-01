@@ -136,6 +136,8 @@ type WorktreeManager interface {
 	MergeRemoteBranch(branch string) error
 	Cleanup(name string, opts ...worktree.CleanupOpts) error
 	HasUnmergedCommits(name string) (bool, error)
+	// PruneExcept removes prune-safe Noodle worktrees except the named ones.
+	PruneExcept(protected map[string]bool) error
 }
 
 type AdapterRunner interface {
@@ -215,6 +217,10 @@ type Loop struct {
 
 	reconciledFailures []reconciledFailure
 	lastMiseWarnings   []string
+
+	// backlog-done completion actions that failed and must be retried.
+	pendingBacklogDone       map[string]struct{}
+	pendingBacklogDoneLoaded bool
 
 	lastSyncDegradedReason string
 	lastSyncDegradedAt     time.Time
