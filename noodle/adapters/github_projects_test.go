@@ -143,6 +143,66 @@ const githubProjectItemsFixture = `{
   ]
 }`
 
+const realGitHubPartialOpenIssueStatesCLIOutput = `{"data":{"repository":{"issue0":{"state":"OPEN"},"issue1":null}},"errors":[{"type":"NOT_FOUND","path":["repository","issue1"],"message":"Could not resolve to an Issue with the number of 3."}]}`
+
+const githubProjectTwoIssueItemsFixture = `{
+  "items": [
+    {
+      "id": "PVTI_open",
+      "title": "Open issue",
+      "repository": "markbentzjr/project-dashboard",
+      "content": {
+        "number": 2,
+        "repository": "markbentzjr/project-dashboard",
+        "title": "Open issue",
+        "type": "Issue",
+        "url": "https://github.com/markbentzjr/project-dashboard/issues/2"
+      }
+    },
+    {
+      "id": "PVTI_unconfirmed",
+      "title": "Unconfirmed issue",
+      "repository": "markbentzjr/project-dashboard",
+      "content": {
+        "number": 3,
+        "repository": "markbentzjr/project-dashboard",
+        "title": "Unconfirmed issue",
+        "type": "Issue",
+        "url": "https://github.com/markbentzjr/project-dashboard/issues/3"
+      }
+    }
+  ]
+}`
+
+const githubProjectDuplicateIssueItemsFixture = `{
+  "items": [
+    {
+      "id": "PVTI_first_copy",
+      "title": "First copy",
+      "repository": "markbentzjr/project-dashboard",
+      "content": {
+        "number": 2,
+        "repository": "markbentzjr/project-dashboard",
+        "title": "First copy",
+        "type": "Issue",
+        "url": "https://github.com/markbentzjr/project-dashboard/issues/2"
+      }
+    },
+    {
+      "id": "PVTI_second_copy",
+      "title": "Second copy",
+      "repository": "markbentzjr/project-dashboard",
+      "content": {
+        "number": 2,
+        "repository": "markbentzjr/project-dashboard",
+        "title": "Second copy",
+        "type": "Issue",
+        "url": "https://github.com/markbentzjr/project-dashboard/issues/2"
+      }
+    }
+  ]
+}`
+
 const githubProjectItemsWithRepositoriesFixture = `{
   "items": [
     {
@@ -401,6 +461,75 @@ func TestSyncKeepsOpenUpstreamProjectIssueActionable(t *testing.T) {
 	}
 	assertJSONValue(t, items[0], "status", "open")
 	assertJSONValue(t, items[0], "factory_stage", "Ready")
+}
+
+func TestSyncFailsClosedWhenUpstreamStateLookupFails(t *testing.T) {
+	cli := &fakeGitHubCLI{
+		itemList:            githubProjectItemsFixture,
+		failStateRepository: "markbentzjr/project-dashboard",
+	}
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubProjectSyncCache{})
+	if err == nil {
+		t.Fatal("sync succeeded with unconfirmed upstream issue state")
+	}
+	if out.Len() != 0 {
+		t.Fatalf("unconfirmed upstream issue state emitted backlog output: %q", out.String())
+	}
+}
+
+func TestSyncFailsClosedWhenPartialUpstreamStateOutputLeavesIssueUnconfirmed(t *testing.T) {
+	cli := &fakeGitHubCLI{
+		itemList:            githubProjectTwoIssueItemsFixture,
+		issueStateRawOutput: realGitHubPartialOpenIssueStatesCLIOutput,
+		issueStateRawError:  errFakeGitHubCommand{"graphql partial failure"},
+	}
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubProjectSyncCache{})
+	if err == nil {
+		t.Fatal("sync succeeded with a partial upstream issue-state response")
+	}
+	if out.Len() != 0 {
+		t.Fatalf("partial upstream issue-state response emitted backlog output: %q", out.String())
+	}
+}
+
+func TestSyncEmptyProjectBacklogIsLegitimateEmptyOutput(t *testing.T) {
+	cli := &fakeGitHubCLI{itemList: `{"items":[]}`}
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubProjectSyncCache{})
+	if err != nil {
+		t.Fatalf("legitimate empty backlog returned an error: %v", err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("legitimate empty backlog emitted output: %q", out.String())
+	}
+	for _, call := range cli.calls {
+		if len(call) >= 2 && call[0] == "api" && call[1] == "graphql" {
+			t.Fatalf("empty Project backlog still queried upstream issue state: %#v", call)
+		}
+	}
+}
+
+func TestSyncDeduplicatesRepeatedProjectRowsForStateLookup(t *testing.T) {
+	cli := &fakeGitHubCLI{itemList: githubProjectDuplicateIssueItemsFixture}
+	var out bytes.Buffer
+	if err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubProjectSyncCache{}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	graphqlCalls := 0
+	for _, call := range cli.calls {
+		if len(call) >= 4 && call[0] == "api" && call[1] == "graphql" {
+			graphqlCalls++
+			aliases := strings.Count(call[3], ": issue(number:")
+			if aliases != 1 {
+				t.Fatalf("duplicate Project rows produced %d state aliases, want 1: %s", aliases, call[3])
+			}
+		}
+	}
+	if graphqlCalls != 1 {
+		t.Fatalf("graphql calls = %d, want 1", graphqlCalls)
+	}
 }
 
 func TestSyncFailsClosedForInvalidProjectIssueReferences(t *testing.T) {
