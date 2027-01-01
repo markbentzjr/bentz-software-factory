@@ -78,10 +78,27 @@ func (a *App) ensureNoUnmergedCommits(name, branch string) error {
 func (a *App) cleanupWorktreeAndBranch(wtPath, branch string, allowForceDelete bool) []string {
 	warnings := []string{}
 	if wtPath != "" {
-		a.info("Removing worktree...")
-		if a.git("worktree", "remove", wtPath).Run() != nil {
-			if err := a.git("worktree", "remove", "--force", wtPath).Run(); err != nil {
-				warnings = append(warnings, fmt.Sprintf("failed to remove worktree %s: %v", wtPath, err))
+		preserveDirty := false
+		if !allowForceDelete {
+			status, err := a.gitOutput("-C", wtPath, "status", "--porcelain", "--untracked-files=all")
+			if err != nil {
+				preserveDirty = true
+				warnings = append(warnings, fmt.Sprintf("failed to inspect worktree %s before cleanup; preserving it: %v", wtPath, err))
+			} else if status != "" {
+				preserveDirty = true
+				warnings = append(warnings, fmt.Sprintf("preserved dirty worktree %s after merge; uncommitted or untracked changes were not discarded", wtPath))
+			}
+		}
+		if !preserveDirty {
+			a.info("Removing worktree...")
+			if err := a.git("worktree", "remove", wtPath).Run(); err != nil {
+				if allowForceDelete {
+					if err := a.git("worktree", "remove", "--force", wtPath).Run(); err != nil {
+						warnings = append(warnings, fmt.Sprintf("failed to remove worktree %s: %v", wtPath, err))
+					}
+				} else {
+					warnings = append(warnings, fmt.Sprintf("failed to remove worktree %s without force; preserving it: %v", wtPath, err))
+				}
 			}
 		}
 	}
