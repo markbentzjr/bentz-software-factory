@@ -1,20 +1,21 @@
-# Phase 3: Define stage-aware eligibility
+# Phase 3: Define the factory-order state policy
 
 Back to [[plans/01-factory-delivery-evidence/overview]]
 
 ## Goal
 
-Decide which contract fields each factory stage needs before it can advance, without coupling policy to loop side effects.
+Decide which evidence state each factory transition needs before it can advance, using an explicit milestone state machine rather than an exact adjacency rule.
 
 ## Changes
 
-- `noodle/factorydelivery/policy.go`: define the pure policy for a factory order's stage list, current task key, and parsed record. Require the `factory-issue -> quality -> reflect` sequence; require implementation/provenance fields after `factory-issue`; require all fields and an `accept` verdict after quality and before final order completion.
-- `noodle/factorydelivery/policy_test.go`: test stage order, current-head matching, accept/reject/blocked behavior, ordinary orders, and every missing-field class.
+- `noodle/factorydelivery/policy.go`: define the pure policy for a factory order's stage history, current task key, parsed record, locator status, and resolution snapshot. Implement the milestone order implementation-delivery -> quality-acceptance -> reflection/final-completion while allowing repeated implementation/quality stages and inserted recovery/decision stages.
+- `noodle/factorydelivery/policy_test.go`: table-test implementation retry, quality retry after `blocked`, required rework after `reject`, inserted recovery/decision stages, stale quality after rework, ordinary orders, missing fields, and denial of `reflect` or final completion before a current accept.
 
 ## Data structures
 
-- `Transition`: current task, next task, and whether the order is completing.
-- `Decision`: allowed flag plus ordered validation issues. A single decision type gives normal, manual, and recovery callers the same policy.
+- `Transition`: current task, proposed next task, stage history, and whether the order is completing.
+- `Decision`: `allow`, `repair_required`, `park_for_decision`, or `unverified`, plus ordered validation/resolution issues.
+- `ResolutionSnapshot`: resolver-observed PR head, typed per-reference results, resolver detail, and observation time. The policy package defines this pure input type; phase 4 produces values at the boundary.
 
 ## Routing
 
@@ -22,6 +23,6 @@ Use Codex with `gpt-5.4`. Keep policy deterministic and independent of I/O; use 
 
 ## Verification
 
-- Static: package tests and vet pass; the policy has no dependency on event logs or runtime state.
-- Runtime: table-test that only the precise factory-stage transitions invoke evidence requirements and all unrelated orders preserve current behavior.
-- Confirm a quality `reject` is recorded but never returns an allowed transition.
+- Static: package tests and vet pass; the policy has no dependency on event logs, filesystem, git, GitHub, network, or runtime state.
+- Runtime: table-test that only factory-stage transitions invoke evidence requirements and all unrelated orders preserve current behavior.
+- Confirm a current `accept` is the only quality outcome that authorizes `reflect` or final completion, while `reject` and `blocked` remain durable inputs to retry/rework/abort/park/close-incomplete decisions.
