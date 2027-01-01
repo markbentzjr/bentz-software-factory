@@ -656,6 +656,10 @@ func TestSyncFailsClosedForInvalidProjectIssueReferences(t *testing.T) {
 		itemList string
 	}{
 		{
+			name:     "missing project item id",
+			itemList: `{"items":[{"title":"Missing project item id","repository":"markbentzjr/project-dashboard","content":{"number":2,"repository":"markbentzjr/project-dashboard","title":"Missing project item id","type":"Issue","url":"https://github.com/markbentzjr/project-dashboard/issues/2"}}]}`,
+		},
+		{
 			name:     "missing repository",
 			itemList: `{"items":[{"id":"PVTI_missing_repo","title":"Missing repository","content":{"number":11,"title":"Missing repository","type":"Issue","url":"https://github.com/unknown/unknown/issues/11"}}]}`,
 		},

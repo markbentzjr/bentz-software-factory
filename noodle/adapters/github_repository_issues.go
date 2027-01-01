@@ -178,6 +178,11 @@ func githubRepositoryBacklogItems(
 	pullRequestProjectItems := make(map[int]struct{})
 	preLookupWarnings := make([]error, 0)
 	for itemIndex, item := range projectItems {
+		if strings.TrimSpace(item.ID) == "" {
+			invalidProjectItems[itemIndex] = errors.New("project item id is missing")
+			preLookupWarnings = append(preLookupWarnings, fmt.Errorf("skip project item because its project item id is missing"))
+			continue
+		}
 		if projectItemIsPullRequestBacked(item) {
 			pullRequestProjectItems[itemIndex] = struct{}{}
 			preLookupWarnings = append(preLookupWarnings, gitHubPullRequestOutOfScopeWarning{itemID: item.ID})
