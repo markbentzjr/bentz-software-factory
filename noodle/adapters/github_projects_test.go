@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,15 +16,16 @@ import (
 )
 
 type fakeGitHubCLI struct {
-	itemList   string
-	issues     string
-	project    string
-	fields     string
-	permission string
-	issueState string
-	calls      [][]string
-	failOn     string
-	failError  error
+	itemList     string
+	graphqlPages map[string]string // GraphQL item pages keyed by cursor ("" = first)
+	issues       string
+	project      string
+	fields       string
+	permission   string
+	issueState   string
+	calls        [][]string
+	failOn       string
+	failError    error
 }
 
 func syncGitHubProjectBacklogDefault(
@@ -47,11 +49,23 @@ func syncGitHubProjectBacklogDefault(
 func (f *fakeGitHubCLI) Run(_ context.Context, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, append([]string(nil), args...))
 	joined := strings.Join(args, " ")
-	if f.failOn != "" && strings.Contains(joined, f.failOn) {
+	isItemsQuery := len(args) >= 2 && args[0] == "api" && args[1] == "graphql"
+	isIssuesQuery := len(args) >= 2 && args[0] == "api" && strings.Contains(joined, "repos/") && strings.Contains(joined, "/issues?")
+	if f.failOn != "" && (strings.Contains(joined, f.failOn) ||
+		(isItemsQuery && (f.failOn == "item-list" || f.failOn == "project item-list"))) {
 		if f.failError != nil {
 			return nil, f.failError
 		}
 		return nil, errFakeGitHubCommand{joined}
+	}
+	if isItemsQuery {
+		if f.graphqlPages != nil {
+			return []byte(f.graphqlPages[graphqlCursorArg(args)]), nil
+		}
+		return itemListAsGraphQLPage(f.itemList, false, ""), nil
+	}
+	if isIssuesQuery {
+		return []byte(f.issues), nil
 	}
 	if len(args) >= 2 && args[0] == "project" && args[1] == "item-list" {
 		return []byte(f.itemList), nil
@@ -96,6 +110,89 @@ func (f *fakeGitHubCLI) Run(_ context.Context, args ...string) ([]byte, error) {
 type errFakeGitHubCommand struct{ command string }
 
 func (e errFakeGitHubCommand) Error() string { return "fake gh failure: " + e.command }
+
+// graphqlCursorArg extracts the cursor variable from `gh api graphql` args.
+func graphqlCursorArg(args []string) string {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "cursor=") {
+			return strings.TrimPrefix(arg, "cursor=")
+		}
+	}
+	return ""
+}
+
+// itemListAsGraphQLPage converts a `gh project item-list --format json`
+// payload into the GraphQL response shape the paginated reader consumes, so
+// existing fixtures keep working against the new read path.
+func itemListAsGraphQLPage(itemListJSON string, hasNext bool, endCursor string) []byte {
+	var resp struct {
+		Items []map[string]any `json:"items"`
+	}
+	_ = json.Unmarshal([]byte(itemListJSON), &resp)
+	nodes := make([]map[string]any, 0, len(resp.Items))
+	for _, item := range resp.Items {
+		content, _ := item["content"].(map[string]any)
+		if content == nil {
+			content = map[string]any{}
+		}
+		repository := map[string]any{"nameWithOwner": firstFixtureString(content["repository"], item["repository"])}
+		var labels []map[string]any
+		if raw, ok := item["labels"].([]any); ok {
+			for _, l := range raw {
+				if name, ok := l.(string); ok {
+					labels = append(labels, map[string]any{"name": name})
+				}
+			}
+		}
+		node := map[string]any{
+			"id":           item["id"],
+			"status":       fixtureFieldValue(item["status"]),
+			"factoryStage": fixtureFieldValue(item["factory Stage"]),
+			"priority":     fixtureFieldValue(item["priority"]),
+			"content": map[string]any{
+				"__typename": firstFixtureString(content["type"], "DraftIssue"),
+				"id":         content["id"],
+				"body":       content["body"],
+				"number":     content["number"],
+				"title":      firstFixtureString(content["title"], item["title"]),
+				"url":        content["url"],
+				"repository": repository,
+				"labels":     map[string]any{"nodes": labels},
+			},
+		}
+		nodes = append(nodes, node)
+	}
+	page := map[string]any{
+		"data": map[string]any{
+			"user": map[string]any{
+				"projectV2": map[string]any{
+					"items": map[string]any{
+						"pageInfo": map[string]any{"hasNextPage": hasNext, "endCursor": endCursor},
+						"nodes":    nodes,
+					},
+				},
+			},
+		},
+	}
+	out, _ := json.Marshal(page)
+	return out
+}
+
+func firstFixtureString(values ...any) string {
+	for _, v := range values {
+		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func fixtureFieldValue(v any) map[string]any {
+	if s, ok := v.(string); ok && s != "" {
+		return map[string]any{"name": s}
+	}
+	return nil
+}
 
 const githubProjectItemsFixture = `{
   "items": [
@@ -373,7 +470,7 @@ func TestSyncContinuesWhenLinkedRepositoryIssueListFails(t *testing.T) {
 	cli := &fakeGitHubCLI{
 		itemList: githubProjectItemsWithRepositoriesFixture,
 		issues:   linkedRepositoryIssuesFixture,
-		failOn:   "issue list --repo broken/repo",
+		failOn:   "repos/broken/repo/issues",
 	}
 	settings := githubrepo.Settings{
 		IssueSources: []githubrepo.Repository{
@@ -617,8 +714,8 @@ func TestSyncSkipsCachedLinkedIssuesAfterWriteAccessIsRevoked(t *testing.T) {
 		}
 	}
 	if len(cli.calls) != 2 || cli.calls[0][0] != "repo" || cli.calls[0][1] != "view" ||
-		cli.calls[1][0] != "project" || cli.calls[1][1] != "item-list" {
-		t.Fatalf("GitHub calls after permission revocation = %#v, want access check and Project item-list", cli.calls)
+		cli.calls[1][0] != "api" || cli.calls[1][1] != "graphql" {
+		t.Fatalf("GitHub calls after permission revocation = %#v, want access check and Project items read", cli.calls)
 	}
 }
 
@@ -1039,6 +1136,103 @@ func TestGitHubProjectBacklogID(t *testing.T) {
 	}
 	if got := githubProjectBacklogID(githubProjectItem{ID: "PVTI_ABC_DEF"}); got != "gh-item-pvti-abc-def" {
 		t.Fatalf("draft id = %q", got)
+	}
+}
+
+// graphqlItemsPageFixture builds a raw GraphQL page of Project items, one
+// issue per repository name in repos, numbered from startNumber.
+func graphqlItemsPageFixture(t *testing.T, repos []string, startNumber int, hasNext bool, endCursor string) string {
+	t.Helper()
+	nodes := make([]map[string]any, 0, len(repos))
+	for i, repo := range repos {
+		number := startNumber + i
+		nodes = append(nodes, map[string]any{
+			"id":           fmt.Sprintf("PVTI_page_%d", number),
+			"status":       map[string]any{"name": "Todo"},
+			"factoryStage": map[string]any{"name": "Ready"},
+			"content": map[string]any{
+				"__typename": "Issue",
+				"id":         fmt.Sprintf("I_%d", number),
+				"number":     number,
+				"title":      fmt.Sprintf("Issue %d", number),
+				"url":        fmt.Sprintf("https://github.com/%s/issues/%d", repo, number),
+				"repository": map[string]any{"nameWithOwner": repo},
+				"labels":     map[string]any{"nodes": []any{}},
+			},
+		})
+	}
+	page := map[string]any{
+		"data": map[string]any{
+			"user": map[string]any{
+				"projectV2": map[string]any{
+					"items": map[string]any{
+						"pageInfo": map[string]any{"hasNextPage": hasNext, "endCursor": endCursor},
+						"nodes":    nodes,
+					},
+				},
+			},
+		},
+	}
+	out, err := json.Marshal(page)
+	if err != nil {
+		t.Fatalf("encode graphql page: %v", err)
+	}
+	return string(out)
+}
+
+// A repository that appears only after the first 100 Project items must still
+// land in the repository catalog; item reads must not stop at the first page.
+func TestSyncGitHubBacklogCatalogsRepositoriesBeyondFirstHundredItems(t *testing.T) {
+	firstPageRepos := make([]string, 0, 100)
+	for i := 1; i <= 100; i++ {
+		firstPageRepos = append(firstPageRepos, fmt.Sprintf("markbentzjr/repo-%d", i))
+	}
+	cli := &fakeGitHubCLI{
+		graphqlPages: map[string]string{
+			"":        graphqlItemsPageFixture(t, firstPageRepos, 1, true, "CURSOR_PAGE2"),
+			"CURSOR_PAGE2": graphqlItemsPageFixture(t, []string{"late/repo"}, 101, false, ""),
+		},
+	}
+	catalogPath := githubrepo.ProjectRepositoryCatalogPath(t.TempDir())
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklogDefault(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubProjectSyncCache{ProjectRepositoriesPath: catalogPath},
+	)
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+
+	graphqlCalls := 0
+	for _, call := range cli.calls {
+		if len(call) >= 2 && call[0] == "api" && call[1] == "graphql" {
+			graphqlCalls++
+		}
+	}
+	if graphqlCalls != 2 {
+		t.Fatalf("graphql calls = %d, want 2 pages", graphqlCalls)
+	}
+
+	items := decodeBacklogOutput(t, out.String())
+	if len(items) != 101 {
+		t.Fatalf("backlog items = %d, want 101", len(items))
+	}
+
+	repositories, err := githubrepo.ReadProjectRepositoryCatalog(catalogPath)
+	if err != nil {
+		t.Fatalf("read project repository catalog: %v", err)
+	}
+	found := false
+	for _, repo := range repositories {
+		if repo == "late/repo" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("repository catalog missing repo appearing after item 100: %#v", repositories)
 	}
 }
 

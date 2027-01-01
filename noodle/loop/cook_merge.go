@@ -132,6 +132,15 @@ func (l *Loop) handleMergeConflict(cook *cookHandle, err error) error {
 }
 
 func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
+	var dirtyErr *worktree.RootDirtyError
+	if errors.As(err, &dirtyErr) {
+		if isScheduleStage(cook.stage) {
+			return err
+		}
+		l.blockMergeForRetry(cook, dirtyErr)
+		return nil
+	}
+
 	var conflictErr *worktree.MergeConflictError
 	if errors.As(err, &conflictErr) {
 		if isScheduleStage(cook.stage) {
@@ -200,6 +209,23 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 	)
 	l.cleanupCookWorktree(cook)
 	return nil
+}
+
+// blockMergeForRetry parks a merge refused because the root checkout is dirty.
+// The stage stays in persisted "merging" status, the completed worktree and
+// branch are retained (never cleaned), and drainMergeResults retries the merge
+// each cycle until the root is clean. Root changes are never stashed, reset,
+// committed, or overwritten to bypass the guard.
+func (l *Loop) blockMergeForRetry(cook *cookHandle, dirtyErr *worktree.RootDirtyError) {
+	l.logger.Warn("merge blocked by dirty root checkout, retaining worktree for retry",
+		"order", cook.orderID, "worktree", cook.worktreeName)
+	l.forwardToScheduler(cook, "merge_blocked", "merge blocked: "+dirtyErr.Error(), nil)
+	for _, blocked := range l.cooks.blockedMerges {
+		if blocked != nil && blocked.orderID == cook.orderID && blocked.stageIndex == cook.stageIndex {
+			return
+		}
+	}
+	l.cooks.blockedMerges = append(l.cooks.blockedMerges, cook)
 }
 
 func mergeFailureSchedulerHint(cook *cookHandle, reason string) string {

@@ -64,10 +64,6 @@ type githubProjectConfig struct {
 	Number string
 }
 
-type githubProjectItemsResponse struct {
-	Items []githubProjectItem `json:"items"`
-}
-
 type githubProjectItem struct {
 	ID           string               `json:"id"`
 	Title        string               `json:"title"`
@@ -246,21 +242,11 @@ func invalidateGitHubProjectSyncCache(cache githubProjectSyncCache) {
 	}
 }
 
+// listGitHubProjectItems reads every item on the Project board.
+// `gh project item-list` cannot page past 100 items, so this delegates to the
+// GraphQL-paginated reader that follows the items connection end to end.
 func listGitHubProjectItems(ctx context.Context, cli githubCLI, cfg githubProjectConfig) ([]githubProjectItem, error) {
-	output, err := cli.Run(ctx,
-		"project", "item-list", cfg.Number,
-		"--owner", cfg.Owner,
-		"--format", "json",
-		"--limit", "100",
-	)
-	if err != nil {
-		return nil, err
-	}
-	var response githubProjectItemsResponse
-	if err := json.Unmarshal(output, &response); err != nil {
-		return nil, fmt.Errorf("parse github project items: %w", err)
-	}
-	return response.Items, nil
+	return listGitHubProjectItemsAll(ctx, cli, cfg)
 }
 
 func addGitHubProjectBacklogItem(ctx context.Context, in io.Reader, out io.Writer, cli githubCLI, cfg githubProjectConfig) error {
