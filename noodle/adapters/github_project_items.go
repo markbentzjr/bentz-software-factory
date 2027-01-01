@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"strings"
 
@@ -78,7 +79,7 @@ func githubProjectBacklogStatus(stage, projectStatus string) string {
 }
 
 func githubProjectBacklogID(item githubProjectItem) string {
-	if item.Content.Number > 0 {
+	if projectItemIsIssueBacked(item) && item.Content.Number > 0 {
 		if repository := repositoryName(item); repository != "" {
 			owner, repo := splitRepositoryName(repository)
 			if owner != "" && repo != "" {
@@ -88,7 +89,26 @@ func githubProjectBacklogID(item githubProjectItem) string {
 			}
 		}
 	}
-	return "gh-item-" + sanitizeGitHubToken(item.ID)
+	return githubProjectItemBacklogID(item.ID)
+}
+
+func githubProjectItemBacklogID(projectItemID string) string {
+	return "gh-project-item-" + base64.RawURLEncoding.EncodeToString([]byte(projectItemID))
+}
+
+func parseGitHubProjectItemBacklogID(backlogID string) (string, bool) {
+	encoded, ok := strings.CutPrefix(backlogID, "gh-project-item-")
+	if !ok || encoded == "" {
+		return "", false
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil || len(decoded) == 0 {
+		return "", false
+	}
+	if base64.RawURLEncoding.EncodeToString(decoded) != encoded {
+		return "", false
+	}
+	return string(decoded), true
 }
 
 func repositoryName(item githubProjectItem) string {
@@ -150,25 +170,6 @@ func splitRepositoryName(value string) (string, string) {
 		return "", ""
 	}
 	return parts[0], parts[1]
-}
-
-func sanitizeGitHubToken(value string) string {
-	value = strings.ToLower(strings.TrimSpace(value))
-	var b strings.Builder
-	lastDash := false
-	for _, r := range value {
-		valid := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
-		if valid {
-			b.WriteRune(r)
-			lastDash = false
-			continue
-		}
-		if !lastDash && b.Len() > 0 {
-			b.WriteByte('-')
-			lastDash = true
-		}
-	}
-	return strings.Trim(b.String(), "-")
 }
 
 func firstNonEmpty(values ...string) string {

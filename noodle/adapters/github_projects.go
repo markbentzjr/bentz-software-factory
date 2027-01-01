@@ -317,7 +317,7 @@ func addGitHubProjectBacklogItem(ctx context.Context, in io.Reader, out io.Write
 			return fmt.Errorf("set Factory Stage: %w", err)
 		}
 	}
-	_, _ = fmt.Fprintln(out, "gh-item-"+sanitizeGitHubToken(created.ID))
+	_, _ = fmt.Fprintln(out, githubProjectItemBacklogID(created.ID))
 	return nil
 }
 

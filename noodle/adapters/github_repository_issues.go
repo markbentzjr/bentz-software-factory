@@ -125,7 +125,7 @@ func githubRepositorySyncFingerprint(
 		Settings          githubrepo.Settings   `json:"settings"`
 		State             githubrepo.IssueState `json:"state"`
 	}{
-		ProjectionVersion: 5,
+		ProjectionVersion: 6,
 		Project:           cfg,
 		Settings:          settings,
 		State:             state,
@@ -157,8 +157,14 @@ func githubRepositoryBacklogItems(
 	references := make([]githubIssueReference, 0, len(projectItems))
 	referenceSeen := make(map[string]struct{}, len(projectItems))
 	invalidProjectItems := make(map[int]error)
+	pullRequestProjectItems := make(map[int]struct{})
 	preLookupWarnings := make([]error, 0)
 	for itemIndex, item := range projectItems {
+		if projectItemIsPullRequestBacked(item) {
+			pullRequestProjectItems[itemIndex] = struct{}{}
+			preLookupWarnings = append(preLookupWarnings, fmt.Errorf("skip project item %s because PullRequest project rows are out of scope", item.ID))
+			continue
+		}
 		issueBacked := projectItemIsIssueBacked(item)
 		if issueBacked {
 			if err := validateProjectItemRepositoryConsistency(item); err != nil {
@@ -202,6 +208,9 @@ func githubRepositoryBacklogItems(
 	unconfirmedSeen := make(map[string]struct{})
 	for itemIndex, item := range projectItems {
 		if _, invalid := invalidProjectItems[itemIndex]; invalid {
+			continue
+		}
+		if _, outOfScope := pullRequestProjectItems[itemIndex]; outOfScope {
 			continue
 		}
 		repository := repositoryName(item)
@@ -414,11 +423,6 @@ func githubIssueStateQuery(repository string, references []githubIssueReference)
 }
 
 func reconcileCachedGitHubProjectOutput(ctx context.Context, cli githubCLI, output string) (string, []error, error) {
-	type cachedBacklogIssue struct {
-		Repository  string `json:"repository"`
-		IssueNumber int    `json:"issue_number"`
-		ContentType string `json:"content_type"`
-	}
 	type cachedLine struct {
 		raw       string
 		reference *githubIssueReference
@@ -433,57 +437,20 @@ func reconcileCachedGitHubProjectOutput(ctx context.Context, cli githubCLI, outp
 		if strings.TrimSpace(raw) == "" {
 			continue
 		}
-		line := cachedLine{raw: raw}
-		var object map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(raw), &object); err != nil || object == nil {
-			if err == nil {
-				err = errors.New("line is not a JSON object")
-			}
+		canonical, reference, err := validateCachedGitHubProjectBacklogLine(raw)
+		if err != nil {
 			validationErrors = append(validationErrors, fmt.Errorf("malformed cached backlog line %d: %w", lineNumber+1, err))
 			continue
 		}
-		rawID, hasID := object["id"]
-		var backlogID string
-		var idErr error
-		if !hasID {
-			idErr = errors.New("backlog item id is missing")
-		} else if err := json.Unmarshal(rawID, &backlogID); err != nil {
-			idErr = err
-		} else if strings.TrimSpace(backlogID) == "" {
-			idErr = errors.New("backlog item id is empty")
-		}
-		if idErr != nil {
-			validationErrors = append(validationErrors, fmt.Errorf("malformed cached backlog line %d: %w", lineNumber+1, idErr))
-			continue
-		}
-		var item cachedBacklogIssue
-		if err := json.Unmarshal([]byte(raw), &item); err != nil {
-			validationErrors = append(validationErrors, fmt.Errorf("malformed cached backlog line %d: %w", lineNumber+1, err))
-			continue
-		}
-		contentType := strings.TrimSpace(item.ContentType)
-		if contentType == "" && item.IssueNumber != 0 {
-			validationErrors = append(validationErrors, fmt.Errorf("cached issue on line %d is missing content_type", lineNumber+1))
-			continue
-		}
-		if strings.EqualFold(contentType, "Issue") {
-			issueID, err := githubrepo.IssueID(item.Repository, item.IssueNumber)
-			if err != nil {
-				validationErrors = append(validationErrors, fmt.Errorf("cached issue on line %d has invalid repository or number: %w", lineNumber+1, err))
-				continue
-			}
-			reference := githubIssueReference{
-				ID:         issueID,
-				Repository: strings.ToLower(strings.TrimSpace(item.Repository)),
-				Number:     item.IssueNumber,
-			}
-			line.reference = &reference
-			if _, duplicate := referenceSeen[reference.ID]; !duplicate {
+		if reference != nil {
+			if _, duplicate := referenceSeen[reference.ID]; duplicate {
+				validationErrors = append(validationErrors, fmt.Errorf("malformed cached backlog line %d duplicates cached issue %s#%d", lineNumber+1, reference.Repository, reference.Number))
+			} else {
 				referenceSeen[reference.ID] = struct{}{}
-				references = append(references, reference)
+				references = append(references, *reference)
 			}
 		}
-		lines = append(lines, line)
+		lines = append(lines, cachedLine{raw: canonical, reference: reference})
 	}
 	if len(validationErrors) > 0 {
 		return "", warnings, fmt.Errorf("cached backlog is invalid: %w", errors.Join(validationErrors...))
@@ -518,6 +485,197 @@ func reconcileCachedGitHubProjectOutput(ctx context.Context, cli githubCLI, outp
 		}
 	}
 	return reconciled.String(), warnings, nil
+}
+
+type cachedGitHubBacklogItem struct {
+	ID            string `json:"id"`
+	ProjectItemID string `json:"project_item_id"`
+	Repository    string `json:"repository"`
+	RepositoryURL string `json:"repository_url"`
+	IssueNumber   int    `json:"issue_number"`
+	ContentType   string `json:"content_type"`
+	IssueURL      string `json:"issue_url"`
+	URL           string `json:"url"`
+	Source        string `json:"source"`
+}
+
+func validateCachedGitHubProjectBacklogLine(raw string) (string, *githubIssueReference, error) {
+	var object map[string]any
+	if err := json.Unmarshal([]byte(raw), &object); err != nil || object == nil {
+		if err == nil {
+			err = errors.New("line is not a JSON object")
+		}
+		return "", nil, err
+	}
+	for _, key := range []string{"id", "project_item_id", "repository", "repository_url", "issue_number", "content_type", "issue_url", "url", "source"} {
+		if value, present := object[key]; present && value == nil {
+			return "", nil, fmt.Errorf("cached backlog field %s is null", key)
+		}
+	}
+	var item cachedGitHubBacklogItem
+	if err := json.Unmarshal([]byte(raw), &item); err != nil {
+		return "", nil, err
+	}
+	if strings.TrimSpace(item.ID) == "" {
+		if _, present := object["id"]; !present {
+			return "", nil, errors.New("backlog item id is missing")
+		}
+		return "", nil, errors.New("backlog item id is empty")
+	}
+
+	contentType := strings.TrimSpace(item.ContentType)
+	if strings.EqualFold(contentType, "PullRequest") {
+		return "", nil, errors.New("cached PullRequest rows are outside the canonical backlog projection")
+	}
+	if strings.EqualFold(contentType, "Issue") {
+		return validateCachedGitHubIssueBacklogLine(raw, object, item)
+	}
+	if _, present := object["issue_number"]; present {
+		if contentType == "" {
+			return "", nil, errors.New("cached issue is missing content_type")
+		}
+		return "", nil, fmt.Errorf("cached non-Issue row of type %q has issue_number", contentType)
+	}
+	if cachedBacklogLineHasIssueURL(item) {
+		return "", nil, fmt.Errorf("cached non-Issue row of type %q has an issue URL", contentType)
+	}
+	if err := validateCachedGitHubNonIssueBacklogLine(object, item); err != nil {
+		return "", nil, err
+	}
+	return raw, nil, nil
+}
+
+func validateCachedGitHubIssueBacklogLine(raw string, object map[string]any, item cachedGitHubBacklogItem) (string, *githubIssueReference, error) {
+	if item.ContentType != "Issue" {
+		return "", nil, fmt.Errorf("cached issue content_type %q is not canonical Issue", item.ContentType)
+	}
+	repository, err := githubrepo.NormalizeRepositoryName(item.Repository)
+	if err != nil {
+		return "", nil, fmt.Errorf("cached issue has invalid repository or number: %w", err)
+	}
+	if repository != item.Repository {
+		return "", nil, fmt.Errorf("cached issue repository %q is not canonical %q", item.Repository, repository)
+	}
+	if item.IssueNumber <= 0 {
+		return "", nil, fmt.Errorf("cached issue has invalid repository or number: issue number must be positive")
+	}
+	issueID, err := githubrepo.IssueID(repository, item.IssueNumber)
+	if err != nil {
+		return "", nil, fmt.Errorf("cached issue has invalid repository or number: %w", err)
+	}
+	projectIssueID := "gh-project-issue-" + strings.TrimPrefix(issueID, "gh-issue-")
+	if item.ID != issueID && item.ID != projectIssueID {
+		return "", nil, fmt.Errorf("cached issue ID %q is not canonical for %s#%d", item.ID, repository, item.IssueNumber)
+	}
+	if strings.TrimSpace(item.ProjectItemID) != "" && item.ID != projectIssueID {
+		return "", nil, fmt.Errorf("cached Project issue row ID %q is not canonical for %s#%d", item.ID, repository, item.IssueNumber)
+	}
+	if item.ID == projectIssueID && strings.TrimSpace(item.ProjectItemID) == "" {
+		return "", nil, errors.New("cached Project issue row is missing project_item_id")
+	}
+	if item.Source == "github-repository" && item.ID != issueID {
+		return "", nil, fmt.Errorf("cached linked repository issue ID %q is not canonical for %s#%d", item.ID, repository, item.IssueNumber)
+	}
+
+	canonicalRepositoryURL := repositoryURL(repository)
+	canonicalIssueURL := fmt.Sprintf("%s/issues/%d", canonicalRepositoryURL, item.IssueNumber)
+	for _, rawURL := range []string{item.IssueURL, item.URL} {
+		if strings.TrimSpace(rawURL) == "" {
+			continue
+		}
+		if err := validateProjectItemIssueURL(rawURL, repository, item.IssueNumber); err != nil {
+			return "", nil, fmt.Errorf("cached issue URL is inconsistent: %w", err)
+		}
+	}
+	if item.RepositoryURL != "" && item.RepositoryURL != canonicalRepositoryURL {
+		return "", nil, fmt.Errorf("cached issue repository_url %q does not match %q", item.RepositoryURL, canonicalRepositoryURL)
+	}
+
+	repaired := false
+	if item.RepositoryURL != canonicalRepositoryURL {
+		object["repository_url"] = canonicalRepositoryURL
+		repaired = true
+	}
+	if item.IssueURL != canonicalIssueURL {
+		object["issue_url"] = canonicalIssueURL
+		repaired = true
+	}
+	if item.URL != canonicalIssueURL {
+		object["url"] = canonicalIssueURL
+		repaired = true
+	}
+	reference := &githubIssueReference{
+		ID:         issueID,
+		Repository: repository,
+		Number:     item.IssueNumber,
+	}
+	if !repaired {
+		return raw, reference, nil
+	}
+	canonical, err := json.Marshal(object)
+	if err != nil {
+		return "", nil, err
+	}
+	return string(canonical), reference, nil
+}
+
+func validateCachedGitHubNonIssueBacklogLine(object map[string]any, item cachedGitHubBacklogItem) error {
+	contentType := strings.TrimSpace(item.ContentType)
+	if contentType != "" && contentType != "DraftIssue" {
+		return fmt.Errorf("cached non-Issue row type %q is outside the canonical backlog projection", item.ContentType)
+	}
+	if strings.HasPrefix(item.ID, "gh-issue-") || strings.HasPrefix(item.ID, "gh-project-issue-") {
+		return fmt.Errorf("cached non-Issue row uses issue ID %q", item.ID)
+	}
+	projectItemID, ok := parseGitHubProjectItemBacklogID(item.ID)
+	if !ok {
+		return fmt.Errorf("cached non-Issue row ID %q is not a canonical lossless Project item ID", item.ID)
+	}
+	if strings.TrimSpace(item.ProjectItemID) == "" {
+		return errors.New("cached non-Issue row is missing project_item_id")
+	}
+	if item.ProjectItemID != projectItemID {
+		return fmt.Errorf("cached non-Issue row ID %q does not round-trip to project_item_id %q", item.ID, item.ProjectItemID)
+	}
+	if _, present := object["issue_url"]; present {
+		return errors.New("cached non-Issue row has issue_url")
+	}
+	if _, present := object["url"]; present {
+		return errors.New("cached non-Issue row has url")
+	}
+	if item.Repository != "" {
+		repository, err := githubrepo.NormalizeRepositoryName(item.Repository)
+		if err != nil {
+			return fmt.Errorf("cached non-Issue row has invalid repository metadata: %w", err)
+		}
+		if repository != item.Repository {
+			return fmt.Errorf("cached non-Issue row repository %q is not canonical %q", item.Repository, repository)
+		}
+		canonicalRepositoryURL := repositoryURL(repository)
+		if item.RepositoryURL != "" && item.RepositoryURL != canonicalRepositoryURL {
+			return fmt.Errorf("cached non-Issue row repository_url %q does not match %q", item.RepositoryURL, canonicalRepositoryURL)
+		}
+	} else if item.RepositoryURL != "" {
+		return errors.New("cached non-Issue row has repository_url without repository")
+	}
+	return nil
+}
+
+func cachedBacklogLineHasIssueURL(item cachedGitHubBacklogItem) bool {
+	for _, rawURL := range []string{item.IssueURL, item.URL} {
+		if strings.Contains(strings.ToLower(strings.TrimSpace(rawURL)), "/issues/") {
+			return true
+		}
+	}
+	return false
+}
+
+func projectItemIsPullRequestBacked(item githubProjectItem) bool {
+	contentType := strings.TrimSpace(item.Content.Type)
+	if strings.EqualFold(contentType, "PullRequest") {
+		return true
+	}
+	return strings.Contains(strings.ToLower(strings.TrimSpace(item.Content.URL)), "/pull/")
 }
 
 func projectItemIsIssueBacked(item githubProjectItem) bool {

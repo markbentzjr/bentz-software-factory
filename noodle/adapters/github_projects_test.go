@@ -1200,7 +1200,7 @@ func TestSyncGitHubProjectBacklogUsesCacheOnlyAfterProjectFetchFailure(t *testin
 		githubrepo.EmptySettings(),
 		githubrepo.IssueState{},
 	)
-	cachedOutput := "{\"id\":\"cached-item\"}\n"
+	cachedOutput := "{\"id\":\"gh-project-item-UFZUSV9jYWNoZWRfZHJhZnQ\",\"project_item_id\":\"PVTI_cached_draft\",\"title\":\"Cached draft\",\"content_type\":\"DraftIssue\"}\n"
 	writeGitHubProjectSyncCache(cache, cachedOutput)
 	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture, failOn: "item-list"}
 
@@ -1510,6 +1510,7 @@ func TestMalformedCachedBacklogInvalidatesFallback(t *testing.T) {
 		{name: "malformed plus valid", output: `{"broken"` + "\n" + validIssueLine + "\n"},
 		{name: "invalid cached issue reference", output: `{"id":"bad","repository":"not a repository","issue_number":1,"content_type":"Issue"}` + "\n"},
 		{name: "cached issue metadata missing type", output: `{"id":"bad","repository":"markbentzjr/project-dashboard","issue_number":2}` + "\n"},
+		{name: "duplicate cached issue rows", output: validIssueLine + "\n" + validIssueLine + "\n"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1553,6 +1554,10 @@ func TestMalformedCachedBacklogCanonicalConsistencyInvalidatesFallback(t *testin
 		{
 			name:   "mismatched cached issue URL fields",
 			output: `{"id":"gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2","project_item_id":"PVTI_cached","repository":"markbentzjr/project-dashboard","repository_url":"https://github.com/markbentzjr/project-dashboard","issue_number":2,"issue_url":"https://github.com/markbentzjr/project-dashboard/issues/2","url":"https://github.com/other/repo/issues/2","content_type":"Issue"}` + "\n",
+		},
+		{
+			name:   "null cached issue URL",
+			output: `{"id":"gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2","project_item_id":"PVTI_cached","repository":"markbentzjr/project-dashboard","issue_number":2,"issue_url":null,"content_type":"Issue"}` + "\n",
 		},
 		{
 			name:   "noncanonical cached issue ID",

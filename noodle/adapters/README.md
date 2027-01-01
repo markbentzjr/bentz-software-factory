@@ -33,8 +33,12 @@ explicit 1000-row safety bound. Reaching that bound fails the sync as potentiall
 truncated rather than silently emitting an incomplete board or reusing cache fallback.
 Issue-backed Project rows use losslessly encoded `owner/repo` plus issue number in their
 external IDs, so dots, underscores, and hyphens in valid repository names cannot collide.
-When an issue-backed Project row omits `content.url` but has a valid normalized repository
-and positive issue number, the adapter synthesizes the canonical
+Draft and other non-issue Project rows use base64url-encoded raw Project item IDs, so case,
+underscore, and hyphen differences cannot collide. PullRequest rows are outside the backlog
+contract: they are not emitted or state-verified as issues, and the adapter skips them with
+a warning rather than presenting unreviewed pull requests as actionable work. When an
+issue-backed Project row omits `content.url` but has a valid normalized repository and
+positive issue number, the adapter synthesizes the canonical
 `https://github.com/owner/repo/issues/<number>` URL before emission; present URLs are
 still validated against that repository and number.
 
@@ -53,8 +57,13 @@ and only within the bounded fallback age. Cache presence is explicit, so a finge
 verified-empty backlog can round-trip without treating an absent cache as valid output.
 Cached issue rows are re-checked against upstream issue state before they are emitted; if any
 cached issue state cannot be confirmed during an outage, the sync fails instead of emitting an
-empty, partial, or unverified backlog. Malformed cached NDJSON lines and cached issue rows
-with invalid repositories or issue numbers invalidate the cache boundary input entirely:
+empty, partial, or unverified backlog. Cached NDJSON is a versioned projection schema, not
+opaque lines. Issue rows must carry canonical normalized repository metadata, a positive
+issue number, exact `Issue` type, and a canonical Project or linked-repository issue ID.
+Missing issue URLs are repaired with the canonical URL; URLs already present must identify
+the same repository and issue, and fallback rewrites equivalent spellings to canonical form.
+Rows with wrong URLs, noncanonical IDs, inconsistent type and URL shape, PullRequest rows,
+or malformed non-issue repository metadata invalidate the cache boundary input entirely:
 fallback emits no output rather than dropping the malformed rows and succeeding with an
 empty or partial backlog.
 
