@@ -77,8 +77,11 @@ func syncGitHubProjectBacklogWithSettings(
 	if err != nil {
 		if cacheAllowed {
 			if cached, ok := readGitHubProjectSyncCache(cache); ok && withinGitHubProjectCacheFallbackAge(cache, cached) {
-				output, warnings := reconcileCachedGitHubProjectOutput(ctx, cli, cached.Output)
+				output, warnings, cacheErr := reconcileCachedGitHubProjectOutput(ctx, cli, cached.Output)
 				reportGitHubSyncWarnings(warnings)
+				if cacheErr != nil {
+					return errors.Join(err, cacheErr)
+				}
 				_, writeErr := io.WriteString(out, output)
 				return writeErr
 			}
@@ -147,6 +150,9 @@ func githubRepositoryBacklogItems(
 		if githubrepo.IsProjectRepositoryExcluded(settings, repositoryName(item)) {
 			continue
 		}
+		if !projectItemIsIssueBacked(item) {
+			continue
+		}
 		id, err := projectItemRepositoryIssueID(item)
 		if err != nil {
 			continue
@@ -170,7 +176,7 @@ func githubRepositoryBacklogItems(
 		if githubrepo.IsProjectRepositoryExcluded(settings, repository) {
 			continue
 		}
-		if strings.EqualFold(strings.TrimSpace(item.Content.Type), "Issue") {
+		if projectItemIsIssueBacked(item) {
 			issueID, err := projectItemRepositoryIssueID(item)
 			if err != nil {
 				warnings = append(warnings, fmt.Errorf("skip project item %s because its issue reference is invalid: %w", item.ID, err))
@@ -253,38 +259,48 @@ func lookupGitHubIssueStates(
 				warnings = append(warnings, fmt.Errorf("skip project issues in %s after building state query: %w", repository, err))
 				continue
 			}
-			output, err := cli.Run(ctx, "api", "graphql", "-f", "query="+query)
-			if err != nil {
-				warnings = append(warnings, fmt.Errorf("skip project issues in %s after upstream state lookup failed: %w", repository, err))
+			output, runErr := cli.Run(ctx, "api", "graphql", "-f", "query="+query)
+			if len(bytes.TrimSpace(output)) == 0 {
+				if runErr != nil {
+					warnings = append(warnings, fmt.Errorf("skip project issues in %s after upstream state lookup failed: %w", repository, runErr))
+				} else {
+					warnings = append(warnings, fmt.Errorf("skip project issues in %s because the upstream state response was empty", repository))
+				}
 				continue
 			}
 
 			var response struct {
-				Data map[string]*struct {
-					Issue *struct {
+				Data struct {
+					Repository map[string]*struct {
 						State string `json:"state"`
-					} `json:"issue"`
+					} `json:"repository"`
 				} `json:"data"`
 				Errors []struct {
 					Message string `json:"message"`
 				} `json:"errors"`
 			}
 			if err := json.Unmarshal(output, &response); err != nil {
-				warnings = append(warnings, fmt.Errorf("skip project issues in %s after parsing upstream state response: %w", repository, err))
+				if runErr != nil {
+					warnings = append(warnings, fmt.Errorf("skip project issues in %s after upstream state lookup failed: %w", repository, runErr))
+				} else {
+					warnings = append(warnings, fmt.Errorf("skip project issues in %s after parsing upstream state response: %w", repository, err))
+				}
 				continue
 			}
 			if len(response.Errors) > 0 {
 				warnings = append(warnings, fmt.Errorf("GitHub returned partial issue-state results for %s: %s", repository, response.Errors[0].Message))
+			} else if runErr != nil {
+				warnings = append(warnings, fmt.Errorf("GitHub issue-state lookup for %s exited after returning valid data: %w", repository, runErr))
 			}
 			for index, reference := range batch {
-				result := response.Data[aliases[index]]
-				if result == nil || result.Issue == nil {
+				result := response.Data.Repository[aliases[index]]
+				if result == nil {
 					warnings = append(warnings, fmt.Errorf("skip project issue %s#%d because its upstream state is unavailable", repository, reference.Number))
 					continue
 				}
-				state := strings.ToUpper(strings.TrimSpace(result.Issue.State))
+				state := strings.ToUpper(strings.TrimSpace(result.State))
 				if state != "OPEN" && state != "CLOSED" {
-					warnings = append(warnings, fmt.Errorf("skip project issue %s#%d because GitHub returned an unknown state %q", repository, reference.Number, result.Issue.State))
+					warnings = append(warnings, fmt.Errorf("skip project issue %s#%d because GitHub returned an unknown state %q", repository, reference.Number, result.State))
 					continue
 				}
 				states[reference.ID] = state
@@ -315,7 +331,7 @@ func githubIssueStateQuery(repository string, references []githubIssueReference)
 	return query.String(), aliases, nil
 }
 
-func reconcileCachedGitHubProjectOutput(ctx context.Context, cli githubCLI, output string) (string, []error) {
+func reconcileCachedGitHubProjectOutput(ctx context.Context, cli githubCLI, output string) (string, []error, error) {
 	type cachedBacklogIssue struct {
 		Repository  string `json:"repository"`
 		IssueNumber int    `json:"issue_number"`
@@ -369,12 +385,36 @@ func reconcileCachedGitHubProjectOutput(ctx context.Context, cli githubCLI, outp
 		reconciled.WriteString(line.raw)
 		reconciled.WriteByte('\n')
 	}
-	return reconciled.String(), warnings
+	if len(references) > 0 && len(states) == 0 {
+		return "", warnings, errors.New("cache fallback could not confirm any cached issue upstream states")
+	}
+	return reconciled.String(), warnings, nil
+}
+
+func projectItemIsIssueBacked(item githubProjectItem) bool {
+	contentType := strings.TrimSpace(item.Content.Type)
+	if strings.EqualFold(contentType, "Issue") {
+		return true
+	}
+	if item.Content.Number <= 0 {
+		return false
+	}
+	if strings.Contains(strings.ToLower(strings.TrimSpace(item.Content.URL)), "/issues/") {
+		return true
+	}
+	return contentType == "" && repositoryName(item) != ""
 }
 
 func projectItemRepositoryIssueID(item githubProjectItem) (string, error) {
-	if item.Content.Number <= 0 || !strings.EqualFold(strings.TrimSpace(item.Content.Type), "Issue") {
-		return "", errors.New("project item is not a numbered issue")
+	contentType := strings.TrimSpace(item.Content.Type)
+	if contentType == "" {
+		return "", errors.New("project issue content.type is missing")
+	}
+	if !strings.EqualFold(contentType, "Issue") {
+		return "", fmt.Errorf("project issue content.type %q is not Issue", item.Content.Type)
+	}
+	if item.Content.Number <= 0 {
+		return "", fmt.Errorf("project issue has invalid issue number %d", item.Content.Number)
 	}
 	repository := repositoryName(item)
 	if repository == "" {

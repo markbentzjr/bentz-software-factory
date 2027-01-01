@@ -32,3 +32,9 @@ issues per repository. It deduplicates Project-board and linked items by issue I
 normalized issue URL. Noodle stores completion markers in
 `.noodle/github-repository-issues.json` without closing GitHub issues. **Re-scan** clears
 one repository's markers so Noodle can consider its open issues again.
+
+The successful-output cache is an offline fallback, not a positive cache: every normal sync
+fetches fresh Project data. The cached output is used only when the Project item fetch fails,
+and only within the bounded fallback age. Cached issue rows are re-checked against upstream
+issue state before they are emitted; if no cached issue state can be confirmed during an
+outage, the sync fails instead of emitting an empty or unverified backlog.

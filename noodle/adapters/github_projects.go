@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,15 +48,21 @@ type githubCLIExec struct{}
 
 func (githubCLIExec) Run(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "gh", args...)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		text := strings.TrimSpace(string(output))
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		text := strings.TrimSpace(stderr.String())
+		if text == "" {
+			text = strings.TrimSpace(stdout.String())
+		}
 		if text == "" {
 			text = "no output"
 		}
-		return nil, fmt.Errorf("gh %s: %s: %w", strings.Join(args, " "), text, err)
+		return stdout.Bytes(), fmt.Errorf("gh %s: %s: %w", strings.Join(args, " "), text, err)
 	}
-	return output, nil
+	return stdout.Bytes(), nil
 }
 
 type githubProjectConfig struct {

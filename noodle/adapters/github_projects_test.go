@@ -206,9 +206,10 @@ const linkedRepositoryIssuesFixture = `[
 ]`
 
 func TestLookupGitHubIssueStatesDecodesRealGHCLIOutput(t *testing.T) {
-	references := makeIssueReferences(t, "markbentzjr/kyron", 2)
-	references[0].Number = 13
-	references[1].Number = 14
+	references := []githubIssueReference{
+		makeIssueReference(t, "markbentzjr/kyron", 13),
+		makeIssueReference(t, "markbentzjr/kyron", 14),
+	}
 	cli := &fakeGitHubCLI{issueStateRawOutput: realGitHubIssueStatesCLIOutput}
 
 	states, warnings := lookupGitHubIssueStates(context.Background(), cli, references)
@@ -223,9 +224,10 @@ func TestLookupGitHubIssueStatesDecodesRealGHCLIOutput(t *testing.T) {
 }
 
 func TestLookupGitHubIssueStatesPreservesPartialGHCLIOutput(t *testing.T) {
-	references := makeIssueReferences(t, "markbentzjr/kyron", 2)
-	references[0].Number = 13
-	references[1].Number = 99999
+	references := []githubIssueReference{
+		makeIssueReference(t, "markbentzjr/kyron", 13),
+		makeIssueReference(t, "markbentzjr/kyron", 99999),
+	}
 	cli := &fakeGitHubCLI{
 		issueStateRawOutput: realGitHubPartialIssueStatesCLIOutput,
 		issueStateRawError:  errFakeGitHubCommand{"graphql partial failure"},
@@ -326,13 +328,18 @@ func makeIssueReferences(t *testing.T, repository string, count int) []githubIss
 	t.Helper()
 	references := make([]githubIssueReference, 0, count)
 	for number := 1; number <= count; number++ {
-		id, err := githubrepo.IssueID(repository, number)
-		if err != nil {
-			t.Fatalf("issue ID: %v", err)
-		}
-		references = append(references, githubIssueReference{ID: id, Repository: repository, Number: number})
+		references = append(references, makeIssueReference(t, repository, number))
 	}
 	return references
+}
+
+func makeIssueReference(t *testing.T, repository string, number int) githubIssueReference {
+	t.Helper()
+	id, err := githubrepo.IssueID(repository, number)
+	if err != nil {
+		t.Fatalf("issue ID: %v", err)
+	}
+	return githubIssueReference{ID: id, Repository: repository, Number: number}
 }
 
 func TestSyncGitHubProjectBacklogMapsIssueMetadata(t *testing.T) {
