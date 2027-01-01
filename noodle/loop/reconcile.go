@@ -124,18 +124,36 @@ func (l *Loop) recoverAdoptedSessions(ctx context.Context) error {
 			continue
 		}
 		for _, rs := range recovered {
-			if rs.OrderID != "" {
-				l.cooks.adoptedTargets[rs.OrderID] = rs.SessionHandle.ID()
+			targetID := strings.TrimSpace(rs.OrderID)
+			_, orderExists := orderMap[targetID]
+			isSchedule := strings.EqualFold(targetID, ScheduleTaskKey())
+			if !isSchedule && (targetID == "" || !orderExists) {
+				if err := rs.SessionHandle.ForceKill(); err != nil {
+					l.logger.Warn("orphaned recovered session stop failed",
+						"session", rs.SessionHandle.ID(),
+						"order", targetID,
+						"error", err,
+					)
+				} else {
+					l.logger.Info("orphaned recovered session stopped",
+						"session", rs.SessionHandle.ID(),
+						"order", targetID,
+					)
+				}
+				continue
+			}
+			if targetID != "" {
+				l.cooks.adoptedTargets[targetID] = rs.SessionHandle.ID()
 				stageIndex := 0
 				var activeStage *Stage
-				if order, ok := orderMap[rs.OrderID]; ok {
+				if order, ok := orderMap[targetID]; ok {
 					if idx, s := activeStageForOrder(order); idx >= 0 {
 						stageIndex = idx
 						activeStage = s
 					}
 				}
 				l.emitEvent(ingest.EventSessionAdopted, map[string]any{
-					"order_id":    rs.OrderID,
+					"order_id":    targetID,
 					"stage_index": stageIndex,
 					"attempt_id":  "adopted-" + rs.SessionHandle.ID(),
 					"session_id":  rs.SessionHandle.ID(),

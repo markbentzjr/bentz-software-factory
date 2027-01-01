@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,7 +43,7 @@ func TestProcessTreeHelper(t *testing.T) {
 	}
 
 	child := exec.Command(os.Args[0], "-test.run=^TestProcessTreeHelper$")
-	child.Env = append(os.Environ(), processTreeRoleEnv+"=child")
+	child.Env = processTreeTestEnv("child", worktree, "", os.Getenv(processTreeReady))
 	child.Dir = worktree
 	child.Stdout = io.Discard
 	child.Stderr = io.Discard
@@ -81,12 +82,7 @@ func assertProcessHandleReleasesDescendantWorktree(t *testing.T, role string) {
 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestProcessTreeHelper$")
 	cmd.Dir = worktree
-	cmd.Env = append(os.Environ(),
-		processTreeRoleEnv+"="+role,
-		processTreeDirEnv+"="+worktree,
-		processTreePIDEnv+"="+pidFile,
-		processTreeReady+"="+readyFile,
-	)
+	cmd.Env = processTreeTestEnv(role, worktree, pidFile, readyFile)
 	handle, err := StartProcess(cmd)
 	if err != nil {
 		t.Fatalf("start process: %v", err)
@@ -98,10 +94,8 @@ func assertProcessHandleReleasesDescendantWorktree(t *testing.T, role string) {
 		t.Fatal(err)
 	}
 	defer func() {
-		if procx.IsPIDAlive(childPID) {
-			if process, err := os.FindProcess(childPID); err == nil {
-				_ = process.Kill()
-			}
+		if process, err := os.FindProcess(childPID); err == nil {
+			_ = process.Kill()
 		}
 	}()
 	if err := waitForProcessTreeFile(readyFile); err != nil {
@@ -128,20 +122,127 @@ func assertProcessHandleReleasesDescendantWorktree(t *testing.T, role string) {
 	}
 }
 
+func TestProcessTreeOwnerExitReleasesDescendantWorktree(t *testing.T) {
+	root := t.TempDir()
+	worktree := filepath.Join(root, "worktree")
+	if err := os.Mkdir(worktree, 0o755); err != nil {
+		t.Fatalf("create worktree: %v", err)
+	}
+	pidFile := filepath.Join(root, "child.pid")
+	readyFile := filepath.Join(root, "child.ready")
+
+	owner := exec.Command(os.Args[0], "-test.run=^TestProcessTreeOwnerHelper$")
+	owner.Dir = worktree
+	owner.Env = processTreeTestEnv("owner", worktree, pidFile, readyFile)
+	if err := owner.Start(); err != nil {
+		t.Fatalf("start process owner: %v", err)
+	}
+
+	childPID, err := waitForProcessTreePID(pidFile)
+	if err != nil {
+		_ = owner.Process.Kill()
+		_ = owner.Wait()
+		t.Fatal(err)
+	}
+	agentPID, err := waitForProcessTreePID(pidFile + ".agent")
+	if err != nil {
+		_ = owner.Process.Kill()
+		_ = owner.Wait()
+		t.Fatal(err)
+	}
+	defer func() {
+		for _, pid := range []int{childPID, agentPID} {
+			process, err := os.FindProcess(pid)
+			if err == nil {
+				_ = process.Kill()
+			}
+		}
+	}()
+	if err := waitForProcessTreeFile(readyFile); err != nil {
+		_ = owner.Process.Kill()
+		_ = owner.Wait()
+		t.Fatal(err)
+	}
+	if err := owner.Wait(); err != nil {
+		t.Fatalf("wait for process owner: %v", err)
+	}
+	if err := waitForProcessTreeExit(agentPID); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitForProcessTreeExit(childPID); err != nil {
+		t.Fatal(err)
+	}
+	if err := renameProcessTreeWorktree(worktree, worktree+".quarantine"); err != nil {
+		t.Fatalf("worktree remained locked after owner exit: %v", err)
+	}
+}
+
+func TestProcessTreeOwnerHelper(t *testing.T) {
+	if os.Getenv(processTreeRoleEnv) != "owner" {
+		return
+	}
+	worktree := os.Getenv(processTreeDirEnv)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestProcessTreeHelper$")
+	cmd.Dir = worktree
+	cmd.Env = processTreeTestEnv(
+		"wait",
+		worktree,
+		os.Getenv(processTreePIDEnv),
+		os.Getenv(processTreeReady),
+	)
+	handle, err := StartProcess(cmd)
+	if err != nil {
+		os.Exit(1)
+	}
+	if err := os.WriteFile(os.Getenv(processTreePIDEnv)+".agent", []byte(strconv.Itoa(handle.PID())), 0o644); err != nil {
+		os.Exit(4)
+	}
+	if _, err := waitForProcessTreePID(os.Getenv(processTreePIDEnv)); err != nil {
+		os.Exit(2)
+	}
+	if err := waitForProcessTreeFile(os.Getenv(processTreeReady)); err != nil {
+		os.Exit(3)
+	}
+	_ = handle
+	os.Exit(0)
+}
+
 func waitForProcessTreePID(path string) (int, error) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		data, err := os.ReadFile(path)
-		if err == nil {
+		if err == nil && len(data) > 0 {
 			pid, parseErr := strconv.Atoi(string(data))
-			if parseErr != nil {
-				return 0, fmt.Errorf("parse child PID: %w", parseErr)
+			if parseErr == nil {
+				return pid, nil
 			}
-			return pid, nil
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	return 0, fmt.Errorf("child PID file %s was not written", path)
+}
+
+func waitForProcessTreeExit(pid int) error {
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if !procx.IsPIDAlive(pid) {
+			return nil
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return fmt.Errorf("child process %d survived process owner exit", pid)
+}
+
+func renameProcessTreeWorktree(source, destination string) error {
+	deadline := time.Now().Add(3 * time.Second)
+	var err error
+	for time.Now().Before(deadline) {
+		if err = os.Rename(source, destination); err == nil {
+			return nil
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return err
 }
 
 func waitForProcessTreeFile(path string) error {
@@ -153,4 +254,34 @@ func waitForProcessTreeFile(path string) error {
 		time.Sleep(10 * time.Millisecond)
 	}
 	return fmt.Errorf("child ready file %s was not written", path)
+}
+
+func processTreeTestEnv(role, worktree, pidFile, readyFile string) []string {
+	values := []struct {
+		key   string
+		value string
+	}{
+		{processTreeRoleEnv, role},
+		{processTreeDirEnv, worktree},
+		{processTreePIDEnv, pidFile},
+		{processTreeReady, readyFile},
+	}
+	env := make([]string, 0, len(os.Environ())+len(values))
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		replaced := false
+		for _, value := range values {
+			if strings.EqualFold(key, value.key) {
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			env = append(env, entry)
+		}
+	}
+	for _, value := range values {
+		env = append(env, value.key+"="+value.value)
+	}
+	return env
 }

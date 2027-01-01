@@ -1,7 +1,7 @@
 # Adopted Session Reconciliation
 
 - Startup adoption must carry full lifecycle semantics, not just concurrency accounting — merge, backlog `done`, and order removal still apply.
-- Stale adopted entries with no matching order should be dropped, not processed through review.
+- Recovered sessions with no matching order should have their process tree stopped and should not enter review. Preserve the scheduler session even when it has no ordinary order.
 - Oops sessions need the same adoption behavior; otherwise restarts spawn duplicate oops cooks.
 - Startup reconcile must reset stale non-schedule stage statuses `active -> pending` when no session was recovered; otherwise orders become permanently busy.
 - Session metadata repair: when canonical claims say a non-schedule session is terminal but PID liveness reports alive, treat as terminal and close the process. Keep scheduler sessions persistent.
