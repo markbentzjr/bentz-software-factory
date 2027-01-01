@@ -37,7 +37,7 @@ Only the missing factory delivery record is recovered here. The recovery inspect
   - `Kyron-2.5.2-verification.json`, SHA-256 `b6ec956c531724aaf14874dec5d0f14acee6e372c8156379c261e93d58953146`
   - `install-upgrade-verification.txt`, SHA-256 `33554956cac18eee6dbdfb924f792209888134b440ce7bba9031153bb50e1ea1`
 - PR #32 checks at head `09d0ff618bc3e995fa0201b8eaf10aa08840003f` all pass: [Data Validation Gates](https://github.com/markbentzjr/kyron/actions/runs/53152839720/job/164595694444), [Kotlin Syntax Check](https://github.com/markbentzjr/kyron/actions/runs/53152839720/job/164595694408), [License Check](https://github.com/markbentzjr/kyron/actions/runs/53152839720/job/164595694413), [Security Scan](https://github.com/markbentzjr/kyron/actions/runs/53152839720/job/164595694123), and [API 36 emulator smoke](https://github.com/markbentzjr/kyron/actions/runs/53152839778/job/164595694157).
-- Prior non-merging quality evidence is durable on PR #32: the 2027-01-01T07:28:15Z review identified the pre-rollup release-tag safety problem, and the 2027-01-01T14:45:02Z follow-up says that finding is resolved, all five checks pass, and no merge/issue/Play mutation occurred.
+- Prior non-merging quality evidence is durable on PR #32: the [2027-01-01T07:28:15Z review](https://github.com/markbentzjr/kyron/pull/32#pullrequestreview-6581849181) identified the pre-rollup release-tag safety problem, and the [2027-01-01T14:45:02Z follow-up](https://github.com/markbentzjr/kyron/pull/32#pullrequestreview-6584019204) says that finding is resolved, all five checks pass, and no merge/issue/Play mutation occurred.
 
 ### Independent artifact spot-check performed for this recovery
 
