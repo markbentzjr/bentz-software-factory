@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Cpu } from "lucide-react";
-import { useConfig, useSetDefaultModel } from "~/client";
+import { useConfig, useSetModelAssignment } from "~/client/config";
+import type { ModelAssignmentStatus, ModelOption, ModelRole } from "~/client/types";
 
 function formatModelTime(value?: string): string {
   if (!value) {
@@ -13,10 +14,100 @@ function formatModelTime(value?: string): string {
   return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
+function modelLabel(model: string, options: ModelOption[]): string {
+  return options.find((option) => option.model === model)?.label ?? model;
+}
+
+function ModelAssignmentCard({
+  assignment,
+  options,
+  disabled,
+  queued,
+  onSelect,
+}: {
+  assignment: ModelAssignmentStatus;
+  options: ModelOption[];
+  disabled: boolean;
+  queued: boolean;
+  onSelect: (role: ModelRole, model: string) => void;
+}) {
+  const roleNumber = assignment.role === "scheduler" ? "S" : assignment.role.slice(-1);
+  let state: "paused" | "fallback" | "ready" = "ready";
+  let status = "Ready for dispatch";
+  if (assignment.paused) {
+    state = "paused";
+    status = `Paused until ${formatModelTime(assignment.retry_at)}`;
+  } else if (assignment.primary_cooling_down) {
+    state = "fallback";
+    status = "Primary limited · fallback eligible";
+  }
+
+  return (
+    <article
+      className={`model-assignment-card ${state} ${assignment.role === "scheduler" ? "scheduler" : ""}`}
+    >
+      <header className="model-assignment-header">
+        <span className="model-assignment-index" aria-hidden="true">
+          {roleNumber}
+        </span>
+        <div className="model-assignment-title">
+          <h2>{assignment.label}</h2>
+          <span>
+            {assignment.role === "scheduler" ? "Planning and recovery" : "Independent worker slot"}
+          </span>
+        </div>
+        <span className={`model-assignment-state ${state}`} role="status">
+          <span className="model-assignment-state-dot" />
+          {status}
+        </span>
+      </header>
+
+      <label className="model-routing-label" htmlFor={`model-${assignment.role}`}>
+        Primary model
+      </label>
+      <select
+        id={`model-${assignment.role}`}
+        className="model-routing-select"
+        aria-label={`${assignment.label} model`}
+        aria-describedby={`fallbacks-${assignment.role}`}
+        value={assignment.model}
+        disabled={disabled}
+        onChange={(event) => onSelect(assignment.role, event.currentTarget.value)}
+      >
+        {options.map((option) => (
+          <option key={option.model} value={option.model}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+
+      <div
+        className="model-assignment-fallbacks"
+        id={`fallbacks-${assignment.role}`}
+        role="group"
+        aria-label={`${assignment.label} fallback order`}
+      >
+        <span>Fallback order</span>
+        <ol>
+          {assignment.fallbacks.map((model) => (
+            <li key={model}>{modelLabel(model, options)}</li>
+          ))}
+          {assignment.fallbacks.length === 0 ? <li>No fallback models configured</li> : null}
+        </ol>
+      </div>
+      {queued ? (
+        <div className="model-routing-notice" role="status">
+          Saved. New work uses this route; active sessions keep their assigned model.
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
 export function ModelRoutingControl() {
   const { data: config, error, isLoading } = useConfig();
-  const modelChange = useSetDefaultModel();
-  const [queued, setQueued] = useState(false);
+  const modelChange = useSetModelAssignment();
+  const [queuedRole, setQueuedRole] = useState<ModelRole | null>(null);
 
   if (isLoading) {
     return (
@@ -40,73 +131,32 @@ export function ModelRoutingControl() {
     );
   }
 
-  const options = config.model_options.some((option) => option.model === config.model)
-    ? config.model_options
-    : [{ model: config.model, label: `Current · ${config.model}` }, ...config.model_options];
-  const priority = [config.model, ...config.fallbacks];
-  const modelPools = config.model_pools;
-
   return (
-    <section className="model-routing model-routing--page" aria-label="Model routing">
+    <section className="model-routing model-routing--page" aria-label="Per-role model routing">
       <div className="model-routing-controls">
-        <div className="model-routing-heading">Default and fallback priority</div>
-        <label className="model-routing-label" htmlFor="default-model">
-          Default for new work
-        </label>
-        <select
-          id="default-model"
-          className="model-routing-select"
-          aria-label="Default model for new work"
-          value={config.model}
-          disabled={modelChange.isPending}
-          onChange={(event) => {
-            setQueued(false);
-            modelChange.mutate(event.currentTarget.value, {
-              onSuccess: () => setQueued(true),
-            });
-          }}
-        >
-          {options.map((option) => (
-            <option key={option.model} value={option.model}>
-              {option.label}
-            </option>
+        <div className="model-routing-heading">Five independent routes</div>
+        <div className="model-assignment-grid">
+          {config.model_assignments.map((assignment) => (
+            <ModelAssignmentCard
+              key={assignment.role}
+              assignment={assignment}
+              options={config.model_options}
+              disabled={modelChange.isPending}
+              queued={queuedRole === assignment.role}
+              onSelect={(role, model) => {
+                setQueuedRole(null);
+                modelChange.mutate({ role, model }, { onSuccess: () => setQueuedRole(role) });
+              }}
+            />
           ))}
-        </select>
-        <div className="model-routing-key model-routing-priority-label">Priority for new work</div>
-        <ol className="model-routing-priority" aria-label="Model priority">
-          {priority.map((model, index) => {
-            const pool = modelPools.find((candidate) => candidate.models.includes(model));
-            return (
-              <li key={model}>
-                <span className="model-routing-rank">{index + 1}</span>
-                <span className="model-routing-priority-model">
-                  <span>{options.find((option) => option.model === model)?.label ?? model}</span>
-                  <small>
-                    {index === 0 ? "Primary" : "Fallback"}
-                    {pool ? ` · ${pool.label} pool` : ""}
-                  </small>
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-        <div className="model-routing-detail">
-          New selections apply to future scheduling. Active and queued work keeps its assigned
-          model.
         </div>
-        {config.temporary_override ? (
-          <div className="model-routing-notice" role="status">
-            Temporary for this run. Restart restores the project default.
-          </div>
-        ) : null}
-        {queued ? (
-          <div className="model-routing-notice" role="status">
-            Queued for the next loop cycle.
-          </div>
-        ) : null}
+        <div className="model-routing-detail">
+          A rate-limited route moves through its own fallback order. If every model pool is cooling
+          down, that role waits for the earliest reset while the other available roles continue.
+        </div>
         {modelChange.isPending ? (
           <div className="model-routing-detail" role="status">
-            Queueing model change...
+            Saving model assignment...
           </div>
         ) : null}
         {modelChange.error ? (
@@ -127,10 +177,10 @@ export function ModelRoutingControl() {
         aria-label="Model pool capacity and rate limits"
       >
         <div className="model-routing-key">Pool capacity and rate limits</div>
-        {modelPools.length === 0 ? (
+        {config.model_pools.length === 0 ? (
           <div className="model-routing-detail">Noodle has not reported pool capacity yet.</div>
         ) : (
-          modelPools.map((pool) => {
+          config.model_pools.map((pool) => {
             const limited = pool.cooling_down;
             const full = pool.active >= pool.max_concurrent;
             let state = "ready";
@@ -165,8 +215,8 @@ export function ModelRoutingControl() {
           })
         )}
         <div className="model-routing-detail">
-          Pool caps apply to this Noodle project. Other sessions on the same Devin account can still
-          use quota.
+          Pool caps apply across this Noodle project, including the scheduler. Other sessions on the
+          same Devin account can still use quota.
         </div>
       </div>
     </section>
@@ -181,15 +231,16 @@ export function ModelsPage() {
           <Cpu size={15} aria-hidden="true" />
           Models
         </div>
-        <div className="models-page-status">MODEL ROUTING / DEVIN</div>
+        <div className="models-page-status">FIVE ROLES / INDEPENDENT FALLBACKS</div>
       </header>
       <div className="models-settings-scroll">
         <section className="models-settings-intro">
-          <div className="models-settings-eyebrow">SCHEDULER / MODEL POLICY</div>
-          <h1>Choose what Noodle tries first.</h1>
+          <div className="models-settings-eyebrow">SCHEDULER / AI 1-4</div>
+          <h1>Assign a model to every seat.</h1>
           <p>
-            New work follows the priority order below. Pool caps prevent this project from
-            overloading a model, while cooldowns keep limited models out of dispatch.
+            Choose a primary model independently for the Scheduler and four AI slots. Each route
+            keeps its own fallback order, and a rate-limited route pauses without blocking the
+            others.
           </p>
         </section>
         <ModelRoutingControl />

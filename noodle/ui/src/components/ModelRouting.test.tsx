@@ -1,11 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ConfigDefaults } from "~/client";
+import type { ConfigDefaults, ModelAssignmentStatus } from "~/client/types";
 import { ModelRoutingControl, ModelsPage } from "./ModelRouting";
 
-const mockSetDefaultModel = vi.fn();
+const mockSetModelAssignment = vi.fn();
 let mockConfig: ConfigDefaults;
+
+function assignment(
+  role: ModelAssignmentStatus["role"],
+  label: string,
+  options: {
+    model?: string;
+    fallbacks?: string[];
+  } = {},
+): ModelAssignmentStatus {
+  return {
+    role,
+    label,
+    model: options.model ?? "swe-2-1-medium",
+    fallbacks: options.fallbacks ?? ["swe-2-medium", "gpt-6-luna-medium"],
+    paused: false,
+    primary_cooling_down: false,
+  };
+}
 
 function buildConfig(): ConfigDefaults {
   return {
@@ -37,16 +55,25 @@ function buildConfig(): ConfigDefaults {
         cooldown_estimated: false,
       },
     ],
-    temporary_override: false,
+    model_assignments: [
+      assignment("scheduler", "Scheduler"),
+      assignment("ai-1", "AI 1"),
+      assignment("ai-2", "AI 2", {
+        model: "gpt-6-luna-medium",
+        fallbacks: ["swe-2-1-medium", "swe-2-medium"],
+      }),
+      assignment("ai-3", "AI 3"),
+      assignment("ai-4", "AI 4"),
+    ],
     mode: "supervised",
     task_types: [],
   };
 }
 
-vi.mock("~/client", () => ({
+vi.mock("~/client/config", () => ({
   useConfig: () => ({ data: mockConfig, error: null, isLoading: false }),
-  useSetDefaultModel: () => ({
-    mutate: mockSetDefaultModel,
+  useSetModelAssignment: () => ({
+    mutate: mockSetModelAssignment,
     error: null,
     isPending: false,
   }),
@@ -54,25 +81,33 @@ vi.mock("~/client", () => ({
 
 beforeEach(() => {
   mockConfig = buildConfig();
-  mockSetDefaultModel.mockClear();
+  mockSetModelAssignment.mockClear();
 });
 
+function roleCard(role: string): HTMLElement {
+  const card = screen.getByRole("combobox", { name: `${role} model` }).closest("article");
+  if (!(card instanceof HTMLElement)) {
+    throw new Error(`${role} model card was not rendered`);
+  }
+  return card;
+}
+
 describe("ModelRouting", () => {
-  it("renders the model controls on the Models page", () => {
+  it("renders independent selectors for Scheduler and AI 1-4", () => {
     render(<ModelsPage />);
-    expect(screen.getByRole("heading", { name: "Choose what Noodle tries first." })).toBeVisible();
-    expect(screen.getByRole("combobox", { name: "Default model for new work" })).toHaveValue(
-      "swe-2-1-medium",
-    );
+    expect(screen.getByRole("heading", { name: "Assign a model to every seat." })).toBeVisible();
+
+    for (const role of ["Scheduler", "AI 1", "AI 2", "AI 3", "AI 4"]) {
+      expect(screen.getByRole("combobox", { name: `${role} model` })).toBeVisible();
+    }
+    expect(screen.getByRole("combobox", { name: "AI 2 model" })).toHaveValue("gpt-6-luna-medium");
   });
 
-  it("shows primary and fallback models in priority order", () => {
+  it("shows a full fallback chain for each independently selected primary", () => {
     render(<ModelRoutingControl />);
-
-    const priority = within(screen.getByRole("list", { name: "Model priority" }));
-    expect(priority.getAllByRole("listitem")).toHaveLength(3);
-    expect(priority.getByText("Primary · SWE pool")).toBeInTheDocument();
-    expect(priority.getByText("Fallback · GPT-6 Luna pool")).toBeInTheDocument();
+    const ai2 = within(screen.getByRole("group", { name: "AI 2 fallback order" }));
+    expect(ai2.getByText("SWE-2.1 Medium (medium thinking)")).toBeInTheDocument();
+    expect(ai2.getByText("SWE-2 Medium")).toBeInTheDocument();
   });
 
   it("shows pool capacity and provider-reported rate-limit details", () => {
@@ -89,25 +124,29 @@ describe("ModelRouting", () => {
     expect(screen.getByText(/Rate limit ·/)).toBeInTheDocument();
   });
 
-  it("labels a fallback cooldown as an estimate when reset time is unavailable", () => {
-    mockConfig.model_pools[1].cooling_down = true;
-    mockConfig.model_pools[1].cooldown_estimated = true;
+  it("labels a role paused when every model pool is cooling down", () => {
+    for (const pool of mockConfig.model_pools) {
+      pool.cooling_down = true;
+      pool.cooldown_until = "2026-01-02T15:07:05Z";
+    }
+    mockConfig.model_assignments[2].paused = true;
+    mockConfig.model_assignments[2].retry_at = "2026-01-02T15:07:05Z";
     render(<ModelRoutingControl />);
 
-    expect(screen.getByText("Estimated cooldown until time unavailable")).toBeInTheDocument();
+    expect(within(roleCard("AI 2")).getByText(/Paused until/)).toBeInTheDocument();
   });
 
-  it("queues a selected model for future scheduling", async () => {
+  it("saves a model choice for only the selected role", async () => {
     const user = userEvent.setup();
     render(<ModelRoutingControl />);
 
     await user.selectOptions(
-      screen.getByRole("combobox", { name: "Default model for new work" }),
-      "swe-2-medium",
+      screen.getByRole("combobox", { name: "AI 3 model" }),
+      "gpt-6-luna-medium",
     );
 
-    expect(mockSetDefaultModel).toHaveBeenCalledWith(
-      "swe-2-medium",
+    expect(mockSetModelAssignment).toHaveBeenCalledWith(
+      { role: "ai-3", model: "gpt-6-luna-medium" },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
   });

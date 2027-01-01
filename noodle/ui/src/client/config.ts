@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { fetchConfig, setDefaultModel } from "./api";
-import type { ConfigDefaults, ModelSelectionResult } from "./types";
+import { fetchConfig, setModelAssignment } from "./api";
+import type { ConfigDefaults, ModelAssignmentStatus, ModelRole } from "./types";
 
 const CONFIG_KEY = ["config"] as const;
 
@@ -13,18 +13,16 @@ export function useConfig() {
   });
 }
 
-export function useSetDefaultModel() {
+export function useSetModelAssignment() {
   const queryClient = useQueryClient();
-  return useMutation<ModelSelectionResult, Error, string>({
-    mutationFn: setDefaultModel,
-    onSuccess: (result) => {
+  return useMutation<ModelAssignmentStatus[], Error, { role: ModelRole; model: string }>({
+    mutationFn: ({ role, model }) => setModelAssignment(role, model),
+    onSuccess: (assignments) => {
       queryClient.setQueryData<ConfigDefaults>(CONFIG_KEY, (current) =>
         current
           ? {
               ...current,
-              model: result.model,
-              fallbacks: result.fallbacks,
-              temporary_override: result.temporary_override,
+              model_assignments: assignments,
             }
           : undefined,
       );

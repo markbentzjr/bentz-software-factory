@@ -256,6 +256,97 @@ func TestRateLimitedScheduleAdvancesThroughConfiguredFallbacks(t *testing.T) {
 	}
 }
 
+func TestRateLimitedAgentUsesItsOwnFallbackAndPreservesCompletedStages(t *testing.T) {
+	now := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	cfg := scheduleRecoveryConfig()
+	assignments := config.DefaultModelAssignments(cfg.Routing.Defaults)
+	assignments, err := assignments.WithModel(config.ModelRoleAI2, "gpt-6-luna-medium")
+	if err != nil {
+		t.Fatalf("set AI 2 model: %v", err)
+	}
+	cfg.Routing.Assignments = assignments
+	order := Order{
+		ID:     "order-agent-limit",
+		Status: OrderStatusFailed,
+		Stages: []Stage{
+			{TaskKey: "execute", Model: "swe-2-1-medium", Status: StageStatusCompleted},
+			{TaskKey: "execute", Model: "gpt-6-luna-medium", Status: StageStatusFailed},
+			{TaskKey: "execute", Model: "swe-2-1-medium", Status: StageStatusPending},
+		},
+	}
+	setStageExtraValue(&order.Stages[1], modelRoleExtraKey, config.ModelRoleAI2)
+	setStageExtraValue(&order.Stages[1], failureReasonExtraKey, "Reached free model rate limit")
+	l, _ := newScheduleRecoveryTestLoop(t, cfg, OrdersFile{Orders: []Order{order}}, &now)
+	l.recordModelRateLimit("devin", "gpt-6-luna-medium", "Model rate limit; reset in 7 minutes")
+	orders := OrdersFile{Orders: []Order{order}}
+
+	if err := l.requeueDueFailedSchedule(&orders); err != nil {
+		t.Fatalf("arm retry: %v", err)
+	}
+	if err := l.requeueDueFailedSchedule(&orders); err != nil {
+		t.Fatalf("requeue agent: %v", err)
+	}
+	if orders.Orders[0].Status != OrderStatusActive {
+		t.Fatalf("order status = %q, want active", orders.Orders[0].Status)
+	}
+	if orders.Orders[0].Stages[0].Status != StageStatusCompleted {
+		t.Fatalf("completed stage status = %q, want completed", orders.Orders[0].Stages[0].Status)
+	}
+	retried := orders.Orders[0].Stages[1]
+	if retried.Status != StageStatusPending || retried.Model != "swe-2-1-medium" {
+		t.Fatalf("retried stage = %q/%q, want pending on AI 2's first fallback", retried.Status, retried.Model)
+	}
+	if extraString(retried.Extra, modelRoleExtraKey) != config.ModelRoleAI2 {
+		t.Fatalf("retry role = %q, want AI 2", extraString(retried.Extra, modelRoleExtraKey))
+	}
+}
+
+func TestRateLimitedAgentPausesUntilEveryFallbackPoolCanRetry(t *testing.T) {
+	now := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	cooldown := now.Add(7 * time.Minute)
+	cfg := scheduleRecoveryConfig()
+	assignments := config.DefaultModelAssignments(cfg.Routing.Defaults)
+	assignments, err := assignments.WithModel(config.ModelRoleAI2, "gpt-6-luna-medium")
+	if err != nil {
+		t.Fatalf("set AI 2 model: %v", err)
+	}
+	cfg.Routing.Assignments = assignments
+	order := Order{
+		ID:     "order-agent-paused",
+		Status: OrderStatusFailed,
+		Stages: []Stage{{
+			TaskKey: "execute", Model: "gpt-6-luna-medium", Status: StageStatusFailed,
+			Extra: map[string]json.RawMessage{},
+		}},
+	}
+	setStageExtraValue(&order.Stages[0], modelRoleExtraKey, config.ModelRoleAI2)
+	setStageExtraValue(&order.Stages[0], failureReasonExtraKey, "Reached free model rate limit")
+	l, _ := newScheduleRecoveryTestLoop(t, cfg, OrdersFile{Orders: []Order{order}}, &now)
+	l.modelLimits.Pools = map[string]modelLimitRecord{
+		"swe": {CooldownUntil: cooldown},
+		"gpt": {CooldownUntil: cooldown},
+	}
+	orders := OrdersFile{Orders: []Order{order}}
+
+	if err := l.requeueDueFailedSchedule(&orders); err != nil {
+		t.Fatalf("arm retry: %v", err)
+	}
+	if err := l.requeueDueFailedSchedule(&orders); err != nil {
+		t.Fatalf("pause rate-limited agent: %v", err)
+	}
+	stage := orders.Orders[0].Stages[0]
+	if orders.Orders[0].Status != OrderStatusFailed || stage.Status != StageStatusFailed {
+		t.Fatalf("order/stage status = %q/%q, want paused failed state", orders.Orders[0].Status, stage.Status)
+	}
+	retryAt, err := time.Parse(time.RFC3339Nano, extraString(stage.Extra, scheduleRetryNotBeforeKey))
+	if err != nil {
+		t.Fatalf("parse pause deadline: %v", err)
+	}
+	if !retryAt.Equal(cooldown) {
+		t.Fatalf("pause deadline = %s, want %s", retryAt, cooldown)
+	}
+}
+
 func TestRateLimitedScheduleWaitsForEarliestPoolReset(t *testing.T) {
 	start := time.Date(2026, 12, 31, 5, 38, 0, 0, time.UTC)
 	now := start

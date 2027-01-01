@@ -272,8 +272,8 @@ func (l *Loop) dispatchControlCommand(cmd ControlCommand) error {
 		return l.controlStop(cmd.Name)
 	case "set-max-concurrency":
 		return l.controlSetMaxConcurrency(cmd.Value)
-	case "set-default-model":
-		return l.controlSetDefaultModel(cmd.Model)
+	case "set-model-assignment":
+		return l.controlSetModelAssignment(cmd.Role, cmd.Model)
 	case "advance":
 		return l.controlAdvance(cmd.OrderID)
 	case "add-stage":

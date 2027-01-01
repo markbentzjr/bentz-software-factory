@@ -125,6 +125,37 @@ func TestRoutingPolicyIncludesOrderedFallbackModels(t *testing.T) {
 	}
 }
 
+func TestBuilderIncludesIndependentModelAssignments(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Routing.Defaults.Provider = "devin"
+	cfg.Routing.Defaults.Model = "swe-2-1-medium"
+	cfg.Routing.Defaults.FallbackModels = []string{"swe-2-medium", "gpt-6-luna-medium"}
+	builder := NewBuilder(t.TempDir(), cfg)
+	assignments, err := config.DefaultModelAssignments(cfg.Routing.Defaults).WithModel(config.ModelRoleAI1, "gpt-6-luna-medium")
+	if err != nil {
+		t.Fatalf("set AI 1 model: %v", err)
+	}
+	builder.SetModelAssignments(assignments)
+
+	brief, _, _, err := builder.Build(context.Background(), ActiveSummary{}, nil)
+	if err != nil {
+		t.Fatalf("build mise: %v", err)
+	}
+	if len(brief.Routing.Assignments) != 5 {
+		t.Fatalf("routing assignments = %d, want scheduler and four AI slots", len(brief.Routing.Assignments))
+	}
+	if brief.Routing.Assignments[0].Role != config.ModelRoleScheduler ||
+		brief.Routing.Assignments[4].Role != config.ModelRoleAI4 {
+		t.Fatalf("routing roles = %+v", brief.Routing.Assignments)
+	}
+	if brief.Routing.Assignments[1].Model != "gpt-6-luna-medium" {
+		t.Fatalf("AI 1 model = %q, want GPT-6", brief.Routing.Assignments[1].Model)
+	}
+	if got, want := strings.Join(brief.Routing.Assignments[0].Fallbacks, ","), "swe-2-medium,gpt-6-luna-medium"; got != want {
+		t.Fatalf("scheduler fallbacks = %q, want %q", got, want)
+	}
+}
+
 func TestBuilderMissingSyncScriptWarnsAndContinues(t *testing.T) {
 	projectDir := t.TempDir()
 	cfg := config.DefaultConfig()

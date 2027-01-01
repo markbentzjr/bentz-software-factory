@@ -94,8 +94,8 @@ func TestBootstrapScheduleOrderCreatesSingleStageOrder(t *testing.T) {
 	if stage.Provider != "claude" {
 		t.Fatalf("stage provider = %q, want %q", stage.Provider, "claude")
 	}
-	if stage.Model != "claude-opus-4-6" {
-		t.Fatalf("stage model = %q, want %q", stage.Model, "claude-opus-4-6")
+	if stage.Model != "" {
+		t.Fatalf("stage model = %q, want unset until dispatch routing", stage.Model)
 	}
 }
 

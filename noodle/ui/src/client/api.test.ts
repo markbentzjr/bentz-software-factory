@@ -6,7 +6,7 @@ import {
   fetchReviewDiff,
   rescanRepositoryIssues,
   sendControl,
-  setDefaultModel,
+  setModelAssignment,
   setRepositorySelection,
 } from "./api";
 
@@ -46,7 +46,10 @@ describe("fetchConfig", () => {
     const data = {
       provider: "claude",
       model: "opus",
+      fallbacks: [],
+      model_options: [],
       model_pools: [],
+      model_assignments: [],
       mode: "supervised",
       task_types: [],
     };
@@ -63,27 +66,34 @@ describe("fetchConfig", () => {
   });
 });
 
-describe("setDefaultModel", () => {
-  it("queues a model change through the config API", async () => {
-    const data = {
-      model: "swe-2-medium",
-      fallbacks: ["gpt-6-luna-medium"],
-      temporary_override: true,
-    };
+describe("setModelAssignment", () => {
+  it("persists a model choice for one role", async () => {
+    const data = [
+      {
+        role: "ai-2",
+        label: "AI 2",
+        model: "gpt-6-luna-medium",
+        fallbacks: ["swe-2-1-medium", "swe-2-medium"],
+        paused: false,
+        primary_cooling_down: false,
+      },
+    ];
     mockFetch.mockResolvedValue(jsonResponse(data));
 
-    const result = await setDefaultModel("swe-2-medium");
+    const result = await setModelAssignment("ai-2", "gpt-6-luna-medium");
     expect(result).toEqual(data);
-    expect(mockFetch).toHaveBeenCalledWith("/api/config/model", {
-      method: "POST",
+    expect(mockFetch).toHaveBeenCalledWith("/api/config/models/ai-2", {
+      method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "swe-2-medium" }),
+      body: JSON.stringify({ model: "gpt-6-luna-medium" }),
     });
   });
 
   it("surfaces model selection errors", async () => {
     mockFetch.mockResolvedValue(jsonResponse({}, 400));
-    await expect(setDefaultModel("unknown-model")).rejects.toThrow("setDefaultModel: 400");
+    await expect(setModelAssignment("ai-1", "unknown-model")).rejects.toThrow(
+      "setModelAssignment: 400",
+    );
   });
 });
 

@@ -52,6 +52,7 @@ type Builder struct {
 
 func NewBuilder(projectDir string, cfg config.Config) *Builder {
 	projectDir = strings.TrimSpace(projectDir)
+	cfg.Routing.Assignments = config.EnsureModelAssignments(cfg.Routing.Assignments, cfg.Routing.Defaults)
 	return &Builder{
 		projectDir: projectDir,
 		runtimeDir: filepath.Join(projectDir, ".noodle"),
@@ -59,6 +60,10 @@ func NewBuilder(projectDir string, cfg config.Config) *Builder {
 		runner:     adapter.NewRunner(projectDir, cfg),
 		now:        time.Now,
 	}
+}
+
+func (b *Builder) SetModelAssignments(assignments config.ModelAssignments) {
+	b.config.Routing.Assignments = config.EnsureModelAssignments(assignments, b.config.Routing.Defaults)
 }
 
 func (b *Builder) Build(ctx context.Context, activeSummary ActiveSummary, recentHistory []HistoryItem) (Brief, []string, bool, error) {
@@ -112,6 +117,7 @@ func (b *Builder) Build(ctx context.Context, activeSummary ActiveSummary, recent
 
 	routing := RoutingSnapshot{
 		Defaults:          routingPolicyFromModelPolicy(b.config.Routing.Defaults),
+		Assignments:       routingAssignmentsFromConfig(b.config.Routing.Assignments),
 		AvailableRuntimes: b.config.AvailableRuntimes(),
 		ModelPools:        cloneModelPoolStatuses(activeSummary.ModelPools),
 	}
@@ -166,6 +172,21 @@ func routingPolicyFromModelPolicy(policy config.ModelPolicy) RoutingPolicy {
 		Model:     policy.Model,
 		Fallbacks: append([]string(nil), policy.FallbackModels...),
 	}
+}
+
+func routingAssignmentsFromConfig(assignments config.ModelAssignments) []RoutingAssignment {
+	all := make([]config.ModelAssignment, 0, 1+len(assignments.Agents))
+	all = append(all, assignments.Scheduler)
+	all = append(all, assignments.Agents...)
+	routes := make([]RoutingAssignment, 0, len(all))
+	for _, assignment := range all {
+		routes = append(routes, RoutingAssignment{
+			Role:      assignment.Role,
+			Model:     assignment.Model,
+			Fallbacks: append([]string(nil), assignment.FallbackModels...),
+		})
+	}
+	return routes
 }
 
 func filterActiveBacklog(items []adapter.BacklogItem) []adapter.BacklogItem {

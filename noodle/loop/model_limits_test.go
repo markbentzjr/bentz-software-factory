@@ -7,6 +7,7 @@ import (
 
 	"github.com/poteto/noodle/config"
 	"github.com/poteto/noodle/internal/state"
+	"github.com/poteto/noodle/mise"
 )
 
 func TestFilterModelPoolCandidatesCapsSWEAndGPTIndependently(t *testing.T) {
@@ -99,6 +100,155 @@ func TestAssignedStageModelRemainsPinnedAfterDispatchSelection(t *testing.T) {
 	stage := orders.Orders[0].Stages[0]
 	if stage.Provider != "devin" || stage.Model != "gpt-6-luna-medium" {
 		t.Fatalf("stage routing = %s/%s, want pinned Devin GPT model", stage.Provider, stage.Model)
+	}
+}
+
+func TestPlanCycleSpawnsUsesRoleModelAfterRoutingDefaults(t *testing.T) {
+	now := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	cfg := scheduleRecoveryConfig()
+	assignments := config.DefaultModelAssignments(cfg.Routing.Defaults)
+	assignments, err := assignments.WithModel(config.ModelRoleAI1, "gpt-6-luna-medium")
+	if err != nil {
+		t.Fatalf("set AI 1 model: %v", err)
+	}
+	cfg.Routing.Assignments = assignments
+	order := Order{
+		ID:     "order-role-routing",
+		Status: OrderStatusActive,
+		Stages: []Stage{{TaskKey: "execute", Status: StageStatusPending}},
+	}
+	l, _ := newScheduleRecoveryTestLoop(t, cfg, OrdersFile{Orders: []Order{order}}, &now)
+	orders := OrdersFile{Orders: []Order{order}}
+	if err := l.applyRoutingDefaults(&orders); err != nil {
+		t.Fatalf("apply routing defaults: %v", err)
+	}
+	if !extraBool(orders.Orders[0].Stages[0].Extra, "model_inherited") {
+		t.Fatal("defaulted model was not marked inherited before dispatch")
+	}
+
+	candidates, err := l.planCycleSpawns(orders, mise.Brief{}, 5)
+	if err != nil {
+		t.Fatalf("planCycleSpawns: %v", err)
+	}
+	if len(candidates) != 1 {
+		t.Fatalf("planned candidates = %d, want 1", len(candidates))
+	}
+	candidate := candidates[0]
+	if candidate.ModelRole != config.ModelRoleAI1 || candidate.Stage.Model != "gpt-6-luna-medium" {
+		t.Fatalf("candidate routing = role %q model %q, want AI 1 GPT-6", candidate.ModelRole, candidate.Stage.Model)
+	}
+	if !candidate.ModelInherited {
+		t.Fatal("candidate should retain inherited-model provenance until dispatch persistence")
+	}
+}
+
+func TestPlanCycleSpawnsUsesAllFourIndependentAgentRoles(t *testing.T) {
+	now := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	cfg := scheduleRecoveryConfig()
+	cfg.Concurrency.MaxConcurrency = 4
+	assignments := config.DefaultModelAssignments(cfg.Routing.Defaults)
+	var err error
+	for role, model := range map[string]string{
+		config.ModelRoleAI2: "gpt-6-luna-medium",
+		config.ModelRoleAI3: "swe-2-medium",
+		config.ModelRoleAI4: "gpt-6-luna-medium",
+	} {
+		assignments, err = assignments.WithModel(role, model)
+		if err != nil {
+			t.Fatalf("set %s model: %v", role, err)
+		}
+	}
+	cfg.Routing.Assignments = assignments
+
+	orders := OrdersFile{Orders: []Order{
+		{ID: "order-ai-1", Status: OrderStatusActive, Stages: []Stage{{TaskKey: "execute", Status: StageStatusPending}}},
+		{ID: "order-ai-2", Status: OrderStatusActive, Stages: []Stage{{TaskKey: "execute", Status: StageStatusPending}}},
+		{ID: "order-ai-3", Status: OrderStatusActive, Stages: []Stage{{TaskKey: "execute", Status: StageStatusPending}}},
+		{ID: "order-ai-4", Status: OrderStatusActive, Stages: []Stage{{TaskKey: "execute", Status: StageStatusPending}}},
+	}}
+	l, _ := newScheduleRecoveryTestLoop(t, cfg, orders, &now)
+	if err := l.applyRoutingDefaults(&orders); err != nil {
+		t.Fatalf("apply routing defaults: %v", err)
+	}
+
+	candidates, err := l.planCycleSpawns(orders, mise.Brief{}, 4)
+	if err != nil {
+		t.Fatalf("planCycleSpawns: %v", err)
+	}
+	if len(candidates) != 4 {
+		t.Fatalf("planned candidates = %d, want 4", len(candidates))
+	}
+	wantModels := map[string]string{
+		config.ModelRoleAI1: "swe-2-1-medium",
+		config.ModelRoleAI2: "gpt-6-luna-medium",
+		config.ModelRoleAI3: "swe-2-medium",
+		config.ModelRoleAI4: "gpt-6-luna-medium",
+	}
+	gotModels := make(map[string]string, len(candidates))
+	for _, candidate := range candidates {
+		gotModels[candidate.ModelRole] = candidate.Stage.Model
+	}
+	for role, model := range wantModels {
+		if gotModels[role] != model {
+			t.Errorf("%s model = %q, want %q", role, gotModels[role], model)
+		}
+	}
+}
+
+func TestPlanCycleSpawnsUsesSchedulerAssignment(t *testing.T) {
+	now := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	cfg := scheduleRecoveryConfig()
+	assignments := config.DefaultModelAssignments(cfg.Routing.Defaults)
+	assignments, err := assignments.WithModel(config.ModelRoleScheduler, "gpt-6-luna-medium")
+	if err != nil {
+		t.Fatalf("set scheduler model: %v", err)
+	}
+	cfg.Routing.Assignments = assignments
+	order := scheduleOrder(cfg, "")
+	l, _ := newScheduleRecoveryTestLoop(t, cfg, OrdersFile{Orders: []Order{order}}, &now)
+	orders := OrdersFile{Orders: []Order{order}}
+	if err := l.applyRoutingDefaults(&orders); err != nil {
+		t.Fatalf("apply routing defaults: %v", err)
+	}
+
+	candidates, err := l.planCycleSpawns(orders, mise.Brief{}, 1)
+	if err != nil {
+		t.Fatalf("planCycleSpawns: %v", err)
+	}
+	if len(candidates) != 1 {
+		t.Fatalf("planned candidates = %d, want 1", len(candidates))
+	}
+	if candidate := candidates[0]; candidate.ModelRole != config.ModelRoleScheduler || candidate.Stage.Model != "gpt-6-luna-medium" {
+		t.Fatalf("scheduler candidate = role %q model %q, want scheduler GPT-6", candidate.ModelRole, candidate.Stage.Model)
+	}
+}
+
+func TestPlanCycleSpawnsDoesNotApplyDevinRoleToExplicitOtherProvider(t *testing.T) {
+	now := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	cfg := scheduleRecoveryConfig()
+	order := Order{
+		ID:     "order-explicit-provider",
+		Status: OrderStatusActive,
+		Stages: []Stage{{
+			TaskKey:  "execute",
+			Provider: "claude",
+			Model:    "claude-opus-4-6",
+			Status:   StageStatusPending,
+		}},
+	}
+	l, _ := newScheduleRecoveryTestLoop(t, cfg, OrdersFile{Orders: []Order{order}}, &now)
+
+	candidates, err := l.planCycleSpawns(OrdersFile{Orders: []Order{order}}, mise.Brief{}, 1)
+	if err != nil {
+		t.Fatalf("planCycleSpawns: %v", err)
+	}
+	if len(candidates) != 1 {
+		t.Fatalf("planned candidates = %d, want 1", len(candidates))
+	}
+	candidate := candidates[0]
+	if candidate.ModelRole != "" || candidate.Stage.Provider != "claude" || candidate.Stage.Model != "claude-opus-4-6" {
+		t.Fatalf("candidate routing = role %q provider %q model %q, want pinned Claude stage",
+			candidate.ModelRole, candidate.Stage.Provider, candidate.Stage.Model)
 	}
 }
 

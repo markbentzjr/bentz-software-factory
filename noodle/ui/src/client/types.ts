@@ -101,7 +101,7 @@ export interface ConfigDefaults {
   fallbacks: string[];
   model_options: ModelOption[];
   model_pools: ModelPoolStatus[];
-  temporary_override: boolean;
+  model_assignments: ModelAssignmentStatus[];
   mode: string;
   task_types: string[];
 }
@@ -124,10 +124,16 @@ export interface ModelOption {
   label: string;
 }
 
-export interface ModelSelectionResult {
+export type ModelRole = "scheduler" | "ai-1" | "ai-2" | "ai-3" | "ai-4";
+
+export interface ModelAssignmentStatus {
+  role: ModelRole;
+  label: string;
   model: string;
   fallbacks: string[];
-  temporary_override: boolean;
+  paused: boolean;
+  primary_cooling_down: boolean;
+  retry_at?: string;
 }
 
 export type GitHubPermission = "WRITE" | "MAINTAIN" | "ADMIN";

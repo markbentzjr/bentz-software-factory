@@ -4,7 +4,8 @@ import type {
   ControlCommand,
   ControlAck,
   ConfigDefaults,
-  ModelSelectionResult,
+  ModelAssignmentStatus,
+  ModelRole,
   GitHubPermission,
   GitHubRepository,
   RepositorySelectionChange,
@@ -37,11 +38,14 @@ function isGitHubRepository(value: unknown): value is GitHubRepository {
 }
 
 function isRepositoryNameArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every(isRepositoryName);
+  return Array.isArray(value) && value.every((item): item is string => isRepositoryName(item));
 }
 
 function isGitHubRepositoryArray(value: unknown): value is GitHubRepository[] {
-  return Array.isArray(value) && value.every(isGitHubRepository);
+  return (
+    Array.isArray(value) &&
+    value.every((item): item is GitHubRepository => isGitHubRepository(item))
+  );
 }
 
 function parseRepositorySettings(value: unknown): RepositorySettings {
@@ -152,17 +156,20 @@ export async function fetchConfig(): Promise<ConfigDefaults> {
   return jsonBody<ConfigDefaults>(res);
 }
 
-export async function setDefaultModel(model: string): Promise<ModelSelectionResult> {
-  const res = await fetch("/api/config/model", {
-    method: "POST",
+export async function setModelAssignment(
+  role: ModelRole,
+  model: string,
+): Promise<ModelAssignmentStatus[]> {
+  const res = await fetch(`/api/config/models/${encodeURIComponent(role)}`, {
+    method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ model }),
   });
   if (!res.ok) {
     const body = await res.text().catch(() => "");
-    throw new Error(`setDefaultModel: ${res.status}${body ? ` — ${body.trim()}` : ""}`);
+    throw new Error(`setModelAssignment: ${res.status}${body ? ` — ${body.trim()}` : ""}`);
   }
-  return jsonBody<ModelSelectionResult>(res);
+  return jsonBody<ModelAssignmentStatus[]>(res);
 }
 
 export async function fetchRepositories(): Promise<RepositorySettings> {

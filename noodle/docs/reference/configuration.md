@@ -41,7 +41,7 @@ Controls which Agent provider and model are used for skill execution.
 |-------|------|---------|-------------|
 | `provider` | string | `"claude"` | Agent provider name: `"claude"`, `"codex"`, or `"devin"` |
 | `model` | string | `"claude-opus-4-6"` (`"swe-2-1-medium"` for Devin) | Model identifier passed to the provider |
-| `fallbacks` | string[] | Devin: `["swe-2-medium", "gpt-6-luna-medium"]` | Ordered models used for new work and rate-limit recovery |
+| `fallbacks` | string[] | Devin: `["swe-2-medium", "gpt-6-luna-medium"]` | Ordered fallback models; Devin role routes are generated from Models page selections |
 
 ```toml
 [routing.defaults]
@@ -51,15 +51,18 @@ model = "claude-opus-4-6"
 
 For Devin, SWE models share a two-session capacity pool and GPT-6 Luna has a
 separate two-session pool. Noodle defers dispatch when a pool is full or
-rate-limited. It uses the first configured model outside the active cooldown,
-waits until the earliest reset when every configured pool is limited, then
-returns to the configured priority. These limits cover sessions launched by
-one Noodle project, not other sessions using the same Devin account.
+rate-limited. Each role tries its own fallback chain when its primary pool is
+unavailable, then waits for the earliest reset if every model in that role's
+chain is cooling down. These limits cover sessions launched by one Noodle
+project, not other sessions using the same Devin account.
 If the provider message omits its reset time, Noodle uses a 15-minute estimate
 and marks the cooldown as estimated in the dashboard.
-New stages without an explicit model use the first priority model with
-capacity, then persist that model on dispatch. Explicit stage models remain
-pinned.
+For Devin, use the Models page to assign a primary model to the Scheduler and
+each of AI 1-4. Every role gets an independent fallback order, saved under
+`.noodle/model-assignments.json`. New stages without an explicit model bind to
+a free AI role and use that role's route. The Scheduler uses its own route.
+Noodle persists the assigned role and model at dispatch; active sessions and
+explicitly pinned stage models remain unchanged by later settings edits.
 
 ### `[skills]`
 
@@ -205,7 +208,7 @@ Implemented but not verified end-to-end against a live Devin Cloud organization.
 | `base_url` | string | `""` | Custom API base URL (leave empty for default) |
 | `platform` | string | `""` | Devin platform selector |
 | `devin_version` | string | `""` | Devin Cloud product version (not a local model slug) |
-| `max_concurrent` | int | `2` | Maximum concurrent Devin Cloud sessions |
+| `max_concurrent` | int | `4` | Maximum concurrent Devin Cloud sessions |
 | `max_acu_limit` | int | `0` | ACU budget cap for Devin Cloud sessions |
 
 ```toml
@@ -213,7 +216,7 @@ Implemented but not verified end-to-end against a live Devin Cloud organization.
 org_id = "your-devin-org-id"
 repository = "your-org/your-repo"
 token_env = "DEVIN_API_TOKEN"
-max_concurrent = 2
+max_concurrent = 4
 ```
 
 ---

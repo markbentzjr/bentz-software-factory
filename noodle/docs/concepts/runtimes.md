@@ -52,7 +52,7 @@ The Devin Cloud runtime is implemented but has not been verified end-to-end agai
 org_id = "your-devin-org-id"
 repository = "your-org/your-repo"
 token_env = "DEVIN_API_TOKEN"
-max_concurrent = 2
+max_concurrent = 4
 ```
 
 | Field            | Description                                                          |
@@ -63,7 +63,7 @@ max_concurrent = 2
 | `base_url`       | Override the default Devin API endpoint                              |
 | `platform`       | Devin platform selector                                              |
 | `devin_version`  | Devin Cloud product version (a cloud version, not a local model slug) |
-| `max_concurrent` | Per-runtime concurrency cap (default 2)                              |
+| `max_concurrent` | Per-runtime concurrency cap (default 4)                              |
 | `max_acu_limit`  | ACU budget cap for Devin Cloud sessions                              |
 
 ## Choosing a Runtime
@@ -72,7 +72,7 @@ max_concurrent = 2
 | --------- | --------------------------------------- | -----------------------: |
 | process   | Local dev, quick iteration, small teams |                        4 |
 | sprites   | Parallel throughput, CI/CD, scaling out |                       50 |
-| devin     | Devin Cloud sessions (experimental)     |                        2 |
+| devin     | Devin Cloud sessions (experimental)     |                        4 |
 
 ## Configuration
 

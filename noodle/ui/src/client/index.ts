@@ -13,7 +13,8 @@ export type {
   ControlAck,
   ConfigDefaults,
   ModelOption,
-  ModelSelectionResult,
+  ModelRole,
+  ModelAssignmentStatus,
   GitHubPermission,
   GitHubRepository,
   RepositorySettings,
@@ -32,7 +33,7 @@ export {
   fetchSessionEvents,
   sendControl,
   fetchConfig,
-  setDefaultModel,
+  setModelAssignment,
   fetchRepositories,
   setRepositorySelection,
   rescanRepositoryIssues,
@@ -54,7 +55,7 @@ export {
   useSendControl,
   useWSStatus,
 } from "./hooks";
-export { useConfig, useSetDefaultModel } from "./config";
+export { useConfig, useSetModelAssignment } from "./config";
 export {
   useRepositories,
   useSetRepositorySelection,

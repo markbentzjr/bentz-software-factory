@@ -9,6 +9,8 @@ import (
 // StageStatus is the lifecycle status of a stage.
 type StageStatus string
 
+const StageModelInheritedExtraKey = "model_inherited"
+
 const (
 	StageStatusPending   StageStatus = "pending"
 	StageStatusActive    StageStatus = "active"

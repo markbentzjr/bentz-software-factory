@@ -71,6 +71,7 @@ type ControlCommand struct {
 	TaskKey  string    `json:"task_key,omitempty"`
 	Provider string    `json:"provider,omitempty"`
 	Model    string    `json:"model,omitempty"`
+	Role     string    `json:"role,omitempty"`
 	Skill    string    `json:"skill,omitempty"`
 	At       time.Time `json:"at,omitempty"`
 }

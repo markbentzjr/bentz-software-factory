@@ -112,7 +112,7 @@ Devin Cloud runtime. Dispatches sessions through the Devin Cloud API. Implemente
 | `base_url` | string | `""` | Custom API base URL |
 | `platform` | string | `""` | Devin platform selector |
 | `devin_version` | string | `""` | Devin Cloud product version |
-| `max_concurrent` | int | `2` | Maximum concurrent Devin Cloud sessions |
+| `max_concurrent` | int | `4` | Maximum concurrent Devin Cloud sessions |
 | `max_acu_limit` | int | `0` | ACU budget cap |
 
 ## `[server]`

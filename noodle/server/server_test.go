@@ -81,7 +81,7 @@ func TestGetSnapshot(t *testing.T) {
 	}
 }
 
-func TestSetDefaultModelQueuesRuntimeOverride(t *testing.T) {
+func TestSetModelAssignmentPersistsAndQueuesControl(t *testing.T) {
 	runtimeDir := t.TempDir()
 	cfg := config.DefaultConfig()
 	cfg.Routing.Defaults.Provider = "devin"
@@ -93,31 +93,32 @@ func TestSetDefaultModelQueuesRuntimeOverride(t *testing.T) {
 		Config:     &cfg,
 	})
 
-	req := httptest.NewRequest("POST", "/api/config/model", strings.NewReader(`{"model":"swe-2-medium"}`))
+	req := httptest.NewRequest("PUT", "/api/config/models/ai-3", strings.NewReader(`{"model":"gpt-6-luna-medium"}`))
 	w := httptest.NewRecorder()
 	s.httpServer.Handler.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
 	}
 
-	var response struct {
-		Model             string   `json:"model"`
-		Fallbacks         []string `json:"fallbacks"`
-		TemporaryOverride bool     `json:"temporary_override"`
-	}
+	var response []modelAssignmentStatus
 	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if response.Model != "swe-2-medium" {
-		t.Fatalf("model = %q, want swe-2-medium", response.Model)
+	if len(response) != 5 || response[3].Role != config.ModelRoleAI3 ||
+		response[3].Model != "gpt-6-luna-medium" {
+		t.Fatalf("model assignments = %+v, want AI 3 on GPT-6", response)
 	}
-	if got, want := strings.Join(response.Fallbacks, ","), "gpt-6-luna-medium"; got != want {
-		t.Fatalf("fallbacks = %q, want %q", got, want)
-	}
-	if !response.TemporaryOverride {
-		t.Fatal("temporary_override = false, want true")
+	if got, want := strings.Join(response[3].FallbackModels, ","), "swe-2-1-medium,swe-2-medium"; got != want {
+		t.Fatalf("AI 3 fallbacks = %q, want %q", got, want)
 	}
 
+	persisted, err := config.LoadModelAssignments(runtimeDir, cfg.Routing.Defaults)
+	if err != nil {
+		t.Fatalf("load persisted assignments: %v", err)
+	}
+	if persisted.Agents[2].Model != "gpt-6-luna-medium" {
+		t.Fatalf("persisted AI 3 model = %q", persisted.Agents[2].Model)
+	}
 	controlData, err := os.ReadFile(filepath.Join(runtimeDir, "control.ndjson"))
 	if err != nil {
 		t.Fatalf("read control queue: %v", err)
@@ -126,18 +127,18 @@ func TestSetDefaultModelQueuesRuntimeOverride(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(string(controlData))), &cmd); err != nil {
 		t.Fatalf("decode control command: %v", err)
 	}
-	if cmd.Action != "set-default-model" || cmd.Model != "swe-2-medium" {
-		t.Fatalf("control command = %s/%s, want set-default-model/swe-2-medium", cmd.Action, cmd.Model)
+	if cmd.Action != "set-model-assignment" || cmd.Role != config.ModelRoleAI3 || cmd.Model != "gpt-6-luna-medium" {
+		t.Fatalf("control command = %s/%s/%s, want set-model-assignment/ai-3/gpt-6-luna-medium", cmd.Action, cmd.Role, cmd.Model)
 	}
 }
 
-func TestSetDefaultModelRejectsUnsupportedModels(t *testing.T) {
+func TestSetModelAssignmentRejectsUnsupportedModels(t *testing.T) {
 	runtimeDir := t.TempDir()
 	cfg := config.DefaultConfig()
 	cfg.Routing.Defaults.Provider = "devin"
 	cfg.Routing.Defaults.Model = "swe-2-1-medium"
 	s := New(Options{RuntimeDir: runtimeDir, Config: &cfg})
-	req := httptest.NewRequest("POST", "/api/config/model", strings.NewReader(`{"model":"swe-2-1-max"}`))
+	req := httptest.NewRequest("PUT", "/api/config/models/ai-1", strings.NewReader(`{"model":"swe-2-1-max"}`))
 	w := httptest.NewRecorder()
 	s.httpServer.Handler.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
@@ -148,7 +149,7 @@ func TestSetDefaultModelRejectsUnsupportedModels(t *testing.T) {
 	}
 }
 
-func TestGetConfigReturnsModelSelectionOptions(t *testing.T) {
+func TestGetConfigReturnsModelSelectionOptionsAndAgentAssignments(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Skills.Paths = []string{t.TempDir()}
 	cfg.Routing.Defaults.Provider = "devin"
@@ -176,12 +177,12 @@ func TestGetConfigReturnsModelSelectionOptions(t *testing.T) {
 	}
 
 	var response struct {
-		Provider          string                 `json:"provider"`
-		Model             string                 `json:"model"`
-		Fallbacks         []string               `json:"fallbacks"`
-		ModelOptions      []config.ModelOption   `json:"model_options"`
-		ModelPools        []mise.ModelPoolStatus `json:"model_pools"`
-		TemporaryOverride bool                   `json:"temporary_override"`
+		Provider         string                  `json:"provider"`
+		Model            string                  `json:"model"`
+		Fallbacks        []string                `json:"fallbacks"`
+		ModelOptions     []config.ModelOption    `json:"model_options"`
+		ModelPools       []mise.ModelPoolStatus  `json:"model_pools"`
+		ModelAssignments []modelAssignmentStatus `json:"model_assignments"`
 	}
 	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
 		t.Fatalf("decode response: %v", err)
@@ -192,8 +193,12 @@ func TestGetConfigReturnsModelSelectionOptions(t *testing.T) {
 	if got, want := strings.Join(response.Fallbacks, ","), "swe-2-medium,gpt-6-luna-medium"; got != want {
 		t.Fatalf("fallbacks = %q, want %q", got, want)
 	}
-	if len(response.ModelOptions) != 3 || response.TemporaryOverride {
-		t.Fatalf("model options/override = %d/%t, want 3/false", len(response.ModelOptions), response.TemporaryOverride)
+	if len(response.ModelOptions) != 3 || len(response.ModelAssignments) != 5 {
+		t.Fatalf("model options/assignments = %d/%d, want 3/5", len(response.ModelOptions), len(response.ModelAssignments))
+	}
+	if response.ModelAssignments[0].Role != config.ModelRoleScheduler ||
+		response.ModelAssignments[4].Role != config.ModelRoleAI4 {
+		t.Fatalf("model assignment roles = %+v", response.ModelAssignments)
 	}
 	if len(response.ModelPools) != 1 || response.ModelPools[0].Key != "swe" || response.ModelPools[0].Active != 1 {
 		t.Fatalf("model pools = %#v, want live SWE pool status", response.ModelPools)

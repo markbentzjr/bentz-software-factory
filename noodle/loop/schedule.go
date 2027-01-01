@@ -36,7 +36,6 @@ func scheduleOrder(cfg config.Config, prompt string) Order {
 				TaskKey:  scheduleOrderID,
 				Skill:    "schedule",
 				Provider: strings.TrimSpace(cfg.Routing.Defaults.Provider),
-				Model:    strings.TrimSpace(cfg.Routing.Defaults.Model),
 				Status:   StageStatusPending,
 			},
 		},

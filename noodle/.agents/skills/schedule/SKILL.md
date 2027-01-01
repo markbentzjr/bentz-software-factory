@@ -87,7 +87,7 @@ Don't react mechanically to every event. Use judgment: a single stage failure in
 
 ## Scheduling Heuristics
 
-- **Configured routing first**: Use the provider and model from `routing.defaults` unless a task explicitly requires otherwise; then prefer the lowest-cost capable option among installed, authenticated providers.
+- **Configured routing first**: For Devin work, respect the per-role assignments in `routing.assignments` and leave new stage models unset so Noodle can bind a free AI slot. Preserve explicit model pins. For other providers, use `routing.defaults` unless a task explicitly requires otherwise.
 - **Explicit rationale**: Every order must cite which principle or rule drove its placement.
 - **Timebox failures**: If an item has failed 2+ times in `recent_history`, deschedule or split it.
 

@@ -1,25 +1,20 @@
 # Model Routing
 
-Use `routing.defaults` from `.noodle/mise.json` for provider, model, and the ordered `fallbacks` list unless a task explicitly requires a different provider. Do not choose Claude or Codex merely because older examples use them; they may not be installed in the current project.
+Use `routing.assignments` in `.noodle/mise.json` as the source of truth for Devin roles:
 
-For the Bentz Software Factory runtime, the configured default is Devin local ACP with `swe-2-1-medium` (medium thinking). Use that default for scheduling, implementation, quality, and reflection.
+- `scheduler` selects the model for scheduling and scheduler recovery.
+- `ai-1` through `ai-4` select independent worker routes.
+- Each route includes its own primary `model` and ordered `fallbacks`.
 
-Configured rate-limit fallback order:
+Do not copy a role's model onto a new Devin stage. Leave the stage model unset so Noodle assigns a free AI slot and applies that slot's route. Noodle persists the selected role and model at dispatch; active work keeps that assignment if settings change later. Explicit stage models remain pinned.
 
-1. `swe-2-medium`
-2. `gpt-6-luna-medium`
+The scheduler itself uses the configured `scheduler` route. `routing.defaults` remains the provider-wide default and is not a substitute for the per-role assignments.
 
-The loop groups both SWE models into one capacity pool and GPT-6 Luna into another. Each pool is capped at two concurrent sessions. Check `routing.model_pools` in `mise.json` before scheduling or requeueing work; do not send more work to a pool at its cap or while it is cooling down.
+`routing.model_pools` reports project-wide capacity and cooldown state. Current Devin pools:
 
-On an explicit Devin rate-limit failure, use the first model in the configured priority order whose pool is not cooling down. The loop records the provider reset time and will not dispatch that pool again until then. When every configured pool is cooling down, leave work pending until the earliest reset rather than repeatedly retrying.
-For a new stage without an explicit model, Noodle assigns the first model in priority order whose pool has capacity. Once dispatched, that model is persisted on the stage; never change it implicitly afterward.
+- SWE (`swe-2-1-medium`, `swe-2-medium`): at most two concurrent sessions.
+- GPT-6 Luna (`gpt-6-luna-medium`): at most two concurrent sessions.
 
-For other tasks, respect an explicitly assigned stage model. If a rate-limited stage needs requeueing, preserve its ID and stage structure and use the next configured fallback model. Do not use `gpt-6-luna-medium` as a routine first choice or use a Max-tier model unless the user explicitly steers a task to it.
+Noodle applies pool caps across the scheduler and worker roles. A rate-limited pool pauses until its provider reset time, or an estimated cooldown if no reset time was supplied. A role may continue through its own fallback order when an alternate pool is available; when all models in that role's route are cooling down, it waits for the earliest reset. Other roles using available capacity continue independently.
 
-When recent events or failure metadata contain a model rate-limit error:
-
-1. Treat it as backend availability, not evidence about implementation quality.
-2. Let the loop advance the scheduler fallback chain; do not manually create another scheduler order.
-3. Do not repeatedly requeue an order after the configured fallback chain is exhausted.
-
-If a project intentionally configures multiple working providers, cross-provider review is useful but optional. Provider diversity never overrides the need to use an installed, authenticated provider.
+Do not manually requeue an order because of a model rate limit. Noodle records the cooldown, selects that role's next available fallback, and resumes the failed stage without resetting completed stages.

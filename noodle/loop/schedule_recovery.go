@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"github.com/poteto/noodle/config"
 )
 
 const (
@@ -81,9 +83,10 @@ func (l *Loop) requeueDueFailedSchedule(orders *OrdersFile) error {
 	changed := false
 	for i := range orders.Orders {
 		order := &orders.Orders[i]
-		if !isScheduleOrder(*order) || order.Status != OrderStatusFailed {
+		if order.Status != OrderStatusFailed {
 			continue
 		}
+		scheduleOrder := isScheduleOrder(*order)
 
 		failedIndex := -1
 		for stageIndex := range order.Stages {
@@ -99,7 +102,10 @@ func (l *Loop) requeueDueFailedSchedule(orders *OrdersFile) error {
 
 		stage := &order.Stages[failedIndex]
 		rateLimited := isModelRateLimitFailure(extraString(stage.Extra, failureReasonExtraKey))
-		if extraBool(stage.Extra, scheduleRetryExhaustedKey) && !rateLimited {
+		if !scheduleOrder && !rateLimited {
+			continue
+		}
+		if scheduleOrder && extraBool(stage.Extra, scheduleRetryExhaustedKey) && !rateLimited {
 			continue
 		}
 		if rateLimited {
@@ -112,7 +118,11 @@ func (l *Loop) requeueDueFailedSchedule(orders *OrdersFile) error {
 		retryAtRaw := extraString(stage.Extra, scheduleRetryNotBeforeKey)
 		if retryAtRaw == "" {
 			setStageExtraValue(stage, scheduleRetryAttemptsKey, attempts)
-			setStageExtraValue(stage, scheduleRetryNotBeforeKey, now.Add(scheduleRetryDelay(attempts)).Format(time.RFC3339Nano))
+			retryAt := now.Add(scheduleRetryDelay(attempts))
+			if rateLimited {
+				retryAt = now
+			}
+			setStageExtraValue(stage, scheduleRetryNotBeforeKey, retryAt.Format(time.RFC3339Nano))
 			changed = true
 			continue
 		}
@@ -132,15 +142,20 @@ func (l *Loop) requeueDueFailedSchedule(orders *OrdersFile) error {
 			if currentModel == "" {
 				currentModel = strings.TrimSpace(l.config.Routing.Defaults.Model)
 			}
+			role := extraString(stage.Extra, modelRoleExtraKey)
+			if role == "" {
+				if scheduleOrder {
+					role = config.ModelRoleScheduler
+				} else {
+					role = config.ModelRoleAI1
+				}
+			}
 			var nextModel string
 			if strings.EqualFold(strings.TrimSpace(l.config.Routing.Defaults.Provider), "devin") {
-				nextModel = l.rateLimitRecoveryModel(currentModel, now)
+				nextModel = l.rateLimitRecoveryModelForRole(role, currentModel, now)
 			} else {
-				nextModel = nextFallbackModel(
-					currentModel,
-					l.config.Routing.Defaults.Model,
-					l.config.Routing.Defaults.FallbackModels,
-				)
+				assignment := l.modelAssignmentForRole(role)
+				nextModel = nextFallbackModel(currentModel, assignment.Model, assignment.FallbackModels)
 			}
 			if nextModel == "" {
 				if strings.EqualFold(strings.TrimSpace(l.config.Routing.Defaults.Provider), "devin") &&
@@ -162,7 +177,8 @@ func (l *Loop) requeueDueFailedSchedule(orders *OrdersFile) error {
 		}
 
 		order.Status = OrderStatusActive
-		resetStages(&order.Stages)
+		stage.Status = StageStatusPending
+		delete(stage.Extra, scheduleRetryNotBeforeKey)
 		changed = true
 	}
 	if !changed {

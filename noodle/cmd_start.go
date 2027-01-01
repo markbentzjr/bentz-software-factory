@@ -87,14 +87,21 @@ func runStart(ctx context.Context, app *App, opts startOptions) error {
 		return fmt.Errorf("state compatibility check failed at %s: %w", stateMarkerPath, err)
 	}
 
+	cfg := app.Config
+	assignments, err := config.LoadModelAssignments(runtimeDir, cfg.Routing.Defaults)
+	if err != nil {
+		return fmt.Errorf("load model assignments: %w", err)
+	}
+	cfg.Routing.Assignments = assignments
+
 	broker := server.NewSessionEventBroker()
 	apiLogger := newAPILogger(os.Stderr)
 
-	runtimeLoop := newStartRuntimeLoop(cwd, noodleBin, app.Config, loop.Dependencies{
+	runtimeLoop := newStartRuntimeLoop(cwd, noodleBin, cfg, loop.Dependencies{
 		EventSink: broker,
 		Logger:    slog.New(apiLogger),
 	})
-	startServer := shouldStartServer(app.Config.Server)
+	startServer := shouldStartServer(cfg.Server)
 
 	apiLogger.Info("start initialized",
 		"project", cwd,
@@ -118,7 +125,7 @@ func runStart(ctx context.Context, app *App, opts startOptions) error {
 
 	if startServer {
 		go func() {
-			if err := runWebServer(ctx, runtimeDir, app.Config, runtimeLoop, warnings, broker, apiLogger.With("component", "server")); err != nil {
+			if err := runWebServer(ctx, runtimeDir, cfg, runtimeLoop, warnings, broker, apiLogger.With("component", "server")); err != nil {
 				apiLogger.Error("web server exited", "error", err)
 			}
 		}()

@@ -142,6 +142,10 @@ func (l *Loop) ensureOrderStageStatus(orderID string, stageIndex int, status ord
 }
 
 func (l *Loop) ensureOrderStageRouting(orderID string, stageIndex int, provider, model string) error {
+	return l.ensureOrderStageModelAssignment(orderID, stageIndex, provider, model, false, "")
+}
+
+func (l *Loop) ensureOrderStageModelAssignment(orderID string, stageIndex int, provider, model string, inherited bool, role string) error {
 	if strings.TrimSpace(orderID) == "" {
 		return fmt.Errorf("order id not set")
 	}
@@ -160,9 +164,21 @@ func (l *Loop) ensureOrderStageRouting(orderID string, stageIndex int, provider,
 				stage.Provider = strings.TrimSpace(provider)
 				changed = true
 			}
-			if strings.TrimSpace(stage.Model) == "" && strings.TrimSpace(model) != "" {
-				stage.Model = strings.TrimSpace(model)
+			if strings.TrimSpace(stage.Model) == "" || inherited {
+				if strings.TrimSpace(model) != "" && stage.Model != strings.TrimSpace(model) {
+					stage.Model = strings.TrimSpace(model)
+					changed = true
+				}
+			}
+			if role != "" && extraString(stage.Extra, modelRoleExtraKey) != role {
+				setStageExtraValue(stage, modelRoleExtraKey, role)
 				changed = true
+			}
+			if inherited && stage.Extra != nil {
+				if _, ok := stage.Extra[orderx.StageModelInheritedExtraKey]; ok {
+					delete(stage.Extra, orderx.StageModelInheritedExtraKey)
+					changed = true
+				}
 			}
 			return changed, nil
 		}

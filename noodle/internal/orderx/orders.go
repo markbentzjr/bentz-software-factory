@@ -92,6 +92,10 @@ func applyStageRoutingDefaults(stage *Stage, _ taskreg.Registry, cfg config.Conf
 	if strings.TrimSpace(stage.Model) == "" {
 		if defaultModel != "" {
 			stage.Model = defaultModel
+			if stage.Extra == nil {
+				stage.Extra = make(map[string]json.RawMessage)
+			}
+			stage.Extra[StageModelInheritedExtraKey] = json.RawMessage("true")
 			changed = true
 		}
 	}

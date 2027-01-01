@@ -40,8 +40,8 @@ func TestDefaultConfigValues(t *testing.T) {
 	if config.Runtime.Cursor.MaxConcurrent != 10 {
 		t.Fatalf("runtime.cursor.max_concurrent default = %d, want 10", config.Runtime.Cursor.MaxConcurrent)
 	}
-	if config.Runtime.Devin.MaxConcurrent != 2 {
-		t.Fatalf("runtime.devin.max_concurrent default = %d, want 2", config.Runtime.Devin.MaxConcurrent)
+	if config.Runtime.Devin.MaxConcurrent != 4 {
+		t.Fatalf("runtime.devin.max_concurrent default = %d, want 4", config.Runtime.Devin.MaxConcurrent)
 	}
 
 	backlog, ok := config.Adapters["backlog"]
@@ -753,8 +753,8 @@ repository = "example/repo"
 	if err != nil {
 		t.Fatalf("parse config: %v", err)
 	}
-	if cfg.Runtime.Devin.MaxConcurrent != 2 {
-		t.Fatalf("runtime.devin.max_concurrent = %d, want default 2", cfg.Runtime.Devin.MaxConcurrent)
+	if cfg.Runtime.Devin.MaxConcurrent != 4 {
+		t.Fatalf("runtime.devin.max_concurrent = %d, want default 4", cfg.Runtime.Devin.MaxConcurrent)
 	}
 
 	got := strings.Join(cfg.AvailableRuntimes(), ",")
@@ -1161,8 +1161,8 @@ max_concurrent = -1
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Runtime.Devin.MaxConcurrent != 2 {
-		t.Fatalf("runtime.devin.max_concurrent = %d, want 2", cfg.Runtime.Devin.MaxConcurrent)
+	if cfg.Runtime.Devin.MaxConcurrent != 4 {
+		t.Fatalf("runtime.devin.max_concurrent = %d, want 4", cfg.Runtime.Devin.MaxConcurrent)
 	}
 	found := false
 	for _, diagnostic := range validation.Warnings() {
@@ -1247,7 +1247,7 @@ func TestMaxConcurrentForLookup(t *testing.T) {
 		Process: ProcessConfig{MaxConcurrent: 4},
 		Sprites: SpritesConfig{MaxConcurrent: 50},
 		Cursor:  CursorConfig{MaxConcurrent: 10},
-		Devin:   DevinConfig{MaxConcurrent: 2},
+		Devin:   DevinConfig{MaxConcurrent: 4},
 	}
 	tests := []struct {
 		name string
@@ -1258,8 +1258,8 @@ func TestMaxConcurrentForLookup(t *testing.T) {
 		{"sprites", 50},
 		{"SPRITES", 50},
 		{"cursor", 10},
-		{"devin", 2},
-		{"Devin", 2},
+		{"devin", 4},
+		{"Devin", 4},
 		{"unknown", 0},
 	}
 	for _, tt := range tests {

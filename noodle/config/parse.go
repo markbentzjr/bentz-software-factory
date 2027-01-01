@@ -100,7 +100,7 @@ func applyDefaultsFromMetadata(config *Config, metadata toml.MetaData, diagnosti
 		config.Runtime.Cursor.MaxConcurrent = 10
 	}
 	if !metadata.IsDefined("runtime", "devin", "max_concurrent") {
-		config.Runtime.Devin.MaxConcurrent = 2
+		config.Runtime.Devin.MaxConcurrent = 4
 	}
 
 	if !metadata.IsDefined("server", "port") {
@@ -265,6 +265,7 @@ func normalizeParsedValues(config *Config, metadata toml.MetaData, diagnostics *
 		config.Routing.Defaults.Model,
 		config.Routing.Defaults.FallbackModels,
 	)
+	config.Routing.Assignments = EnsureModelAssignments(config.Routing.Assignments, config.Routing.Defaults)
 
 	if config.Concurrency.MaxConcurrency <= 0 {
 		if metadata.IsDefined("concurrency", "max_concurrency") {
@@ -314,7 +315,7 @@ func normalizeParsedValues(config *Config, metadata toml.MetaData, diagnostics *
 		"runtime.devin.max_concurrent",
 		metadata.IsDefined("runtime", "devin", "max_concurrent"),
 		&config.Runtime.Devin.MaxConcurrent,
-		2,
+		4,
 		diagnostics,
 	)
 

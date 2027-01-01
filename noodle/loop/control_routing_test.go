@@ -7,7 +7,7 @@ import (
 	"github.com/poteto/noodle/config"
 )
 
-func TestSetDefaultModelControlUpdatesFutureRoutingPolicy(t *testing.T) {
+func TestSetModelAssignmentControlUpdatesOnlySelectedRole(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Routing.Defaults.Provider = "devin"
 	cfg.Routing.Defaults.Model = "swe-2-1-medium"
@@ -16,8 +16,9 @@ func TestSetDefaultModelControlUpdatesFutureRoutingPolicy(t *testing.T) {
 
 	cmd, err := json.Marshal(ControlCommand{
 		ID:     "model-change-1",
-		Action: "set-default-model",
-		Model:  "swe-2-medium",
+		Action: "set-model-assignment",
+		Role:   config.ModelRoleAI2,
+		Model:  "gpt-6-luna-medium",
 	})
 	if err != nil {
 		t.Fatalf("marshal command: %v", err)
@@ -26,20 +27,24 @@ func TestSetDefaultModelControlUpdatesFutureRoutingPolicy(t *testing.T) {
 	if ack.Status != "ok" {
 		t.Fatalf("control status = %q, want ok: %s", ack.Status, ack.Message)
 	}
-	if got := l.config.Routing.Defaults.Model; got != "swe-2-medium" {
-		t.Fatalf("default model = %q, want swe-2-medium", got)
+	if got := l.config.Routing.Defaults.Model; got != "swe-2-1-medium" {
+		t.Fatalf("default model changed to %q", got)
 	}
-	if got := l.config.Routing.Defaults.FallbackModels; len(got) != 1 || got[0] != "gpt-6-luna-medium" {
-		t.Fatalf("fallbacks = %#v, want [gpt-6-luna-medium]", got)
+	if got := l.config.Routing.Assignments.Agents[1].Model; got != "gpt-6-luna-medium" {
+		t.Fatalf("AI 2 model = %q, want gpt-6-luna-medium", got)
+	}
+	if got := l.config.Routing.Assignments.Agents[0].Model; got != "swe-2-1-medium" {
+		t.Fatalf("AI 1 model = %q, want unchanged default", got)
 	}
 }
 
-func TestSetDefaultModelControlRejectsNonDevinRouting(t *testing.T) {
+func TestSetModelAssignmentControlRejectsNonDevinRouting(t *testing.T) {
 	cfg := config.DefaultConfig()
 	l := New(t.TempDir(), "noodle", cfg, Dependencies{})
 	cmd, err := json.Marshal(ControlCommand{
 		ID:     "model-change-1",
-		Action: "set-default-model",
+		Action: "set-model-assignment",
+		Role:   config.ModelRoleAI1,
 		Model:  "swe-2-medium",
 	})
 	if err != nil {

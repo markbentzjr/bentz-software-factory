@@ -36,6 +36,8 @@ type dispatchCandidate struct {
 	Stage          Stage
 	ModelInherited bool
 	PersistRouting bool
+	ModelRole      string
+	ModelPriority  []string
 }
 
 // activeOrderIDs returns active order IDs that still have pending work.

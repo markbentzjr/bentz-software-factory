@@ -29,13 +29,14 @@ type AdapterConfig struct {
 }
 
 type RoutingConfig struct {
-	Defaults ModelPolicy `toml:"defaults"`
+	Defaults    ModelPolicy      `toml:"defaults"`
+	Assignments ModelAssignments `toml:"-"`
 }
 
 type ModelPolicy struct {
-	Provider       string   `toml:"provider"`
-	Model          string   `toml:"model"`
-	FallbackModels []string `toml:"fallbacks"`
+	Provider       string   `toml:"provider" json:"provider"`
+	Model          string   `toml:"model" json:"model"`
+	FallbackModels []string `toml:"fallbacks" json:"fallbacks"`
 }
 
 type SkillsConfig struct {
@@ -213,7 +214,7 @@ func DefaultConfig() Config {
 			Process: ProcessConfig{MaxConcurrent: 4},
 			Sprites: SpritesConfig{MaxConcurrent: 50},
 			Cursor:  CursorConfig{MaxConcurrent: 10},
-			Devin:   DevinConfig{MaxConcurrent: 2},
+			Devin:   DevinConfig{MaxConcurrent: 4},
 		},
 		Server: ServerConfig{
 			Port: 3000,

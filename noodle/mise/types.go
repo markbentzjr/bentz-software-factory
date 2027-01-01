@@ -55,9 +55,16 @@ type HistoryItem struct {
 }
 
 type RoutingSnapshot struct {
-	Defaults          RoutingPolicy     `json:"defaults"`
-	AvailableRuntimes []string          `json:"available_runtimes,omitempty"`
-	ModelPools        []ModelPoolStatus `json:"model_pools,omitempty"`
+	Defaults          RoutingPolicy       `json:"defaults"`
+	Assignments       []RoutingAssignment `json:"assignments,omitempty"`
+	AvailableRuntimes []string            `json:"available_runtimes,omitempty"`
+	ModelPools        []ModelPoolStatus   `json:"model_pools,omitempty"`
+}
+
+type RoutingAssignment struct {
+	Role      string   `json:"role"`
+	Model     string   `json:"model"`
+	Fallbacks []string `json:"fallbacks,omitempty"`
 }
 
 type RoutingPolicy struct {

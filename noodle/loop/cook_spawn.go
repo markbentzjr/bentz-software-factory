@@ -43,13 +43,25 @@ func (l *Loop) atMaxConcurrency() bool {
 func (l *Loop) spawnCook(ctx context.Context, cand dispatchCandidate, order Order, opts spawnOptions) error {
 	stage := cand.Stage
 	if cand.PersistRouting {
-		if err := l.ensureOrderStageRouting(cand.OrderID, cand.StageIndex, stage.Provider, stage.Model); err != nil {
+		if err := l.ensureOrderStageModelAssignment(
+			cand.OrderID,
+			cand.StageIndex,
+			stage.Provider,
+			stage.Model,
+			cand.ModelInherited,
+			cand.ModelRole,
+		); err != nil {
 			return fmt.Errorf("persist stage model assignment: %w", err)
 		}
 	}
 	if cand.PersistRouting && cand.StageIndex >= 0 && cand.StageIndex < len(order.Stages) {
 		order.Stages[cand.StageIndex].Provider = nonEmpty(order.Stages[cand.StageIndex].Provider, stage.Provider)
-		order.Stages[cand.StageIndex].Model = nonEmpty(order.Stages[cand.StageIndex].Model, stage.Model)
+		if cand.ModelInherited {
+			order.Stages[cand.StageIndex].Model = stage.Model
+		} else {
+			order.Stages[cand.StageIndex].Model = nonEmpty(order.Stages[cand.StageIndex].Model, stage.Model)
+		}
+		order.Stages[cand.StageIndex].Extra = cloneStageExtra(stage.Extra)
 	}
 	if isScheduleStage(stage) {
 		return l.spawnSchedule(ctx, order, opts.attempt, opts.resume)

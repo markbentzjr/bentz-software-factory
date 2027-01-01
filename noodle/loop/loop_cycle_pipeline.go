@@ -7,8 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poteto/noodle/config"
-	"github.com/poteto/noodle/internal/dispatch"
 	"github.com/poteto/noodle/mise"
 )
 
@@ -389,79 +387,6 @@ func (l *Loop) emitSyncDegradedThrottled(reason string) {
 		Reason:  reason,
 		Failure: &failureMetadata,
 	})
-}
-
-func (l *Loop) planCycleSpawns(orders OrdersFile, brief mise.Brief, capacity int) ([]dispatchCandidate, error) {
-	if !l.canonicalLoaded {
-		if err := l.loadOrBootstrapCanonical(); err != nil {
-			return nil, err
-		}
-	}
-	if l.mergeQueue != nil {
-		if l.mergeQueue.Pending()+l.mergeQueue.InFlight() > mergeBackpressureLimit {
-			return nil, nil
-		}
-	}
-
-	blockedOrders := make(map[string]string, len(l.cooks.pendingReview)+len(brief.Tickets))
-	for targetID := range activeTicketTargetSet(brief) {
-		blockedOrders[targetID] = "ticketed"
-	}
-	for targetID := range l.cooks.pendingReview {
-		blockedOrders[targetID] = "pending_review"
-	}
-
-	busyCount := len(l.canonical.OrderBusyIndex())
-	planningCapacity := capacity + busyCount + len(l.canonical.Orders) + 1
-	plan := dispatch.PlanDispatches(l.canonical, planningCapacity, blockedOrders)
-	if len(plan.Candidates) == 0 {
-		return nil, nil
-	}
-
-	orderMap := make(map[string]Order, len(orders.Orders))
-	for _, order := range orders.Orders {
-		orderMap[order.ID] = order
-	}
-
-	candidates := make([]dispatchCandidate, 0, len(plan.Candidates))
-	for _, candidate := range plan.Candidates {
-		order, ok := orderMap[candidate.OrderID]
-		if !ok {
-			return nil, fmt.Errorf("canonical dispatch candidate %q missing from orders state", candidate.OrderID)
-		}
-		if candidate.StageIndex < 0 || candidate.StageIndex >= len(order.Stages) {
-			return nil, fmt.Errorf("canonical dispatch candidate %q stage %d missing from orders state", candidate.OrderID, candidate.StageIndex)
-		}
-		stage := order.Stages[candidate.StageIndex]
-		modelInherited := strings.TrimSpace(stage.Model) == ""
-		stage.Provider = nonEmpty(stage.Provider, l.config.Routing.Defaults.Provider)
-		stage.Model = nonEmpty(stage.Model, l.config.Routing.Defaults.Model)
-		candidates = append(candidates, dispatchCandidate{
-			OrderID:        candidate.OrderID,
-			StageIndex:     candidate.StageIndex,
-			Stage:          stage,
-			ModelInherited: modelInherited,
-			PersistRouting: true,
-		})
-	}
-	available := capacity - busyCount
-	if available < 0 {
-		available = 0
-	}
-	activePools := make(map[string]int)
-	for _, pool := range l.modelPoolStatuses() {
-		activePools[pool.Key] = pool.Active
-	}
-	candidates = filterModelPoolCandidates(
-		candidates,
-		available,
-		activePools,
-		l.modelPoolCooldowns(),
-		config.DevinModelPools(),
-		append([]string{l.config.Routing.Defaults.Model}, l.config.Routing.Defaults.FallbackModels...),
-		timeNowUTC(l.deps.Now),
-	)
-	return candidates, nil
 }
 
 func (l *Loop) spawnPlannedCandidates(ctx context.Context, candidates []dispatchCandidate, orders OrdersFile) error {

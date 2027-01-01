@@ -21,6 +21,7 @@ const (
 	modelLimitStateVersion     = 1
 	modelRateLimitSafetyMargin = 5 * time.Second
 	modelRateLimitFallbackWait = 15 * time.Minute
+	modelRoleExtraKey          = "model_role"
 )
 
 var (
@@ -156,15 +157,29 @@ func firstAvailableModel(priority []string, cooldowns map[string]time.Time, now 
 }
 
 func (l *Loop) rateLimitRecoveryModel(current string, now time.Time) string {
+	return l.rateLimitRecoveryModelForRole(config.ModelRoleScheduler, current, now)
+}
+
+func (l *Loop) rateLimitRecoveryModelForRole(role, current string, now time.Time) string {
 	if !l.hasRecordedModelPoolLimit(current) {
-		return nextFallbackModel(
-			current,
-			l.config.Routing.Defaults.Model,
-			l.config.Routing.Defaults.FallbackModels,
-		)
+		assignment := l.modelAssignmentForRole(role)
+		return nextFallbackModel(current, assignment.Model, assignment.FallbackModels)
 	}
-	priority := append([]string{l.config.Routing.Defaults.Model}, l.config.Routing.Defaults.FallbackModels...)
+	assignment := l.modelAssignmentForRole(role)
+	priority := append([]string{assignment.Model}, assignment.FallbackModels...)
 	return firstAvailableModel(priority, l.modelPoolCooldowns(), now)
+}
+
+func (l *Loop) modelAssignmentForRole(role string) config.ModelAssignment {
+	if assignment, ok := l.config.Routing.Assignments.ForRole(role); ok {
+		return assignment
+	}
+	policy := l.config.Routing.Defaults
+	return config.ModelAssignment{
+		Role:           role,
+		Model:          policy.Model,
+		FallbackModels: append([]string(nil), policy.FallbackModels...),
+	}
 }
 
 func (l *Loop) hasRecordedModelPoolLimit(model string) bool {
@@ -221,7 +236,11 @@ func filterModelPoolCandidates(
 			continue
 		}
 		if candidate.ModelInherited {
-			model := firstAvailableModelWithCapacity(priority, used, cooldowns, limits, now)
+			candidatePriority := candidate.ModelPriority
+			if len(candidatePriority) == 0 {
+				candidatePriority = priority
+			}
+			model := firstAvailableModelWithCapacity(candidatePriority, used, cooldowns, limits, now)
 			if model == "" {
 				continue
 			}

@@ -31,6 +31,7 @@ const (
 
 func New(projectDir, noodleBin string, cfg config.Config, deps Dependencies) *Loop {
 	projectDir = strings.TrimSpace(projectDir)
+	cfg.Routing.Assignments = config.EnsureModelAssignments(cfg.Routing.Assignments, cfg.Routing.Defaults)
 	runtimeDir := filepath.Join(projectDir, ".noodle")
 	if deps.Logger == nil {
 		deps.Logger = slog.New(slog.NewTextHandler(os.Stderr, nil))

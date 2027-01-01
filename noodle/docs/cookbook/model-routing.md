@@ -4,21 +4,22 @@ Not every task needs the same model. Formatting a file is a waste of Opus. Desig
 
 ## Defaults
 
-Set your default model and ordered rate-limit fallbacks in `.noodle.toml`:
+Set the provider-wide default in `.noodle.toml`:
 
 ```toml
 [routing.defaults]
 provider = "devin"
 model = "swe-2-1-medium"
-fallbacks = ["swe-2-medium", "gpt-6-luna-medium"]
 ```
 
-Every stage inherits the default unless the stage explicitly sets `provider` and `model` in `orders.json`.
-For Devin, Noodle treats both SWE models as one capacity pool and GPT-6 Luna as another. Each pool is capped at two concurrent sessions. On a rate-limit failure, the scheduler uses the first configured model whose pool is available. If every configured pool is cooling down, Noodle waits for the earliest provider reset, then returns to the configured priority.
+For Devin, choose the primary model separately for the Scheduler and AI 1-4 on the Models page. Each role gets its own fallback order, derived from the available Devin models, and Noodle saves the assignments in `.noodle/model-assignments.json`.
+
+New Devin stages without an explicit model bind to a free AI slot. Noodle persists the selected role and model at dispatch; active work remains pinned when settings change. Explicit stage models remain pinned. The Scheduler uses its own route.
+
+Both SWE models share one capacity pool and GPT-6 Luna uses another. Each pool is capped at two concurrent sessions. A role can fall back to another available pool when its primary is rate-limited; when all models in that role's route are cooling down, the role waits for the earliest provider reset. Other roles continue when capacity is available.
 
 Pool limits apply to sessions launched by this Noodle project. They cannot account for sessions using the same Devin account elsewhere. Set `[concurrency].max_concurrency = 4` to use both two-session pools at once.
 If Devin's error omits a reset time, Noodle uses a 15-minute estimated cooldown and labels it as an estimate in the dashboard.
-Stages without an explicit model use the first priority model with capacity at dispatch. Once assigned, the model is persisted on the stage and remains pinned.
 
 ## Stage-level override
 
@@ -56,4 +57,4 @@ The scheduler can set `provider` and `model` directly per stage:
 }
 ```
 
-This gives the scheduler full control, and allows you to define your own criteria for routing tasks to the right model.
+This is an explicit pin and bypasses automatic AI-slot assignment for that stage.

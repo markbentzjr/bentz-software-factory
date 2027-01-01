@@ -56,7 +56,6 @@ type Server struct {
 	repositoryMu       sync.Mutex
 	configMu           sync.RWMutex
 	config             config.Config
-	baseModel          string
 	provider           LoopStateProvider
 	repositoryVerifier githubrepo.AccessVerifier
 	warnings           []string
@@ -82,6 +81,7 @@ func New(opts Options) *Server {
 	if opts.Config != nil {
 		cfg = *opts.Config
 	}
+	cfg.Routing.Assignments = config.EnsureModelAssignments(cfg.Routing.Assignments, cfg.Routing.Defaults)
 
 	broker := opts.Broker
 	if broker == nil {
@@ -97,7 +97,6 @@ func New(opts Options) *Server {
 		now:                now,
 		ws:                 newWSHub(broker),
 		config:             cfg,
-		baseModel:          cfg.Routing.Defaults.Model,
 		provider:           opts.LoopStateProvider,
 		repositoryVerifier: repositoryVerifier,
 		warnings:           opts.Warnings,
@@ -110,7 +109,7 @@ func New(opts Options) *Server {
 	mux.HandleFunc("GET /api/sessions/{id}/events", s.handleSessionEvents)
 	mux.HandleFunc("POST /api/control", s.handleControl)
 	mux.HandleFunc("GET /api/config", s.handleConfig)
-	mux.HandleFunc("POST /api/config/model", s.handleSetDefaultModel)
+	mux.HandleFunc("PUT /api/config/models/{role}", s.handleSetModelAssignment)
 	mux.HandleFunc("GET /api/repositories", s.handleGetRepositories)
 	mux.HandleFunc("PUT /api/repositories", s.handleUpdateRepository)
 	mux.HandleFunc("POST /api/repositories/rescan", s.handleRescanRepositoryIssues)
@@ -291,7 +290,6 @@ func (s *Server) processControl(req controlRequest) (loop.ControlAck, error) {
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	s.configMu.RLock()
 	cfg := s.config
-	temporaryOverride := cfg.Routing.Defaults.Model != s.baseModel
 	s.configMu.RUnlock()
 
 	resolver := skill.Resolver{SearchPaths: cfg.Skills.Paths}
@@ -309,7 +307,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if s.provider != nil {
 		modelPools = append(modelPools, s.provider.State().ActiveSummary.ModelPools...)
 	}
-	writeJSON(w, http.StatusOK, configResponse(cfg, names, temporaryOverride, modelPools))
+	writeJSON(w, http.StatusOK, configResponse(cfg, names, modelPools))
 }
 
 func (s *Server) handleReviewDiff(w http.ResponseWriter, r *http.Request) {
