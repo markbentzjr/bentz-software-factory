@@ -87,13 +87,20 @@ def read_pid_file(path: Path) -> int | None:
 
 
 def read_managed_pid() -> int | None:
-    launcher_pid = read_pid_file(LAUNCHER_PID_PATH)
-    if launcher_pid is not None:
-        return launcher_pid
-    return read_pid_file(LOCK_PATH)
+    candidates = dict.fromkeys(
+        pid for pid in (read_pid_file(LOCK_PATH), read_pid_file(LAUNCHER_PID_PATH)) if pid is not None
+    )
+    for pid in candidates:
+        if process_running(pid):
+            return pid
+
+    listener_pid = listening_process_pid()
+    if listener_pid is not None and process_running(listener_pid):
+        return listener_pid
+    return None
 
 
-def process_running(pid: int | None) -> bool:
+def process_image_running(pid: int | None) -> bool:
     if pid is None:
         return False
     try:
@@ -122,13 +129,70 @@ def process_running(pid: int | None) -> bool:
     return row[0].lower() in {"noodle", "noodle.exe"} and row_pid == pid
 
 
+def powershell_output(script: str) -> str | None:
+    executable = shutil.which("powershell.exe") or shutil.which("powershell") or "powershell.exe"
+    try:
+        result = subprocess.run(
+            [executable, "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()
+
+
+def process_command_line(pid: int) -> str | None:
+    script = (
+        f"$process = Get-CimInstance Win32_Process -Filter 'ProcessId = {pid}'; "
+        "if ($process) { [Console]::Write($process.CommandLine) }"
+    )
+    return powershell_output(script)
+
+
+def is_managed_noodle_command(command_line: str) -> bool:
+    normalized_command = command_line.replace("/", "\\").casefold()
+    normalized_root = str(ROOT).replace("/", "\\").rstrip("\\").casefold()
+    has_start_command = re.search(r"(?:^|\s)start(?:\s|$)", normalized_command) is not None
+    return has_start_command and normalized_root in normalized_command
+
+
+def process_running(pid: int | None) -> bool:
+    if not process_image_running(pid) or pid is None:
+        return False
+    command_line = process_command_line(pid)
+    return command_line is not None and is_managed_noodle_command(command_line)
+
+
+def listening_process_pid() -> int | None:
+    script = (
+        f"Get-NetTCPConnection -State Listen -LocalPort {configured_port()} "
+        "-ErrorAction SilentlyContinue | "
+        "Select-Object -ExpandProperty OwningProcess -Unique"
+    )
+    output = powershell_output(script)
+    if not output:
+        return None
+    for line in output.splitlines():
+        try:
+            return int(line.strip())
+        except ValueError:
+            continue
+    return None
+
+
 def wait_until_stopped(pid: int, timeout_seconds: float) -> bool:
     deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
-        if not process_running(pid):
+        if not process_image_running(pid):
             return True
         time.sleep(0.25)
-    return not process_running(pid)
+    return not process_image_running(pid)
 
 
 def send_ctrl_break(pid: int) -> None:
@@ -192,13 +256,14 @@ def start() -> int:
         print(f"Noodle did not start: {exc}")
         return 1
 
-    LAUNCHER_PID_PATH.write_text(str(process.pid) + "\n", encoding="utf-8")
-
     time.sleep(1)
     if process.poll() is not None:
+        LAUNCHER_PID_PATH.unlink(missing_ok=True)
         print(f"Noodle exited during startup with code {process.returncode}.")
         return 1
 
+    lock_pid = read_pid_file(LOCK_PATH)
+    LAUNCHER_PID_PATH.write_text(str(lock_pid or process.pid) + "\n", encoding="utf-8")
     print(f"Noodle started (PID {process.pid}) in the background.")
     print(f"Log: {LAUNCHER_LOG_PATH}")
     print(f"Web UI: http://localhost:{configured_port()}")
@@ -209,6 +274,7 @@ def start() -> int:
 def stop() -> int:
     pid = read_managed_pid()
     if not process_running(pid):
+        LAUNCHER_PID_PATH.unlink(missing_ok=True)
         print("Noodle is not running.")
         return 0
 
