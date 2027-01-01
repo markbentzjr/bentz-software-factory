@@ -21,7 +21,7 @@ import (
 
 const (
 	subagentGateHookMarker   = "subagent-gate"
-	subagentGateMatcher      = `(?i)subagent`
+	subagentGateMatcher      = `^run_subagent$`
 	subagentCountFilename    = "subagent-count.json"
 	subagentCountLockSuffix  = ".lock"
 	subagentGateLockWait     = 50 * time.Millisecond

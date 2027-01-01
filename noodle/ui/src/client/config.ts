@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { fetchConfig, setModelAssignment } from "./api";
-import type { ConfigDefaults, ModelAssignmentStatus, ModelRole } from "./types";
+import { addModelAgent, fetchConfig, removeModelAgent, updateModelAssignment } from "./api";
+import type { ConfigDefaults, ModelAssignmentStatus, ModelAssignmentUpdate, ModelRole } from "./types";
 
 const CONFIG_KEY = ["config"] as const;
 
@@ -13,19 +13,46 @@ export function useConfig() {
   });
 }
 
-export function useSetModelAssignment() {
+function applyAssignments(assignments: ModelAssignmentStatus[]) {
+  return (current: ConfigDefaults | undefined) =>
+    current
+      ? {
+          ...current,
+          model_assignments: assignments,
+        }
+      : undefined;
+}
+
+export function useUpdateModelAssignment() {
   const queryClient = useQueryClient();
-  return useMutation<ModelAssignmentStatus[], Error, { role: ModelRole; model: string }>({
-    mutationFn: ({ role, model }) => setModelAssignment(role, model),
+  return useMutation<
+    ModelAssignmentStatus[],
+    Error,
+    { role: ModelRole; update: ModelAssignmentUpdate }
+  >({
+    mutationFn: ({ role, update }) => updateModelAssignment(role, update),
     onSuccess: (assignments) => {
-      queryClient.setQueryData<ConfigDefaults>(CONFIG_KEY, (current) =>
-        current
-          ? {
-              ...current,
-              model_assignments: assignments,
-            }
-          : undefined,
-      );
+      queryClient.setQueryData<ConfigDefaults>(CONFIG_KEY, applyAssignments(assignments));
+    },
+  });
+}
+
+export function useAddModelAgent() {
+  const queryClient = useQueryClient();
+  return useMutation<ModelAssignmentStatus[], Error, void>({
+    mutationFn: () => addModelAgent(),
+    onSuccess: (assignments) => {
+      queryClient.setQueryData<ConfigDefaults>(CONFIG_KEY, applyAssignments(assignments));
+    },
+  });
+}
+
+export function useRemoveModelAgent() {
+  const queryClient = useQueryClient();
+  return useMutation<ModelAssignmentStatus[], Error, { role: ModelRole }>({
+    mutationFn: ({ role }) => removeModelAgent(role),
+    onSuccess: (assignments) => {
+      queryClient.setQueryData<ConfigDefaults>(CONFIG_KEY, applyAssignments(assignments));
     },
   });
 }

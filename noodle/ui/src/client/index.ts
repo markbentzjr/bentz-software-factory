@@ -14,7 +14,9 @@ export type {
   ConfigDefaults,
   ModelOption,
   ModelRole,
+  AgentRole,
   ModelAssignmentStatus,
+  ModelAssignmentUpdate,
   GitHubPermission,
   GitHubRepository,
   RepositorySettings,
@@ -33,7 +35,9 @@ export {
   fetchSessionEvents,
   sendControl,
   fetchConfig,
-  setModelAssignment,
+  updateModelAssignment,
+  addModelAgent,
+  removeModelAgent,
   fetchRepositories,
   setRepositorySelection,
   rescanRepositoryIssues,
@@ -55,7 +59,12 @@ export {
   useSendControl,
   useWSStatus,
 } from "./hooks";
-export { useConfig, useSetModelAssignment } from "./config";
+export {
+  useConfig,
+  useUpdateModelAssignment,
+  useAddModelAgent,
+  useRemoveModelAgent,
+} from "./config";
 export {
   useRepositories,
   useSetRepositorySelection,
