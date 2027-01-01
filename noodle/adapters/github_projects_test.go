@@ -1499,7 +1499,7 @@ func TestDuplicateProjectRowPrecedenceIsIndependentOfResponseOrder(t *testing.T)
 }
 
 func TestMalformedCachedBacklogInvalidatesFallback(t *testing.T) {
-	validIssueLine := `{"id":"cached-valid","repository":"markbentzjr/project-dashboard","issue_number":2,"content_type":"Issue"}`
+	validIssueLine := `{"id":"gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2","project_item_id":"PVTI_cached","repository":"markbentzjr/project-dashboard","repository_url":"https://github.com/markbentzjr/project-dashboard","issue_number":2,"issue_url":"https://github.com/markbentzjr/project-dashboard/issues/2","url":"https://github.com/markbentzjr/project-dashboard/issues/2","content_type":"Issue"}`
 	tests := []struct {
 		name   string
 		output string
@@ -1538,6 +1538,168 @@ func TestMalformedCachedBacklogInvalidatesFallback(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestMalformedCachedBacklogCanonicalConsistencyInvalidatesFallback(t *testing.T) {
+	tests := []struct {
+		name   string
+		output string
+	}{
+		{
+			name:   "wrong cached issue URL",
+			output: `{"id":"gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2","project_item_id":"PVTI_cached","repository":"markbentzjr/project-dashboard","repository_url":"https://github.com/markbentzjr/project-dashboard","issue_number":2,"issue_url":"https://github.com/other/repo/issues/99","url":"https://github.com/other/repo/issues/99","content_type":"Issue"}` + "\n",
+		},
+		{
+			name:   "mismatched cached issue URL fields",
+			output: `{"id":"gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2","project_item_id":"PVTI_cached","repository":"markbentzjr/project-dashboard","repository_url":"https://github.com/markbentzjr/project-dashboard","issue_number":2,"issue_url":"https://github.com/markbentzjr/project-dashboard/issues/2","url":"https://github.com/other/repo/issues/2","content_type":"Issue"}` + "\n",
+		},
+		{
+			name:   "noncanonical cached issue ID",
+			output: `{"id":"gh-legacy-or-corrupt-id","project_item_id":"PVTI_cached","repository":"markbentzjr/project-dashboard","repository_url":"https://github.com/markbentzjr/project-dashboard","issue_number":2,"issue_url":"https://github.com/markbentzjr/project-dashboard/issues/2","url":"https://github.com/markbentzjr/project-dashboard/issues/2","content_type":"Issue"}` + "\n",
+		},
+		{
+			name:   "pull request type carrying an issue URL",
+			output: `{"id":"gh-project-item-UFZUSV9BQkMtZGVm","project_item_id":"PVTI_ABC-def","repository":"markbentzjr/project-dashboard","repository_url":"https://github.com/markbentzjr/project-dashboard","issue_number":2,"issue_url":"https://github.com/markbentzjr/project-dashboard/issues/2","url":"https://github.com/markbentzjr/project-dashboard/issues/2","content_type":"PullRequest"}` + "\n",
+		},
+		{
+			name:   "draft type carrying an issue URL",
+			output: `{"id":"gh-project-item-UFZUSV9BQkMtZGVm","project_item_id":"PVTI_ABC-def","title":"Draft","issue_url":"https://github.com/markbentzjr/project-dashboard/issues/2","url":"https://github.com/markbentzjr/project-dashboard/issues/2","content_type":"DraftIssue"}` + "\n",
+		},
+		{
+			name:   "pull request row in cached projection",
+			output: `{"id":"gh-project-item-UFZUSV9BQkMtZGVm","project_item_id":"PVTI_ABC-def","repository":"markbentzjr/project-dashboard","repository_url":"https://github.com/markbentzjr/project-dashboard","issue_number":2,"issue_url":"https://github.com/markbentzjr/project-dashboard/pull/2","url":"https://github.com/markbentzjr/project-dashboard/pull/2","content_type":"PullRequest"}` + "\n",
+		},
+		{
+			name:   "malformed non-issue repository metadata",
+			output: `{"id":"gh-project-item-UFZUSV9BQkMtZGVm","project_item_id":"PVTI_ABC-def","repository":"not a repository","content_type":"DraftIssue"}` + "\n",
+		},
+		{
+			name:   "lossy legacy non-issue ID",
+			output: `{"id":"gh-item-pvti-abc-def","project_item_id":"PVTI_ABC-def","title":"Draft","content_type":"DraftIssue"}` + "\n",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cache := githubProjectSyncCache{
+				Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+				TTL:  5 * time.Minute,
+			}
+			cache.Fingerprint = githubRepositorySyncFingerprint(
+				githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+				githubrepo.EmptySettings(),
+				githubrepo.IssueState{},
+			)
+			writeGitHubProjectSyncCache(cache, tc.output)
+			cli := &fakeGitHubCLI{failOn: "project item-list"}
+			var out bytes.Buffer
+			err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, cache)
+			if err == nil {
+				t.Fatal("internally inconsistent cached backlog produced successful fallback")
+			}
+			if out.Len() != 0 {
+				t.Fatalf("internally inconsistent cached backlog emitted fallback output: %q", out.String())
+			}
+			for _, call := range cli.calls {
+				if len(call) >= 2 && call[0] == "api" && call[1] == "graphql" {
+					t.Fatalf("invalid cache reached upstream state lookup: %#v", call)
+				}
+			}
+		})
+	}
+}
+
+func TestCachedIssueRowMissingURLIsCanonicallyRepaired(t *testing.T) {
+	cachedOutput := `{"id":"gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2","project_item_id":"PVTI_cached","title":"Cached issue","status":"open","factory_stage":"Ready","repository":"markbentzjr/project-dashboard","issue_number":2,"content_type":"Issue"}` + "\n"
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  5 * time.Minute,
+	}
+	cache.Fingerprint = githubRepositorySyncFingerprint(
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	)
+	writeGitHubProjectSyncCache(cache, cachedOutput)
+	cli := &fakeGitHubCLI{failOn: "project item-list"}
+	var out bytes.Buffer
+	if err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, cache); err != nil {
+		t.Fatalf("sync from cache with a missing canonical issue URL: %v", err)
+	}
+	items := decodeBacklogOutput(t, out.String())
+	if len(items) != 1 {
+		t.Fatalf("fallback items = %d, want 1: %#v", len(items), items)
+	}
+	assertJSONValue(t, items[0], "issue_url", "https://github.com/markbentzjr/project-dashboard/issues/2")
+	assertJSONValue(t, items[0], "url", "https://github.com/markbentzjr/project-dashboard/issues/2")
+	assertJSONValue(t, items[0], "repository_url", "https://github.com/markbentzjr/project-dashboard")
+}
+
+func TestNonIssueProjectBacklogIDsAreLosslessAndCollisionResistant(t *testing.T) {
+	fixture := `{"items":[
+		{"id":"PVTI_ABC-def","title":"first draft","content":{"title":"first draft","type":"DraftIssue"}},
+		{"id":"PVTI_abc_def","title":"second draft","content":{"title":"second draft","type":"DraftIssue"}}
+	]}`
+	cli := &fakeGitHubCLI{itemList: fixture}
+	var out bytes.Buffer
+	if err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "owner", Number: "2"}, githubProjectSyncCache{}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	items := decodeBacklogOutput(t, out.String())
+	if len(items) != 2 {
+		t.Fatalf("backlog items = %d, want 2: %#v", len(items), items)
+	}
+	ids := map[string]string{}
+	for _, item := range items {
+		id, ok := item["id"].(string)
+		if !ok || id == "" {
+			t.Fatalf("draft item has no string ID: %#v", item)
+		}
+		projectItemID, _ := item["project_item_id"].(string)
+		ids[id] = projectItemID
+	}
+	want := map[string]string{
+		"gh-project-item-UFZUSV9BQkMtZGVm": "PVTI_ABC-def",
+		"gh-project-item-UFZUSV9hYmNfZGVm": "PVTI_abc_def",
+	}
+	for wantID, wantProjectItemID := range want {
+		if ids[wantID] != wantProjectItemID {
+			t.Fatalf("missing lossless ID %q for %q in %#v", wantID, wantProjectItemID, ids)
+		}
+	}
+}
+
+func TestPullRequestProjectRowsAreIgnoredWithDocumentedWarning(t *testing.T) {
+	fixture := `{"items":[
+		{"id":"PVTI_pr","title":"pull request row","repository":"markbentzjr/project-dashboard","content":{"number":2,"repository":"markbentzjr/project-dashboard","title":"pull request row","type":"PullRequest","url":"https://github.com/markbentzjr/project-dashboard/pull/2"}},
+		{"id":"PVTI_draft","title":"draft row","content":{"title":"draft row","type":"DraftIssue"}}
+	]}`
+	var response githubProjectItemsResponse
+	if err := json.Unmarshal([]byte(fixture), &response); err != nil {
+		t.Fatalf("parse fixture: %v", err)
+	}
+	items, warnings, err := githubRepositoryBacklogItems(
+		context.Background(),
+		&fakeGitHubCLI{},
+		response.Items,
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	)
+	if err != nil {
+		t.Fatalf("build backlog items: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("backlog items = %d, want only the draft row: %#v", len(items), items)
+	}
+	assertJSONValue(t, items[0], "title", "draft row")
+	foundWarning := false
+	for _, warning := range warnings {
+		if strings.Contains(warning.Error(), "PullRequest project rows are out of scope") {
+			foundWarning = true
+		}
+	}
+	if !foundWarning {
+		t.Fatalf("PullRequest row was ignored without the documented warning: %#v", warnings)
 	}
 }
 
@@ -1717,7 +1879,7 @@ func TestGitHubProjectBacklogID(t *testing.T) {
 	if got := githubProjectBacklogID(item); got != "gh-project-issue-bWFya2JlbnR6anIva3lyb24-21" {
 		t.Fatalf("issue id = %q", got)
 	}
-	if got := githubProjectBacklogID(githubProjectItem{ID: "PVTI_ABC_DEF"}); got != "gh-item-pvti-abc-def" {
+	if got := githubProjectBacklogID(githubProjectItem{ID: "PVTI_ABC_DEF"}); got != "gh-project-item-UFZUSV9BQkNfREVG" {
 		t.Fatalf("draft id = %q", got)
 	}
 }
