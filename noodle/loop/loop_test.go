@@ -45,6 +45,7 @@ type fakeWorktree struct {
 	created            []string
 	merged             []string
 	remoteMerged       []string
+	remoteMergeHeads   []string
 	cleaned            []string
 	mergeErr           error
 	remoteMergeErr     error
@@ -66,8 +67,13 @@ func (f *fakeWorktree) Merge(name string, _ ...worktree.MergeOpts) error {
 	f.merged = append(f.merged, name)
 	return f.mergeErr
 }
-func (f *fakeWorktree) MergeRemoteBranch(branch string) error {
+func (f *fakeWorktree) MergeRemoteBranch(branch string, opts ...worktree.MergeRemoteOpts) error {
 	f.remoteMerged = append(f.remoteMerged, branch)
+	if len(opts) > 0 {
+		f.remoteMergeHeads = append(f.remoteMergeHeads, opts[0].ExpectedHead)
+	} else {
+		f.remoteMergeHeads = append(f.remoteMergeHeads, "")
+	}
 	return f.remoteMergeErr
 }
 func (f *fakeWorktree) Cleanup(name string, _ ...worktree.CleanupOpts) error {

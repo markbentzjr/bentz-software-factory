@@ -22,6 +22,8 @@ import (
 
 func TestMergeCookWorktreeUsesRemoteBranchSyncResult(t *testing.T) {
 	projectDir := t.TempDir()
+	initGitRepoForTest(t, projectDir)
+	runGitInRepo(t, projectDir, "update-ref", "refs/remotes/origin/noodle/session-a", "HEAD")
 	runtimeDir := filepath.Join(projectDir, ".noodle")
 	sessionID := "session-a"
 	sessionPath := filepath.Join(runtimeDir, "sessions", sessionID)
@@ -58,8 +60,109 @@ func TestMergeCookWorktreeUsesRemoteBranchSyncResult(t *testing.T) {
 	if len(wt.remoteMerged) != 1 || wt.remoteMerged[0] != "noodle/session-a" {
 		t.Fatalf("unexpected remote merges: %#v", wt.remoteMerged)
 	}
+	if len(wt.remoteMergeHeads) != 1 || wt.remoteMergeHeads[0] == "" {
+		t.Fatalf("remote merge did not pin an exact head: %#v", wt.remoteMergeHeads)
+	}
 	if len(wt.merged) != 0 {
 		t.Fatalf("expected no local merge, got %#v", wt.merged)
+	}
+}
+
+func TestMergeCookWorktreeRemoteRequiresExactHead(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	sessionID := "session-unpinned"
+	sessionPath := filepath.Join(runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionPath, 0o755); err != nil {
+		t.Fatalf("mkdir session path: %v", err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(sessionPath, "spawn.json"),
+		[]byte(`{"sync":{"type":"branch","branch":"noodle/session-unpinned"}}`),
+		0o644,
+	); err != nil {
+		t.Fatalf("write spawn metadata: %v", err)
+	}
+
+	wt := &fakeWorktree{}
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes: map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree: wt,
+		Adapter:  &fakeAdapterRunner{},
+		Mise:     &fakeMise{},
+		Monitor:  fakeMonitor{},
+		Registry: testLoopRegistry(),
+		Now:      time.Now,
+	})
+	cook := &cookHandle{
+		cookIdentity: cookIdentity{orderID: "42", stage: Stage{TaskKey: "execute", Skill: "execute", Provider: "claude", Model: "claude-sonnet-4-6"}},
+		session:      &mockSession{id: sessionID, status: "completed", done: make(chan struct{})},
+		worktreeName: "42",
+	}
+	if err := l.mergeCookWorktree(context.Background(), cook); err == nil {
+		t.Fatal("remote merge without an exact head was not rejected")
+	}
+	if len(wt.remoteMerged) != 0 {
+		t.Fatalf("unpinned remote merge was attempted: %#v", wt.remoteMerged)
+	}
+}
+
+func TestRequeuedRemoteMergeRetainsRemoteIdentity(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatalf("mkdir runtime: %v", err)
+	}
+	ordersPath := filepath.Join(runtimeDir, "orders.json")
+	orders := OrdersFile{Orders: []Order{testOrder("order-remote", "execute", "execute", "claude", "claude-opus-4-6")}}
+	if err := writeOrdersAtomic(ordersPath, orders); err != nil {
+		t.Fatalf("write orders: %v", err)
+	}
+
+	wt := &fakeWorktree{}
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes:   map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree:   wt,
+		Adapter:    &fakeAdapterRunner{},
+		Mise:       &fakeMise{},
+		Monitor:    fakeMonitor{},
+		Registry:   testLoopRegistry(),
+		Now:        time.Now,
+		OrdersFile: ordersPath,
+	})
+	l.mergeQueue.Close()
+	l.mergeQueue = nil
+	l.canonicalLoaded = true
+	l.syncCanonicalOrderFromLegacy(orders.Orders[0])
+	stage := l.canonical.Orders["order-remote"].Stages[0]
+	stage.Status = state.StageMerging
+	remoteHead := strings.Repeat("a", 40)
+	stage.Merge = &state.MergeRecoveryNode{
+		WorktreeName: "order-remote-0-execute",
+		Mode:         "remote",
+		Branch:       "noodle/remote-branch",
+		RemoteHead:   remoteHead,
+	}
+	order := l.canonical.Orders["order-remote"]
+	order.Stages[0] = stage
+	l.canonical.Orders["order-remote"] = order
+
+	md := mergeRecoveryStage{
+		orderID:     "order-remote",
+		stage:       stage,
+		checkBranch: "noodle/remote-branch",
+	}
+	if err := l.requeueStaleMerge(md); err != nil {
+		t.Fatalf("requeueStaleMerge: %v", err)
+	}
+	if len(wt.remoteMerged) != 1 || wt.remoteMerged[0] != "noodle/remote-branch" {
+		t.Fatalf("requeued remote merge did not use remote branch: remote=%#v local=%#v", wt.remoteMerged, wt.merged)
+	}
+	if len(wt.merged) != 0 {
+		t.Fatalf("requeued remote merge used local worktree: %#v", wt.merged)
+	}
+	if len(wt.remoteMergeHeads) != 1 || wt.remoteMergeHeads[0] != remoteHead {
+		t.Fatalf("requeued remote merge heads = %#v, want [%s]", wt.remoteMergeHeads, remoteHead)
 	}
 }
 
@@ -103,6 +206,8 @@ func TestCycleMergeConflictMarksFailedAndSkips(t *testing.T) {
 	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
 		t.Fatalf("mkdir runtime: %v", err)
 	}
+	initGitRepoForTest(t, projectDir)
+	runGitInRepo(t, projectDir, "update-ref", "refs/remotes/origin/noodle/session-a", "HEAD")
 	orders := OrdersFile{Orders: []Order{testOrder("42", "execute", "execute", "claude", "claude-sonnet-4-6")}}
 	ordersPath := filepath.Join(runtimeDir, "orders.json")
 	if err := writeOrdersAtomic(ordersPath, orders); err != nil {
@@ -355,6 +460,8 @@ func TestAutoMergeWithRemoteSyncResult(t *testing.T) {
 	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
 		t.Fatalf("mkdir runtime: %v", err)
 	}
+	initGitRepoForTest(t, projectDir)
+	runGitInRepo(t, projectDir, "update-ref", "refs/remotes/origin/noodle/session-a", "HEAD")
 	orders := OrdersFile{Orders: []Order{testOrder("42", "execute", "execute", "claude", "claude-opus-4-6")}}
 	ordersPath := filepath.Join(runtimeDir, "orders.json")
 	if err := writeOrdersAtomic(ordersPath, orders); err != nil {
@@ -484,6 +591,9 @@ func TestStageCompletedPersistsRemoteMergeRecovery(t *testing.T) {
 	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
 		t.Fatalf("mkdir runtime: %v", err)
 	}
+	initGitRepoForTest(t, projectDir)
+	runGitInRepo(t, projectDir, "update-ref", "refs/remotes/origin/noodle/remote-branch", "HEAD")
+	remoteHead := strings.TrimSpace(gitOutputForLoopTest(t, projectDir, "rev-parse", "HEAD"))
 	ordersPath := filepath.Join(runtimeDir, "orders.json")
 	orders := OrdersFile{Orders: []Order{testOrder("order-r", "execute", "execute", "claude", "claude-opus-4-6")}}
 	if err := writeOrdersAtomic(ordersPath, orders); err != nil {
@@ -539,6 +649,9 @@ func TestStageCompletedPersistsRemoteMergeRecovery(t *testing.T) {
 	}
 	if stage.Merge.Branch != "noodle/remote-branch" {
 		t.Fatalf("merge branch = %q, want %q", stage.Merge.Branch, "noodle/remote-branch")
+	}
+	if stage.Merge.RemoteHead != remoteHead {
+		t.Fatalf("merge remote head = %q, want %q", stage.Merge.RemoteHead, remoteHead)
 	}
 }
 

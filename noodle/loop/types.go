@@ -122,6 +122,9 @@ type cookHandle struct {
 	dispatchedRuntime string // actual runtime used (may differ from stage.Runtime after fallback)
 	failureKind       string
 	preservation      *worktreePreservation
+	mergeMode         string
+	mergeBranch       string
+	mergeHead         string
 }
 
 // worktreePreservation is durable recovery state for cook work that must not
@@ -156,7 +159,7 @@ type pendingReviewCook struct {
 type WorktreeManager interface {
 	Create(name string, opts ...worktree.CreateOpts) error
 	Merge(name string, opts ...worktree.MergeOpts) error
-	MergeRemoteBranch(branch string) error
+	MergeRemoteBranch(branch string, opts ...worktree.MergeRemoteOpts) error
 	Cleanup(name string, opts ...worktree.CleanupOpts) error
 	HasUnmergedCommits(name string) (bool, error)
 	Inspect(name string) (worktree.WorktreeState, error)

@@ -456,6 +456,28 @@ func (l *Loop) reconcileOneMergingStage(md mergeRecoveryStage) error {
 	if _, adopted := l.cooks.adoptedTargets[md.orderID]; adopted {
 		return l.handleAlreadyAdoptedStage(md)
 	}
+
+	if strings.EqualFold(strings.TrimSpace(md.stage.Merge.Mode), "remote") {
+		branch := strings.TrimSpace(md.stage.Merge.Branch)
+		if branch == "" {
+			return l.failMissingMetadataStage(md)
+		}
+		head := strings.TrimSpace(md.stage.Merge.RemoteHead)
+		if !isCommitID(head) {
+			l.logger.Warn("remote merging stage missing exact head, failing",
+				"order", md.orderID, "stage", md.stage.StageIndex, "branch", branch)
+			return l.failMergingStage(md.orderID, md.stage.StageIndex,
+				"remote merging stage missing exact remote head after crash")
+		}
+		if isBranchMerged(l.projectDir, head) {
+			return l.handleAlreadyMergedStage(md)
+		}
+		if remoteBranchExists(l.projectDir, branch) {
+			return l.requeueStaleMerge(md)
+		}
+		return l.failMissingBranchStage(md)
+	}
+
 	if isBranchMerged(l.projectDir, md.checkBranch) {
 		return l.handleAlreadyMergedStage(md)
 	}
@@ -536,7 +558,11 @@ func (l *Loop) requeueStaleMerge(md mergeRecoveryStage) error {
 		},
 		worktreeName: md.stage.Merge.WorktreeName,
 		worktreePath: l.worktreePath(md.stage.Merge.WorktreeName),
-		session:      &adoptedSession{id: "crash-recovery", status: "completed"},
+		sessionID:    recoverySessionID(md.stage),
+		session:      &adoptedSession{id: recoverySessionID(md.stage), status: "completed"},
+		mergeMode:    strings.TrimSpace(md.stage.Merge.Mode),
+		mergeBranch:  strings.TrimSpace(md.stage.Merge.Branch),
+		mergeHead:    strings.TrimSpace(md.stage.Merge.RemoteHead),
 	}
 	if l.mergeQueue != nil {
 		l.mergeQueue.Enqueue(MergeRequest{Cook: cook})
@@ -669,13 +695,59 @@ func latestStageMergeWorktree(stage state.StageNode) string {
 	return strings.TrimSpace(stage.Merge.WorktreeName)
 }
 
-// isBranchMerged checks if a branch is an ancestor of HEAD (already merged).
+func recoverySessionID(stage state.StageNode) string {
+	if sessionID := latestSessionID(stage); sessionID != "" {
+		return sessionID
+	}
+	return "crash-recovery"
+}
+
+func isCommitID(value string) bool {
+	value = strings.TrimSpace(value)
+	if len(value) != 40 && len(value) != 64 {
+		return false
+	}
+	for _, r := range value {
+		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// isBranchMerged checks if a branch or commit is an ancestor of HEAD (already
+// merged). Bare branch names also probe origin/<branch> because remote cook
+// branches usually have no local branch ref in the primary checkout.
 func isBranchMerged(projectDir string, branch string) bool {
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
 		return false
 	}
-	cmd := exec.Command("git", "-C", projectDir, "merge-base", "--is-ancestor", branch, "HEAD")
+	if exec.Command("git", "-C", projectDir, "merge-base", "--is-ancestor", branch, "HEAD").Run() == nil {
+		return true
+	}
+	if strings.HasPrefix(branch, "origin/") || strings.HasPrefix(branch, "refs/") || isCommitID(branch) {
+		return false
+	}
+	return exec.Command("git", "-C", projectDir, "merge-base", "--is-ancestor", "origin/"+branch, "HEAD").Run() == nil
+}
+
+// remoteBranchExists checks the remote-tracking ref first, then asks origin
+// for the exact branch. The ls-remote fallback matters when a crash happened
+// before the first fetch of a branch pushed by a remote cook runtime.
+func remoteBranchExists(projectDir string, branch string) bool {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return false
+	}
+	if exec.Command("git", "-C", projectDir, "show-ref", "--verify", "--quiet", "refs/remotes/origin/"+branch).Run() == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", projectDir, "ls-remote", "--exit-code", "origin", "refs/heads/"+branch)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	return cmd.Run() == nil
 }
 

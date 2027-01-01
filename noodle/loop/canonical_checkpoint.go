@@ -375,6 +375,7 @@ func canonicalMergeRecoveryFromLegacyStage(stage Stage, status state.StageLifecy
 	}
 	mergeMode := strings.TrimSpace(legacyExtraString(stage.Extra, "merge_mode"))
 	mergeBranch := strings.TrimSpace(legacyExtraString(stage.Extra, "merge_branch"))
+	mergeHead := strings.TrimSpace(legacyExtraString(stage.Extra, "merge_head"))
 	switch mergeMode {
 	case "":
 		if mergeBranch != "" {
@@ -395,6 +396,7 @@ func canonicalMergeRecoveryFromLegacyStage(stage Stage, status state.StageLifecy
 		WorktreeName: worktreeName,
 		Mode:         mergeMode,
 		Branch:       mergeBranch,
+		RemoteHead:   mergeHead,
 	}
 }
 

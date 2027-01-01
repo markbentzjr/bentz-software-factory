@@ -17,13 +17,18 @@ import (
 
 // mergeCookWorktree merges the cook's worktree to main.
 func (l *Loop) mergeCookWorktree(ctx context.Context, cook *cookHandle) error {
-	syncResult, hasSyncResult, err := l.readSessionSyncResult(cookSessionID(cook))
-	if err != nil {
-		return err
+	if !hasExplicitMergeRecovery(cook) {
+		if _, _, err := l.readSessionSyncResult(cookSessionID(cook)); err != nil {
+			return err
+		}
 	}
-	if hasSyncResult && syncResult.Type == loopruntime.SyncResultTypeBranch && strings.TrimSpace(syncResult.Branch) != "" {
-		if err := l.deps.Worktree.MergeRemoteBranch(syncResult.Branch); err != nil {
-			return fmt.Errorf("merge remote branch %s: %w", syncResult.Branch, err)
+	mergeMode, mergeBranch, mergeHead := l.resolveMergeMode(cook)
+	if mergeMode == "remote" && mergeBranch != "" {
+		if mergeHead == "" {
+			return fmt.Errorf("merge remote branch %s: exact remote head unavailable", mergeBranch)
+		}
+		if err := l.deps.Worktree.MergeRemoteBranch(mergeBranch, worktree.MergeRemoteOpts{ExpectedHead: mergeHead}); err != nil {
+			return fmt.Errorf("merge remote branch %s: %w", mergeBranch, err)
 		}
 	} else {
 		if err := l.deps.Worktree.Merge(cook.worktreeName); err != nil {
@@ -45,15 +50,37 @@ func (l *Loop) mergeCookWorktree(ctx context.Context, cook *cookHandle) error {
 	return nil
 }
 
+func hasExplicitMergeRecovery(cook *cookHandle) bool {
+	if cook == nil {
+		return false
+	}
+	mode := stringx.Normalize(cook.mergeMode)
+	return mode == "local" || (mode == "remote" && strings.TrimSpace(cook.mergeBranch) != "")
+}
+
 // resolveMergeMode determines whether the merge uses a local worktree or a
-// remote branch push. Returns the mode ("local" or "remote") and the branch
-// name (empty for local merges).
-func (l *Loop) resolveMergeMode(cook *cookHandle) (mode string, branch string) {
+// remote branch push. Canonical recovery metadata on the cook wins over
+// respawning session metadata because restart recovery must not depend on a
+// synthetic session identity. It returns the mode, remote branch, and exact
+// remote head when those are known.
+func (l *Loop) resolveMergeMode(cook *cookHandle) (mode string, branch string, head string) {
+	if cook != nil {
+		mode = stringx.Normalize(cook.mergeMode)
+		branch = strings.TrimSpace(cook.mergeBranch)
+		head = strings.TrimSpace(cook.mergeHead)
+		if mode == "remote" && branch != "" {
+			return mode, branch, head
+		}
+		if mode == "local" {
+			return "local", "", ""
+		}
+	}
 	syncResult, hasSyncResult, _ := l.readSessionSyncResult(cookSessionID(cook))
 	if hasSyncResult && syncResult.Type == loopruntime.SyncResultTypeBranch && strings.TrimSpace(syncResult.Branch) != "" {
-		return "remote", strings.TrimSpace(syncResult.Branch)
+		branch = strings.TrimSpace(syncResult.Branch)
+		return "remote", branch, l.remoteBranchHead(branch)
 	}
-	return "local", ""
+	return "local", "", ""
 }
 
 func cookSessionID(cook *cookHandle) string {
@@ -76,10 +103,18 @@ func (l *Loop) mergeLifecyclePayload(cook *cookHandle, mergeable bool) map[strin
 	if !mergeable {
 		return payload
 	}
-	mergeMode, mergeBranch := l.resolveMergeMode(cook)
+	mergeMode, mergeBranch, mergeHead := l.resolveMergeMode(cook)
+	if cook != nil {
+		cook.mergeMode = mergeMode
+		cook.mergeBranch = mergeBranch
+		cook.mergeHead = mergeHead
+	}
 	payload["merge_mode"] = mergeMode
 	if strings.TrimSpace(mergeBranch) != "" {
 		payload["merge_branch"] = mergeBranch
+	}
+	if strings.TrimSpace(mergeHead) != "" {
+		payload["merge_head"] = mergeHead
 	}
 	return payload
 }

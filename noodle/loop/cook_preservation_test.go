@@ -541,6 +541,132 @@ func TestWorktreePreservationMetadataWriteFailureReturnsError(t *testing.T) {
 	}
 }
 
+func TestRemoteMergeFailurePreservesExpectedHead(t *testing.T) {
+	expectedHead := strings.Repeat("a", 40)
+	replacementHead := strings.Repeat("b", 40)
+	l := &Loop{projectDir: t.TempDir()}
+	cook := &cookHandle{
+		cookIdentity: cookIdentity{orderID: "order-1", stageIndex: 0},
+		worktreeName: "order-1-0-execute",
+		mergeMode:    "remote",
+		mergeBranch:  "noodle/remote-cook",
+		mergeHead:    expectedHead,
+	}
+	preservation := l.buildWorktreePreservation(cook, string(worktree.MergeFailureKindCommand), &worktree.MergeFailureError{
+		Kind:   worktree.MergeFailureKindCommand,
+		Mode:   "remote",
+		Branch: "noodle/remote-cook",
+		Head:   replacementHead,
+	})
+	if preservation == nil {
+		t.Fatal("remote merge preservation metadata missing")
+	}
+	if preservation.RemoteHead != expectedHead {
+		t.Fatalf("remote preservation head = %q, want expected cook head %q", preservation.RemoteHead, expectedHead)
+	}
+	if preservation.Head != expectedHead {
+		t.Fatalf("preservation head = %q, want expected cook head %q", preservation.Head, expectedHead)
+	}
+}
+
+func TestControlStopKillMetadataFailureRetainsRecoveryHandle(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(filepath.Join(runtimeDir, "state.snapshot.json"), 0o755); err != nil {
+		t.Fatalf("block canonical snapshot path: %v", err)
+	}
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes: map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree: &fakeWorktree{},
+		Adapter:  &fakeAdapterRunner{},
+		Mise:     &fakeMise{},
+		Monitor:  fakeMonitor{},
+		Registry: testLoopRegistry(),
+		Now:      time.Now,
+	})
+	l.canonicalLoaded = true
+	l.canonical.Orders = map[string]state.OrderNode{
+		"order-1": {
+			OrderID: "order-1",
+			Status:  state.OrderActive,
+			Stages:  []state.StageNode{{StageIndex: 0, TaskKey: "execute", Status: state.StageRunning}},
+		},
+	}
+	session := &mockSession{id: "session-cancel", status: "running", done: make(chan struct{})}
+	cook := &cookHandle{
+		cookIdentity: cookIdentity{
+			orderID:    "order-1",
+			stageIndex: 0,
+			stage:      Stage{TaskKey: "execute", Skill: "execute"},
+		},
+		worktreeName: "order-1-0-execute",
+		worktreePath: filepath.Join(projectDir, ".worktrees", "order-1-0-execute"),
+		session:      session,
+	}
+	l.cooks.activeCooksByOrder["order-1"] = cook
+
+	if err := l.controlStopKill(cook); err == nil {
+		t.Fatal("cancellation metadata write failure was ignored")
+	}
+	if session.status != "running" {
+		t.Fatalf("session was killed before durable cancellation metadata: status %q", session.status)
+	}
+	if _, ok := l.cooks.activeCooksByOrder["order-1"]; !ok {
+		t.Fatal("cancellation metadata failure dropped the only in-memory recovery handle")
+	}
+}
+
+func TestCancelledCompletionMetadataFailureRetainsRecoveryHandle(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(filepath.Join(runtimeDir, "state.snapshot.json"), 0o755); err != nil {
+		t.Fatalf("block canonical snapshot path: %v", err)
+	}
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes: map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree: &fakeWorktree{},
+		Adapter:  &fakeAdapterRunner{},
+		Mise:     &fakeMise{},
+		Monitor:  fakeMonitor{},
+		Registry: testLoopRegistry(),
+		Now:      time.Now,
+	})
+	l.canonicalLoaded = true
+	l.canonical.Orders = map[string]state.OrderNode{
+		"order-1": {
+			OrderID: "order-1",
+			Status:  state.OrderActive,
+			Stages:  []state.StageNode{{StageIndex: 0, TaskKey: "execute", Status: state.StageRunning}},
+		},
+	}
+	session := &mockSession{id: "session-cancelled", status: "cancelled", done: make(chan struct{})}
+	cook := &cookHandle{
+		cookIdentity: cookIdentity{
+			orderID:    "order-1",
+			stageIndex: 0,
+			stage:      Stage{TaskKey: "execute", Skill: "execute"},
+		},
+		worktreeName: "order-1-0-execute",
+		worktreePath: filepath.Join(projectDir, ".worktrees", "order-1-0-execute"),
+		session:      session,
+	}
+	l.cooks.activeCooksByOrder["order-1"] = cook
+
+	err := l.applyStageResult(context.Background(), StageResult{
+		OrderID:     "order-1",
+		StageIndex:  0,
+		Status:      StageResultCancelled,
+		SessionID:   session.ID(),
+		CompletedAt: time.Now(),
+	})
+	if err == nil {
+		t.Fatal("cancellation metadata write failure was ignored")
+	}
+	if _, ok := l.cooks.activeCooksByOrder["order-1"]; !ok {
+		t.Fatal("cancelled completion metadata failure dropped the only in-memory recovery handle")
+	}
+}
+
 func writeFileForLoopTest(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {

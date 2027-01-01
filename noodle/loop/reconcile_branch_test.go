@@ -45,3 +45,44 @@ func TestBranchExistsChecksLocalAndRemoteRefsInOneLookup(t *testing.T) {
 		t.Fatal("blank branch name should not exist")
 	}
 }
+
+func TestRemoteBranchHeadUsesCurrentOriginHead(t *testing.T) {
+	repo := t.TempDir()
+	initGitRepoForTest(t, repo)
+	remoteDir := filepath.Join(t.TempDir(), "remote.git")
+	runGitInRepo(t, repo, "init", "--bare", remoteDir)
+	runGitInRepo(t, repo, "remote", "add", "origin", remoteDir)
+	runGitInRepo(t, repo, "push", "origin", "HEAD:refs/heads/noodle/remote-cook")
+	firstHead := strings.TrimSpace(gitOutputForLoopTest(t, repo, "rev-parse", "HEAD"))
+
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("updated\n"), 0o644); err != nil {
+		t.Fatalf("write README update: %v", err)
+	}
+	runGitInRepo(t, repo, "add", "README.md")
+	runGitInRepo(t, repo, "commit", "-m", "update")
+	runGitInRepo(t, repo, "push", "origin", "HEAD:refs/heads/noodle/remote-cook")
+	currentHead := strings.TrimSpace(gitOutputForLoopTest(t, repo, "rev-parse", "HEAD"))
+	runGitInRepo(t, repo, "update-ref", "refs/remotes/origin/noodle/remote-cook", firstHead)
+
+	l := &Loop{projectDir: repo}
+	if got := l.remoteBranchHead("noodle/remote-cook"); got != currentHead {
+		t.Fatalf("remote branch head = %q, want current origin head %q", got, currentHead)
+	}
+}
+
+func TestIsBranchMergedChecksRemoteTrackingRef(t *testing.T) {
+	repo := t.TempDir()
+	runGitInRepo(t, repo, "init")
+	runGitInRepo(t, repo, "config", "user.email", "test@noodle.dev")
+	runGitInRepo(t, repo, "config", "user.name", "Noodle Test")
+	if err := os.WriteFile(filepath.Join(repo, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatalf("write README: %v", err)
+	}
+	runGitInRepo(t, repo, "add", "README.md")
+	runGitInRepo(t, repo, "commit", "-m", "init")
+	runGitInRepo(t, repo, "update-ref", "refs/remotes/origin/feature/remote", "HEAD")
+
+	if !isBranchMerged(repo, "feature/remote") {
+		t.Fatal("remote-tracking branch already merged into HEAD was not recognized")
+	}
+}

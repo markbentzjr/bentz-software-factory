@@ -12,6 +12,13 @@ type MergeOpts struct {
 	Into string
 }
 
+// MergeRemoteOpts holds optional parameters for MergeRemoteBranch.
+type MergeRemoteOpts struct {
+	// ExpectedHead is the exact remote head commit that may be merged. When
+	// set, the freshly fetched remote-tracking ref must match it before merge.
+	ExpectedHead string
+}
+
 // Merge rebases the worktree branch onto a target branch, merges, and cleans up.
 func (a *App) Merge(name string, opts ...MergeOpts) error {
 	var o MergeOpts
@@ -106,7 +113,7 @@ func (a *App) Merge(name string, opts ...MergeOpts) error {
 	return nil
 }
 
-func (a *App) MergeRemoteBranch(branch string) error {
+func (a *App) MergeRemoteBranch(branch string, opts ...MergeRemoteOpts) error {
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
 		return fmt.Errorf("remote branch not set")
@@ -127,8 +134,23 @@ func (a *App) MergeRemoteBranch(branch string) error {
 	}
 
 	a.info(fmt.Sprintf("Fetching remote branch %s...", branch))
-	if err := a.gitRunWithDetails("fetch", "origin", branch); err != nil {
+	fetchRefspec := "+refs/heads/" + branch + ":refs/remotes/origin/" + branch
+	if err := a.gitRunWithDetails("fetch", "origin", fetchRefspec); err != nil {
 		return a.mergeFailure("", "remote", branch, "", fmt.Errorf("fetch remote branch %s: %w", branch, err))
+	}
+
+	expectedHead := ""
+	if len(opts) > 0 {
+		expectedHead = strings.TrimSpace(opts[0].ExpectedHead)
+	}
+	if expectedHead != "" {
+		actualHead, err := a.gitOutput("rev-parse", "--verify", "refs/remotes/origin/"+branch)
+		if err != nil {
+			return a.mergeFailure("", "remote", branch, "", fmt.Errorf("verify remote branch %s head: %w", branch, err))
+		}
+		if !strings.EqualFold(strings.TrimSpace(actualHead), expectedHead) {
+			return a.mergeFailure("", "remote", branch, "", fmt.Errorf("remote branch %s head mismatch: expected %s, got %s", branch, expectedHead, strings.TrimSpace(actualHead)))
+		}
 	}
 
 	mergeRef := "origin/" + branch

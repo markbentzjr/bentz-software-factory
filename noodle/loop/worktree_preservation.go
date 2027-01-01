@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/poteto/noodle/worktree"
@@ -17,7 +19,7 @@ func (l *Loop) buildWorktreePreservation(cook *cookHandle, failureKind string, m
 	if cook == nil {
 		return nil
 	}
-	mode, remoteBranch := l.resolveMergeMode(cook)
+	mode, remoteBranch, remoteHead := l.resolveMergeMode(cook)
 	worktreeName := strings.TrimSpace(cook.worktreeName)
 	worktreePath := strings.TrimSpace(cook.worktreePath)
 	if worktreePath == "" && worktreeName != "" {
@@ -34,7 +36,10 @@ func (l *Loop) buildWorktreePreservation(cook *cookHandle, failureKind string, m
 	}
 	if remoteBranch != "" {
 		record.RemoteBranch = remoteBranch
-		record.RemoteHead = l.remoteBranchHead(remoteBranch)
+		record.RemoteHead = remoteHead
+		if record.RemoteHead == "" {
+			record.RemoteHead = l.remoteBranchHead(remoteBranch)
+		}
 	}
 
 	if worktreeName != "" && l.deps.Worktree != nil {
@@ -77,9 +82,8 @@ func (l *Loop) buildWorktreePreservation(cook *cookHandle, failureKind string, m
 		}
 		if failure.Head != "" {
 			if failure.Mode == "remote" {
-				record.RemoteHead = failure.Head
-				if record.Head == "" {
-					record.Head = failure.Head
+				if record.RemoteHead == "" {
+					record.RemoteHead = failure.Head
 				}
 			} else {
 				record.Head = failure.Head
@@ -99,10 +103,51 @@ func (l *Loop) buildWorktreePreservation(cook *cookHandle, failureKind string, m
 	if record.Head == "" {
 		record.Head = record.WorktreeHead
 	}
+	if record.Head == "" && record.Mode == "remote" {
+		record.Head = record.RemoteHead
+	}
 	if record.Branch == "" && record.WorktreePath == "" && record.Head == "" {
 		return nil
 	}
 	return record
+}
+
+type cancellationPreservationError struct {
+	err error
+}
+
+func (e *cancellationPreservationError) Error() string {
+	return e.err.Error()
+}
+
+func (e *cancellationPreservationError) Unwrap() error {
+	return e.err
+}
+
+// persistCancellationBaseline writes the branch/head/path recovery metadata
+// before cancellation irreversibly stops the session. The post-stop finalizer
+// refreshes this record with a dirty-work checkpoint.
+func (l *Loop) persistCancellationBaseline(cook *cookHandle) error {
+	record := l.buildWorktreePreservation(cook, failureKindCancellation, nil)
+	if record == nil {
+		return nil
+	}
+	cook.failureKind = failureKindCancellation
+	cook.preservation = record
+	if err := l.persistWorktreePreservationMetadata(cook); err != nil {
+		return &cancellationPreservationError{err: fmt.Errorf("persist cancellation recovery baseline: %w", err)}
+	}
+	return nil
+}
+
+func (l *Loop) finalizeCancellationPreservation(cook *cookHandle) error {
+	if _, err := l.prepareCancellationPreservation(cook); err != nil {
+		return &cancellationPreservationError{err: err}
+	}
+	if err := l.persistWorktreePreservationMetadata(cook); err != nil {
+		return &cancellationPreservationError{err: fmt.Errorf("persist cancellation recovery metadata: %w", err)}
+	}
+	return nil
 }
 
 func (l *Loop) prepareCancellationPreservation(cook *cookHandle) (*worktreePreservation, error) {
@@ -158,11 +203,26 @@ func (l *Loop) remoteBranchHead(branch string) string {
 	if branch == "" {
 		return ""
 	}
-	head, err := runGitForCheckpoint(l.projectDir, "rev-parse", "--verify", "refs/remotes/origin/"+branch)
-	if err != nil {
-		return ""
+
+	if _, err := runGitForCheckpoint(l.projectDir, "remote", "get-url", "origin"); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "git", "-C", l.projectDir, "ls-remote", "origin", "refs/heads/"+branch)
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+		if out, err := cmd.Output(); err == nil {
+			for _, line := range strings.Split(string(out), "\n") {
+				fields := strings.Fields(line)
+				if len(fields) == 2 && fields[1] == "refs/heads/"+branch {
+					return strings.TrimSpace(fields[0])
+				}
+			}
+			return ""
+		}
 	}
-	return strings.TrimSpace(string(head))
+	if head, err := runGitForCheckpoint(l.projectDir, "rev-parse", "--verify", "refs/remotes/origin/"+branch); err == nil {
+		return strings.TrimSpace(string(head))
+	}
+	return ""
 }
 
 func (l *Loop) writeCancellationCheckpoint(record *worktreePreservation) (string, error) {
