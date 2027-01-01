@@ -183,7 +183,9 @@ describe("RepositorySettingsPage", () => {
   it("shows write-access failures without adding the repository", async () => {
     mockFetch.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === "/api/repositories" && init?.method === "PUT") {
-        return Promise.resolve(new Response("new-owner/tool requires write access", { status: 422 }));
+        return Promise.resolve(
+          new Response("new-owner/tool requires write access", { status: 422 }),
+        );
       }
       return Promise.resolve(Response.json(currentSettings));
     });
