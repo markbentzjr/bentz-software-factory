@@ -37,9 +37,28 @@ func (l *Loop) atMaxConcurrency() bool {
 	if maxCooks <= 0 {
 		maxCooks = 1
 	}
-	return len(l.cooks.activeCooksByOrder)+len(l.cooks.adoptedTargets) >= maxCooks
+	return l.activeWorkerSessionCount() >= maxCooks
 }
 
+// activeWorkerSessionCount counts live execution sessions that consume the
+// user-selected worker-agent budget. The scheduler role is separate and does
+// not consume a worker slot.
+func (l *Loop) activeWorkerSessionCount() int {
+	count := 0
+	for _, cook := range l.cooks.activeCooksByOrder {
+		if cook != nil && isScheduleStage(cook.stage) {
+			continue
+		}
+		count++
+	}
+	for orderID := range l.cooks.adoptedTargets {
+		if strings.EqualFold(strings.TrimSpace(orderID), scheduleOrderID) {
+			continue
+		}
+		count++
+	}
+	return count
+}
 func (l *Loop) spawnCook(ctx context.Context, cand dispatchCandidate, order Order, opts spawnOptions) error {
 	stage := cand.Stage
 	if cand.PersistRouting {

@@ -215,8 +215,11 @@ func filterModelPoolCandidates(
 	priority []string,
 	now time.Time,
 ) []dispatchCandidate {
-	if maxCount <= 0 || len(candidates) == 0 {
+	if len(candidates) == 0 {
 		return nil
+	}
+	if maxCount < 0 {
+		maxCount = 0
 	}
 
 	limits := make(map[string]int, len(pools))
@@ -228,10 +231,15 @@ func filterModelPoolCandidates(
 		used[key] = count
 	}
 
-	selected := make([]dispatchCandidate, 0, min(maxCount, len(candidates)))
+	selected := make([]dispatchCandidate, 0, len(candidates))
+	workerCount := 0
 	for _, candidate := range candidates {
-		if len(selected) == maxCount {
-			break
+		isWorker := !isScheduleStage(candidate.Stage)
+		if isWorker {
+			if workerCount == maxCount {
+				continue
+			}
+			workerCount++
 		}
 		if !strings.EqualFold(strings.TrimSpace(candidate.Stage.Provider), "devin") {
 			selected = append(selected, candidate)

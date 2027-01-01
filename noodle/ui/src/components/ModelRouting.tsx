@@ -92,9 +92,7 @@ function ModelAssignmentCard({
   const modelSelectDisabled = busy || assignment.disabled || assignment.use_defaults;
 
   return (
-    <article
-      className={`model-assignment-card ${state} ${isScheduler ? "scheduler" : ""}`}
-    >
+    <article className={`model-assignment-card ${state} ${isScheduler ? "scheduler" : ""}`}>
       <header className="model-assignment-header">
         <span className="model-assignment-index" aria-hidden="true">
           {roleNumber}
@@ -109,7 +107,7 @@ function ModelAssignmentCard({
         </span>
       </header>
 
-      {!isScheduler ? (
+      {isScheduler ? null : (
         <div className="model-assignment-flags">
           <label className="model-assignment-flag">
             <input
@@ -142,7 +140,7 @@ function ModelAssignmentCard({
             Inherit routing defaults
           </label>
         </div>
-      ) : null}
+      )}
 
       <label className="model-routing-label" htmlFor={`model-${assignment.role}`}>
         Primary model
@@ -195,9 +193,7 @@ function ModelAssignmentCard({
                   onUpdate(
                     assignment.role,
                     buildUpdate(assignment, {
-                      fallbacks: assignment.fallbacks.filter(
-                        (fallback) => fallback !== model,
-                      ),
+                      fallbacks: assignment.fallbacks.filter((fallback) => fallback !== model),
                     }),
                   )
                 }
@@ -231,8 +227,7 @@ function ModelAssignmentCard({
           {options
             .filter(
               (option) =>
-                option.model !== assignment.model &&
-                !assignment.fallbacks.includes(option.model),
+                option.model !== assignment.model && !assignment.fallbacks.includes(option.model),
             )
             .map((option) => (
               <option key={option.model} value={option.model}>
@@ -242,7 +237,7 @@ function ModelAssignmentCard({
         </select>
       </div>
 
-      {!isScheduler ? (
+      {isScheduler ? null : (
         <div className="model-assignment-footer">
           <div className="model-assignment-subagents">
             <label className="model-routing-label" htmlFor={`subagents-${assignment.role}`}>
@@ -282,7 +277,7 @@ function ModelAssignmentCard({
             </button>
           ) : null}
         </div>
-      ) : null}
+      )}
 
       {queued ? (
         <div className="model-routing-notice" role="status">
@@ -312,8 +307,9 @@ function AgentConcurrencyControl() {
       <div className="model-concurrency-copy">
         <div className="model-routing-heading">Live agent limit</div>
         <p className="model-routing-detail">
-          Limits concurrent Noodle sessions, including the Scheduler. Lowering the limit does not
-          stop sessions already running. A restart restores the value from .noodle.toml.
+          Limits concurrent worker-agent sessions. The Scheduler is separate and does not use a
+          worker slot. Lowering the limit does not stop sessions already running. A restart restores
+          the value from .noodle.toml.
         </p>
       </div>
       <div className="model-concurrency-field">
@@ -520,9 +516,9 @@ export function ModelsPage() {
           <div className="models-settings-eyebrow">SCHEDULER / AI 1-10</div>
           <h1>Assign a model to every seat.</h1>
           <p>
-            Choose a primary model independently for the Scheduler and up to ten AI worker
-            profiles — or let a profile inherit the routing defaults. Each route keeps its own
-            fallback order, and a rate-limited route pauses without blocking the others.
+            Choose a primary model independently for the Scheduler and up to ten AI worker profiles
+            — or let a profile inherit the routing defaults. Each route keeps its own fallback
+            order, and a rate-limited route pauses without blocking the others.
           </p>
         </section>
         <AgentConcurrencyControl />

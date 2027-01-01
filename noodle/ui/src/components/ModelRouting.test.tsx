@@ -214,20 +214,22 @@ describe("ModelRouting", () => {
 
     const card = roleCard("AI 1");
     expect(within(card).getByRole("combobox", { name: "AI 1 model" })).toBeDisabled();
-    expect(
-      within(card).getByRole("combobox", { name: "AI 1 add fallback" }),
-    ).toBeDisabled();
+    expect(within(card).getByRole("combobox", { name: "AI 1 add fallback" })).toBeDisabled();
     const fallbacks = within(card).getByRole("group", { name: "AI 1 fallback order" });
     expect(within(fallbacks).getByText("SWE-2 Medium")).toBeInTheDocument();
     expect(within(fallbacks).getByText("GPT-6 Luna Medium Thinking")).toBeInTheDocument();
-    expect(within(card).getByText("Inheriting the configured routing defaults.")).toBeInTheDocument();
+    expect(
+      within(card).getByText("Inheriting the configured routing defaults."),
+    ).toBeInTheDocument();
   });
 
   it("labels a zero subagent cap as None", () => {
     mockConfig.model_assignments[1].max_subagents = 0;
     render(<ModelRoutingControl />);
     const select = screen.getByRole("combobox", { name: "AI 1 max subagents" });
-    const labels = within(select).getAllByRole("option").map((o) => o.textContent);
+    const labels = within(select)
+      .getAllByRole("option")
+      .map((o) => o.textContent);
     expect(labels[0]).toBe("None");
     expect(labels).not.toContain("Unlimited");
   });
@@ -349,10 +351,7 @@ describe("ModelRouting", () => {
     const user = userEvent.setup();
     render(<ModelRoutingControl />);
 
-    await user.selectOptions(
-      screen.getByRole("combobox", { name: "AI 1 max subagents" }),
-      "3",
-    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "AI 1 max subagents" }), "3");
 
     expect(mockUpdateAssignment).toHaveBeenCalledWith(
       {
@@ -373,7 +372,9 @@ describe("ModelRouting", () => {
     mockMaxConcurrency = 10;
     render(<ModelsPage />);
     const select = screen.getByRole("combobox", { name: "Maximum concurrent agents" });
-    const labels = within(select).getAllByRole("option").map((o) => o.textContent);
+    const labels = within(select)
+      .getAllByRole("option")
+      .map((o) => o.textContent);
     expect(labels).toContain("10 agents");
     expect(labels).toContain("1 agent");
   });

@@ -1,6 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { addModelAgent, fetchConfig, removeModelAgent, updateModelAssignment } from "./api";
-import type { ConfigDefaults, ModelAssignmentStatus, ModelAssignmentUpdate, ModelRole } from "./types";
+import type {
+  ConfigDefaults,
+  ModelAssignmentStatus,
+  ModelAssignmentUpdate,
+  ModelRole,
+} from "./types";
 
 const CONFIG_KEY = ["config"] as const;
 
