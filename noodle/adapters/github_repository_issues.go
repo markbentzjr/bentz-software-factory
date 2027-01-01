@@ -318,11 +318,14 @@ func normalizeIssueURL(value string) string {
 // GitHub GraphQL API. `gh project item-list` has no pagination flag and the
 // API caps each page at 100 items, so we page manually through `gh api
 // graphql` until the items connection reports hasNextPage false. The owner is
-// resolved as either a user or an organization; whichever is non-null wins.
+// resolved through repositoryOwner with inline fragments because querying both
+// user and organization makes gh exit nonzero for the type that does not exist.
 func listGitHubProjectItemsAll(ctx context.Context, cli githubCLI, cfg githubProjectConfig) ([]githubProjectItem, error) {
 	const query = `query($owner: String!, $number: Int!, $cursor: String) {
-  user(login: $owner) { ...projectItems }
-  organization(login: $owner) { ...projectItems }
+  repositoryOwner(login: $owner) {
+    ... on User { ...projectItems }
+    ... on Organization { ...projectItems }
+  }
 }
 fragment projectItems on ProjectV2Owner {
   projectV2(number: $number) {
@@ -468,17 +471,13 @@ func (n githubProjectItemNode) toProjectItem() githubProjectItem {
 func parseGitHubProjectItemsPage(output []byte) (githubProjectItemsPage, error) {
 	var page struct {
 		Data struct {
-			User         *githubProjectItemsOwner `json:"user"`
-			Organization *githubProjectItemsOwner `json:"organization"`
+			RepositoryOwner *githubProjectItemsOwner `json:"repositoryOwner"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(output, &page); err != nil {
 		return githubProjectItemsPage{}, err
 	}
-	owner := page.Data.User
-	if owner == nil || owner.ProjectV2 == nil {
-		owner = page.Data.Organization
-	}
+	owner := page.Data.RepositoryOwner
 	if owner == nil || owner.ProjectV2 == nil {
 		return githubProjectItemsPage{}, errors.New("github project not found for owner")
 	}

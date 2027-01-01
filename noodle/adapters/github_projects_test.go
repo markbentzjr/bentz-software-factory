@@ -165,7 +165,7 @@ func itemListAsGraphQLPage(itemListJSON string, hasNext bool, endCursor string) 
 	}
 	page := map[string]any{
 		"data": map[string]any{
-			"user": map[string]any{
+			"repositoryOwner": map[string]any{
 				"projectV2": map[string]any{
 					"items": map[string]any{
 						"pageInfo": map[string]any{"hasNextPage": hasNext, "endCursor": endCursor},
@@ -1276,7 +1276,7 @@ func graphqlItemsPageFixture(t *testing.T, repos []string, startNumber int, hasN
 	}
 	page := map[string]any{
 		"data": map[string]any{
-			"user": map[string]any{
+			"repositoryOwner": map[string]any{
 				"projectV2": map[string]any{
 					"items": map[string]any{
 						"pageInfo": map[string]any{"hasNextPage": hasNext, "endCursor": endCursor},
@@ -1302,7 +1302,7 @@ func TestSyncGitHubBacklogCatalogsRepositoriesBeyondFirstHundredItems(t *testing
 	}
 	cli := &fakeGitHubCLI{
 		graphqlPages: map[string]string{
-			"":        graphqlItemsPageFixture(t, firstPageRepos, 1, true, "CURSOR_PAGE2"),
+			"":             graphqlItemsPageFixture(t, firstPageRepos, 1, true, "CURSOR_PAGE2"),
 			"CURSOR_PAGE2": graphqlItemsPageFixture(t, []string{"late/repo"}, 101, false, ""),
 		},
 	}
@@ -1346,6 +1346,45 @@ func TestSyncGitHubBacklogCatalogsRepositoriesBeyondFirstHundredItems(t *testing
 	}
 	if !found {
 		t.Fatalf("repository catalog missing repo appearing after item 100: %#v", repositories)
+	}
+}
+
+func TestProjectItemsQueryUsesRepositoryOwnerInlineFragments(t *testing.T) {
+	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
+	var out bytes.Buffer
+	if err := syncGitHubProjectBacklogDefault(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubProjectSyncCache{},
+	); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+
+	query := ""
+	for _, call := range cli.calls {
+		if len(call) < 2 || call[0] != "api" || call[1] != "graphql" {
+			continue
+		}
+		for i, arg := range call {
+			if arg == "-f" && i+1 < len(call) && strings.HasPrefix(call[i+1], "query=") {
+				query = strings.TrimPrefix(call[i+1], "query=")
+			}
+		}
+	}
+	if query == "" {
+		t.Fatalf("graphql project items query not found in calls: %#v", cli.calls)
+	}
+	for _, want := range []string{"repositoryOwner(login: $owner)", "... on User", "... on Organization"} {
+		if !strings.Contains(query, want) {
+			t.Fatalf("project items query missing %q:\n%s", want, query)
+		}
+	}
+	for _, unwanted := range []string{"user(login: $owner)", "organization(login: $owner)"} {
+		if strings.Contains(query, unwanted) {
+			t.Fatalf("project items query still uses type-specific root field %q:\n%s", unwanted, query)
+		}
 	}
 }
 
