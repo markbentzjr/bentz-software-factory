@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,8 @@ type fakeGitHubCLI struct {
 	calls      [][]string
 	failOn     string
 	failError  error
+	issueStates map[string]string
+	failStateRepository string
 }
 
 func syncGitHubProjectBacklogDefault(
@@ -50,6 +53,9 @@ func (f *fakeGitHubCLI) Run(_ context.Context, args ...string) ([]byte, error) {
 		}
 		return nil, errFakeGitHubCommand{joined}
 	}
+	if len(args) >= 3 && args[0] == "api" && args[1] == "graphql" {
+		return f.issueStateResponse(args[2])
+	}
 	if len(args) >= 2 && args[0] == "project" && args[1] == "item-list" {
 		return []byte(f.itemList), nil
 	}
@@ -74,6 +80,32 @@ func (f *fakeGitHubCLI) Run(_ context.Context, args ...string) ([]byte, error) {
 		return []byte(f.fields), nil
 	}
 	return []byte(`{}`), nil
+}
+
+func (f *fakeGitHubCLI) issueStateResponse(queryArg string) ([]byte, error) {
+	query := strings.TrimPrefix(queryArg, "query=")
+	repositoryMatch := regexp.MustCompile(`repository\(owner:"([^"]+)", name:"([^"]+)"\)`).FindStringSubmatch(query)
+	if len(repositoryMatch) != 3 {
+		return nil, errFakeGitHubCommand{"invalid issue-state query"}
+	}
+	repository := repositoryMatch[1] + "/" + repositoryMatch[2]
+	if f.failStateRepository == repository {
+		return nil, errFakeGitHubCommand{"issue-state access failed for " + repository}
+	}
+	issueMatches := regexp.MustCompile(`issue(\d+): issue\(number:(\d+)\)`).FindAllStringSubmatch(query, -1)
+	response := map[string]any{"data": make(map[string]any)}
+	data := response["data"].(map[string]any)
+	for _, match := range issueMatches {
+		number := match[2]
+		state := "OPEN"
+		if configured := f.issueStates[repository+"#"+number]; configured != "" {
+			state = configured
+		}
+		data[match[1]] = map[string]any{
+			"issue": map[string]string{"state": state},
+		}
+	}
+	return json.Marshal(response)
 }
 
 type errFakeGitHubCommand struct{ command string }
@@ -191,6 +223,65 @@ func TestSyncGitHubProjectBacklogMapsIssueMetadata(t *testing.T) {
 	assertJSONValue(t, item, "project_item_id", "PVTI_ready")
 	assertJSONValue(t, item, "priority", "P1")
 	assertJSONValue(t, item, "body", "## Intent\nBuild it.")
+}
+
+func TestSyncOmitsClosedUpstreamProjectIssue(t *testing.T) {
+	cli := &fakeGitHubCLI{
+		itemList: githubProjectItemsFixture,
+		issueStates: map[string]string{
+			"markbentzjr/project-dashboard#2": "CLOSED",
+		},
+	}
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubProjectSyncCache{})
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if items := decodeBacklogOutput(t, out.String()); len(items) != 0 {
+		t.Fatalf("closed upstream issue remained in actionable backlog: %#v", items)
+	}
+}
+
+func TestSyncKeepsOpenUpstreamProjectIssueActionable(t *testing.T) {
+	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubProjectSyncCache{})
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	items := decodeBacklogOutput(t, out.String())
+	if len(items) != 1 {
+		t.Fatalf("backlog items = %#v, want one open issue", items)
+	}
+	assertJSONValue(t, items[0], "status", "open")
+	assertJSONValue(t, items[0], "factory_stage", "Ready")
+}
+
+func TestSyncKeepsHealthyProjectRepositoryWhenIssueStateLookupFails(t *testing.T) {
+	cli := &fakeGitHubCLI{
+		itemList:            githubProjectItemsWithRepositoriesFixture,
+		failStateRepository: "contributor/repo",
+	}
+	settings := githubrepo.Settings{
+		ExcludedProjectRepositories: []string{"blocked/repo"},
+	}
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubProjectSyncCache{},
+		settings,
+		githubrepo.IssueState{},
+	)
+	if err != nil {
+		t.Fatalf("sync should continue after one repository state lookup fails: %v", err)
+	}
+	items := decodeBacklogOutput(t, out.String())
+	if len(items) != 1 || items[0]["issue_url"] != "https://github.com/markbentzjr/project-dashboard/issues/4" {
+		t.Fatalf("backlog items after partial state lookup failure = %#v, want only the healthy repository issue", items)
+	}
 }
 
 func TestSyncGitHubBacklogFiltersAndAddsLinkedRepositoryIssues(t *testing.T) {
@@ -665,7 +756,7 @@ func TestSyncGitHubProjectBacklogCachesSuccessfulOutput(t *testing.T) {
 	}
 }
 
-func TestSyncGitHubProjectBacklogFreshCacheSkipsGitHub(t *testing.T) {
+func TestSyncGitHubProjectBacklogUsesCacheOnlyAfterProjectFetchFailure(t *testing.T) {
 	cache := githubProjectSyncCache{
 		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
 		TTL:  5 * time.Minute,
@@ -687,8 +778,8 @@ func TestSyncGitHubProjectBacklogFreshCacheSkipsGitHub(t *testing.T) {
 	if out.String() != cachedOutput {
 		t.Fatalf("cached output = %q, want %q", out.String(), cachedOutput)
 	}
-	if len(cli.calls) != 0 {
-		t.Fatalf("fresh cache called gh: %#v", cli.calls)
+	if len(cli.calls) != 1 || cli.calls[0][0] != "project" || cli.calls[0][1] != "item-list" {
+		t.Fatalf("cache fallback calls = %#v, want one failed project fetch", cli.calls)
 	}
 }
 
@@ -718,7 +809,7 @@ func TestSyncGitHubProjectBacklogInvalidatesCacheWithoutScopeFingerprint(t *test
 	}
 }
 
-func TestSyncGitHubProjectBacklogFallsBackToStaleCache(t *testing.T) {
+func TestSyncGitHubProjectBacklogDoesNotUseExpiredCacheFallback(t *testing.T) {
 	cache := githubProjectSyncCache{
 		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
 		TTL:  time.Nanosecond,
@@ -735,14 +826,56 @@ func TestSyncGitHubProjectBacklogFallsBackToStaleCache(t *testing.T) {
 
 	var out bytes.Buffer
 	err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, cache)
-	if err != nil {
-		t.Fatalf("sync with stale cache fallback: %v", err)
+	if err == nil {
+		t.Fatal("sync succeeded from an expired cache")
 	}
-	if out.String() != cachedOutput {
-		t.Fatalf("fallback output = %q, want %q", out.String(), cachedOutput)
+	if out.Len() != 0 {
+		t.Fatalf("expired cached backlog was emitted: %q", out.String())
 	}
 	if len(cli.calls) != 1 {
 		t.Fatalf("gh calls = %d, want 1: %#v", len(cli.calls), cli.calls)
+	}
+}
+
+func TestClosedProjectIssueIsRemovedFromCacheFallback(t *testing.T) {
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  5 * time.Minute,
+	}
+	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
+	cfg := githubProjectConfig{Owner: "markbentzjr", Number: "2"}
+	var first bytes.Buffer
+	if err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&first,
+		cli,
+		cfg,
+		cache,
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	); err != nil {
+		t.Fatalf("initial sync: %v", err)
+	}
+	if len(decodeBacklogOutput(t, first.String())) != 1 {
+		t.Fatalf("initial sync did not cache the open issue: %q", first.String())
+	}
+
+	cli.failOn = "project item-list"
+	cli.issueStates = map[string]string{"markbentzjr/project-dashboard#2": "CLOSED"}
+	var fallback bytes.Buffer
+	if err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&fallback,
+		cli,
+		cfg,
+		cache,
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	); err != nil {
+		t.Fatalf("sync with cache fallback: %v", err)
+	}
+	if items := decodeBacklogOutput(t, fallback.String()); len(items) != 0 {
+		t.Fatalf("closed issue reappeared from cache fallback: %#v", items)
 	}
 }
 
