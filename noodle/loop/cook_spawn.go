@@ -65,7 +65,7 @@ func (l *Loop) spawnCook(ctx context.Context, cand dispatchCandidate, order Orde
 
 	created, err := l.ensureWorktree(name)
 	if err != nil {
-		return fmt.Errorf("create worktree %s: %w", name, err)
+		return l.handleCookWorktreeSetupFailure(cand, order, name, opts.attempt, err)
 	}
 
 	// Guard: only one cook may use a worktree at a time.
@@ -252,6 +252,56 @@ func (l *Loop) handleCookDispatchFailure(cand dispatchCandidate, stage Stage, wo
 	)
 	l.logger.Warn("cook dispatch failed; order marked failed",
 		"order", cand.OrderID, "stage", cand.StageIndex, "error", err, "class", envelope.Class)
+	return nil
+}
+
+func (l *Loop) handleCookWorktreeSetupFailure(cand dispatchCandidate, order Order, worktreeName string, attempt int, err error) error {
+	reason := "worktree setup failed: " + err.Error()
+	if err := l.mutateOrdersState(func(orders *OrdersFile) (bool, error) {
+		updated, err := failStage(*orders, cand.OrderID, reason)
+		if err != nil {
+			return false, err
+		}
+		*orders = updated
+		return true, nil
+	}); err != nil {
+		return fmt.Errorf("record worktree setup failure: %w", err)
+	}
+
+	attemptID := dispatchAttemptID(cand.OrderID, cand.StageIndex, attempt)
+	cook := &cookHandle{
+		cookIdentity: cookIdentity{
+			orderID:    cand.OrderID,
+			stageIndex: cand.StageIndex,
+			stage:      cand.Stage,
+			plan:       order.Plan,
+		},
+		worktreeName: worktreeName,
+		worktreePath: l.worktreePath(worktreeName),
+		attempt:      attempt,
+	}
+	l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil)
+	l.emitEvent(ingest.EventStageFailed, map[string]any{
+		"order_id":      cand.OrderID,
+		"stage_index":   cand.StageIndex,
+		"attempt_id":    attemptID,
+		"worktree_name": worktreeName,
+		"error":         reason,
+	})
+	l.forwardToScheduler(cook, "worktree_setup_failed", reason, nil)
+	l.classifyOrderHard(
+		"cycle.dispatch_terminal",
+		OrderFailureClassStageTerminal,
+		cand.OrderID,
+		cand.StageIndex,
+		reason,
+		err,
+	)
+	l.logger.Warn("cook worktree setup failed; order marked failed",
+		"order", cand.OrderID,
+		"stage", cand.StageIndex,
+		"worktree", worktreeName,
+		"error", err)
 	return nil
 }
 
