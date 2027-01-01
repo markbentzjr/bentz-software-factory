@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -25,6 +26,8 @@ type fakeGitHubCLI struct {
 	failError           error
 	issueStates         map[string]string
 	failStateRepository string
+	issueStateRawOutput string
+	issueStateRawError  error
 }
 
 func syncGitHubProjectBacklogDefault(
@@ -55,6 +58,9 @@ func (f *fakeGitHubCLI) Run(_ context.Context, args ...string) ([]byte, error) {
 		return nil, errFakeGitHubCommand{joined}
 	}
 	if len(args) >= 4 && args[0] == "api" && args[1] == "graphql" && args[2] == "-f" {
+		if f.issueStateRawOutput != "" || f.issueStateRawError != nil {
+			return []byte(f.issueStateRawOutput), f.issueStateRawError
+		}
 		return f.issueStateResponse(args[3])
 	}
 	if len(args) >= 2 && args[0] == "project" && args[1] == "item-list" {
@@ -94,17 +100,15 @@ func (f *fakeGitHubCLI) issueStateResponse(queryArg string) ([]byte, error) {
 		return nil, errFakeGitHubCommand{"issue-state access failed for " + repository}
 	}
 	issueMatches := regexp.MustCompile(`issue(\d+): issue\(number: (\d+)\)`).FindAllStringSubmatch(query, -1)
-	response := map[string]any{"data": make(map[string]any)}
-	data := response["data"].(map[string]any)
+	response := map[string]any{"data": map[string]any{"repository": make(map[string]any)}}
+	repositoryData := response["data"].(map[string]any)["repository"].(map[string]any)
 	for _, match := range issueMatches {
 		number := match[2]
 		state := "OPEN"
 		if configured := f.issueStates[repository+"#"+number]; configured != "" {
 			state = configured
 		}
-		data["issue"+match[1]] = map[string]any{
-			"issue": map[string]string{"state": state},
-		}
+		repositoryData["issue"+match[1]] = map[string]string{"state": state}
 	}
 	return json.Marshal(response)
 }
@@ -112,6 +116,10 @@ func (f *fakeGitHubCLI) issueStateResponse(queryArg string) ([]byte, error) {
 type errFakeGitHubCommand struct{ command string }
 
 func (e errFakeGitHubCommand) Error() string { return "fake gh failure: " + e.command }
+
+const realGitHubIssueStatesCLIOutput = `{"data":{"repository":{"issue0":{"state":"CLOSED"},"issue1":{"state":"CLOSED"}}}}`
+
+const realGitHubPartialIssueStatesCLIOutput = `{"data":{"repository":{"issue0":{"state":"CLOSED"},"issue1":null}},"errors":[{"type":"NOT_FOUND","path":["repository","issue1"],"locations":[{"line":1,"column":95}],"message":"Could not resolve to an Issue with the number of 99999."}]}`
 
 const githubProjectItemsFixture = `{
   "items": [
@@ -196,6 +204,136 @@ const linkedRepositoryIssuesFixture = `[
     "labels": [{"name":"good first issue"}]
   }
 ]`
+
+func TestLookupGitHubIssueStatesDecodesRealGHCLIOutput(t *testing.T) {
+	references := makeIssueReferences(t, "markbentzjr/kyron", 2)
+	references[0].Number = 13
+	references[1].Number = 14
+	cli := &fakeGitHubCLI{issueStateRawOutput: realGitHubIssueStatesCLIOutput}
+
+	states, warnings := lookupGitHubIssueStates(context.Background(), cli, references)
+	if len(warnings) != 0 {
+		t.Fatalf("state lookup warnings = %#v, want none", warnings)
+	}
+	for _, reference := range references {
+		if states[reference.ID] != "CLOSED" {
+			t.Fatalf("state for %s = %q, want CLOSED; states %#v", reference.ID, states[reference.ID], states)
+		}
+	}
+}
+
+func TestLookupGitHubIssueStatesPreservesPartialGHCLIOutput(t *testing.T) {
+	references := makeIssueReferences(t, "markbentzjr/kyron", 2)
+	references[0].Number = 13
+	references[1].Number = 99999
+	cli := &fakeGitHubCLI{
+		issueStateRawOutput: realGitHubPartialIssueStatesCLIOutput,
+		issueStateRawError:  errFakeGitHubCommand{"graphql partial failure"},
+	}
+
+	states, warnings := lookupGitHubIssueStates(context.Background(), cli, references)
+	if states[references[0].ID] != "CLOSED" {
+		t.Fatalf("valid issue state = %q, want CLOSED; states %#v", states[references[0].ID], states)
+	}
+	if _, exists := states[references[1].ID]; exists {
+		t.Fatalf("missing issue received a state: %#v", states)
+	}
+	if len(warnings) == 0 {
+		t.Fatal("partial state lookup did not report warnings")
+	}
+	var partialWarning, missingWarning bool
+	for _, warning := range warnings {
+		if strings.Contains(warning.Error(), "partial issue-state results") {
+			partialWarning = true
+		}
+		if strings.Contains(warning.Error(), "upstream state is unavailable") {
+			missingWarning = true
+		}
+	}
+	if !partialWarning || !missingWarning {
+		t.Fatalf("partial state lookup warnings = %#v, want partial-result and missing-issue warnings", warnings)
+	}
+}
+
+func TestNumberedIssueBackedProjectItemMissingTypeIsSkippedWithWarning(t *testing.T) {
+	projectItems := []githubProjectItem{{
+		ID:         "PVTI_missing_type",
+		Title:      "Missing type",
+		Repository: "markbentzjr/project-dashboard",
+		Content: githubProjectContent{
+			Number:     11,
+			Repository: "markbentzjr/project-dashboard",
+			Title:      "Missing type",
+			URL:        "https://github.com/markbentzjr/project-dashboard/issues/11",
+		},
+	}}
+	cli := &fakeGitHubCLI{}
+
+	items, warnings := githubRepositoryBacklogItems(
+		context.Background(),
+		cli,
+		projectItems,
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	)
+	if len(items) != 0 {
+		t.Fatalf("numbered issue-backed item without content.type remained actionable: %#v", items)
+	}
+	if len(warnings) == 0 {
+		t.Fatal("numbered issue-backed item without content.type did not produce a warning")
+	}
+	var typeWarning bool
+	for _, warning := range warnings {
+		if strings.Contains(warning.Error(), "content.type") || strings.Contains(warning.Error(), "content type") {
+			typeWarning = true
+		}
+	}
+	if !typeWarning {
+		t.Fatalf("warnings = %#v, want a content type warning", warnings)
+	}
+}
+
+func TestLookupGitHubIssueStatesBatchBoundaries(t *testing.T) {
+	for _, size := range []int{0, 1, 50, 51} {
+		t.Run(strconv.Itoa(size), func(t *testing.T) {
+			references := makeIssueReferences(t, "markbentzjr/project-dashboard", size)
+			cli := &fakeGitHubCLI{}
+			states, warnings := lookupGitHubIssueStates(context.Background(), cli, references)
+			if len(warnings) != 0 {
+				t.Fatalf("state lookup warnings = %#v, want none", warnings)
+			}
+			if len(states) != size {
+				t.Fatalf("states = %d, want %d", len(states), size)
+			}
+			graphqlCalls := 0
+			for _, call := range cli.calls {
+				if len(call) >= 2 && call[0] == "api" && call[1] == "graphql" {
+					graphqlCalls++
+				}
+			}
+			wantCalls := 0
+			if size > 0 {
+				wantCalls = (size + githubIssueStateBatchSize - 1) / githubIssueStateBatchSize
+			}
+			if graphqlCalls != wantCalls {
+				t.Fatalf("graphql calls = %d, want %d", graphqlCalls, wantCalls)
+			}
+		})
+	}
+}
+
+func makeIssueReferences(t *testing.T, repository string, count int) []githubIssueReference {
+	t.Helper()
+	references := make([]githubIssueReference, 0, count)
+	for number := 1; number <= count; number++ {
+		id, err := githubrepo.IssueID(repository, number)
+		if err != nil {
+			t.Fatalf("issue ID: %v", err)
+		}
+		references = append(references, githubIssueReference{ID: id, Repository: repository, Number: number})
+	}
+	return references
+}
 
 func TestSyncGitHubProjectBacklogMapsIssueMetadata(t *testing.T) {
 	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
@@ -901,6 +1039,49 @@ func TestGitHubProjectCacheFallbackAgeHasFixedMaximum(t *testing.T) {
 	cached := githubProjectSyncCacheFile{FetchedAt: time.Now().Add(-maxGitHubProjectCacheFallbackAge - time.Second)}
 	if withinGitHubProjectCacheFallbackAge(cache, cached) {
 		t.Fatal("cache fallback exceeded the fixed maximum age")
+	}
+}
+
+func TestCacheFallbackFailsWhenNoCachedIssueStatesCanBeConfirmed(t *testing.T) {
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  5 * time.Minute,
+	}
+	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
+	cfg := githubProjectConfig{Owner: "markbentzjr", Number: "2"}
+	var first bytes.Buffer
+	if err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&first,
+		cli,
+		cfg,
+		cache,
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	); err != nil {
+		t.Fatalf("initial sync: %v", err)
+	}
+	if len(decodeBacklogOutput(t, first.String())) != 1 {
+		t.Fatalf("initial sync did not cache the open issue: %q", first.String())
+	}
+
+	cli.failOn = "project item-list"
+	cli.failStateRepository = "markbentzjr/project-dashboard"
+	var fallback bytes.Buffer
+	err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&fallback,
+		cli,
+		cfg,
+		cache,
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	)
+	if err == nil {
+		t.Fatal("cache fallback succeeded even though no cached issue states could be confirmed")
+	}
+	if fallback.Len() != 0 {
+		t.Fatalf("unconfirmed cached backlog was emitted during outage: %q", fallback.String())
 	}
 }
 
