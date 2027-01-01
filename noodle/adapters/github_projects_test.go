@@ -203,6 +203,23 @@ const githubProjectDuplicateIssueItemsFixture = `{
   ]
 }`
 
+const githubProjectRepositoryMismatchFixture = `{
+  "items": [
+    {
+      "id": "PVTI_repo_mismatch",
+      "title": "Repository mismatch probe",
+      "repository": "markbentzjr/project-dashboard",
+      "content": {
+        "number": 2,
+        "repository": "other/repo",
+        "title": "Repository mismatch probe",
+        "type": "Issue",
+        "url": "https://github.com/other/repo/issues/2"
+      }
+    }
+  ]
+}`
+
 const githubProjectItemsWithRepositoriesFixture = `{
   "items": [
     {
@@ -387,6 +404,15 @@ func TestLookupGitHubIssueStatesBatchBoundaries(t *testing.T) {
 	}
 }
 
+func mustDecodeProjectItems(t *testing.T, fixture string) []githubProjectItem {
+	t.Helper()
+	var response githubProjectItemsResponse
+	if err := json.Unmarshal([]byte(fixture), &response); err != nil {
+		t.Fatalf("decode Project items fixture: %v", err)
+	}
+	return response.Items
+}
+
 func makeIssueReferences(t *testing.T, repository string, count int) []githubIssueReference {
 	t.Helper()
 	references := make([]githubIssueReference, 0, count)
@@ -514,6 +540,48 @@ func TestSyncEmptyProjectBacklogIsLegitimateEmptyOutput(t *testing.T) {
 	}
 }
 
+func TestVerifiedEmptySuccessfulOutputRoundTripsThroughCacheFallback(t *testing.T) {
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  5 * time.Minute,
+	}
+	cli := &fakeGitHubCLI{itemList: `{"items":[]}`}
+	cfg := githubProjectConfig{Owner: "markbentzjr", Number: "2"}
+
+	var first bytes.Buffer
+	if err := syncGitHubProjectBacklogDefault(context.Background(), &first, cli, cfg, cache); err != nil {
+		t.Fatalf("first empty sync: %v", err)
+	}
+	if first.Len() != 0 {
+		t.Fatalf("first empty sync emitted output: %q", first.String())
+	}
+	content, err := os.ReadFile(cache.Path)
+	if err != nil {
+		t.Fatalf("verified empty sync was not cached: %v", err)
+	}
+	var cached githubProjectSyncCacheFile
+	if err := json.Unmarshal(content, &cached); err != nil {
+		t.Fatalf("parse empty sync cache: %v", err)
+	}
+	if !cached.HasOutput || cached.Output != "" {
+		t.Fatalf("cached empty output = %#v, want present empty output", cached)
+	}
+
+	cli.failOn = "project item-list"
+	var fallback bytes.Buffer
+	if err := syncGitHubProjectBacklogDefault(context.Background(), &fallback, cli, cfg, cache); err != nil {
+		t.Fatalf("verified empty cache fallback: %v", err)
+	}
+	if fallback.Len() != 0 {
+		t.Fatalf("verified empty cache fallback emitted output: %q", fallback.String())
+	}
+	for _, call := range cli.calls {
+		if len(call) >= 2 && call[0] == "api" && call[1] == "graphql" {
+			t.Fatalf("verified empty cache fallback queried upstream issue state: %#v", call)
+		}
+	}
+}
+
 func TestSyncDeduplicatesRepeatedProjectRowsForStateLookup(t *testing.T) {
 	cli := &fakeGitHubCLI{itemList: githubProjectDuplicateIssueItemsFixture}
 	var out bytes.Buffer
@@ -533,6 +601,53 @@ func TestSyncDeduplicatesRepeatedProjectRowsForStateLookup(t *testing.T) {
 	if graphqlCalls != 1 {
 		t.Fatalf("graphql calls = %d, want 1", graphqlCalls)
 	}
+}
+
+func TestSyncSkipsTopLevelContentRepositoryMismatchBeforeStateLookup(t *testing.T) {
+	cli := &fakeGitHubCLI{itemList: githubProjectRepositoryMismatchFixture}
+
+	items, warnings, verificationErr := githubRepositoryBacklogItems(
+		context.Background(),
+		cli,
+		mustDecodeProjectItems(t, githubProjectRepositoryMismatchFixture),
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	)
+	if verificationErr != nil {
+		t.Fatalf("repository mismatch produced an upstream verification error: %v", verificationErr)
+	}
+	if len(items) != 0 {
+		t.Fatalf("repository mismatch remained actionable: %#v", items)
+	}
+	var mismatchWarning bool
+	for _, warning := range warnings {
+		if strings.Contains(warning.Error(), "repository") && strings.Contains(warning.Error(), "mismatch") {
+			mismatchWarning = true
+		}
+	}
+	if !mismatchWarning {
+		t.Fatalf("warnings = %#v, want a repository mismatch warning", warnings)
+	}
+	for _, call := range cli.calls {
+		if len(call) >= 2 && call[0] == "api" && call[1] == "graphql" {
+			t.Fatalf("repository mismatch reached upstream state lookup: %#v", call)
+		}
+	}
+}
+
+func TestSyncDeduplicatesRepeatedProjectRowsForEmission(t *testing.T) {
+	cli := &fakeGitHubCLI{itemList: githubProjectDuplicateIssueItemsFixture}
+	var out bytes.Buffer
+	if err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubProjectSyncCache{}); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	items := decodeBacklogOutput(t, out.String())
+	if len(items) != 1 {
+		t.Fatalf("duplicate Project rows emitted %d actionable items, want 1: %#v", len(items), items)
+	}
+	assertJSONValue(t, items[0], "id", "gh-markbentzjr-project-dashboard-2")
+	assertJSONValue(t, items[0], "project_item_id", "PVTI_first_copy")
+	assertJSONValue(t, items[0], "title", "First copy")
 }
 
 func TestSyncFailsClosedForInvalidProjectIssueReferences(t *testing.T) {
@@ -1318,6 +1433,22 @@ func TestClosedProjectIssueIsRemovedFromCacheFallback(t *testing.T) {
 	}
 	if items := decodeBacklogOutput(t, fallback.String()); len(items) != 0 {
 		t.Fatalf("closed issue reappeared from cache fallback: %#v", items)
+	}
+}
+
+func TestRepositoryScopeDocumentationStatesFailClosedInvariant(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "brain", "codebase", "github-project-repository-scope.md"))
+	if err != nil {
+		t.Fatalf("read repository-scope note: %v", err)
+	}
+	note := string(content)
+	for _, invariant := range []string{
+		"Any unconfirmed Project issue state fails the whole sync without stdout",
+		"warning-only success must not be reintroduced",
+	} {
+		if !strings.Contains(note, invariant) {
+			t.Fatalf("repository-scope note does not state %q", invariant)
+		}
 	}
 }
 

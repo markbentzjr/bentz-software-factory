@@ -121,7 +121,7 @@ func githubRepositorySyncFingerprint(
 		Settings          githubrepo.Settings   `json:"settings"`
 		State             githubrepo.IssueState `json:"state"`
 	}{
-		ProjectionVersion: 3,
+		ProjectionVersion: 4,
 		Project:           cfg,
 		Settings:          settings,
 		State:             state,
@@ -151,15 +151,27 @@ func githubRepositoryBacklogItems(
 	}
 	references := make([]githubIssueReference, 0, len(projectItems))
 	referenceSeen := make(map[string]struct{}, len(projectItems))
-	for _, item := range projectItems {
+	invalidProjectItems := make(map[int]error)
+	preLookupWarnings := make([]error, 0)
+	for itemIndex, item := range projectItems {
+		issueBacked := projectItemIsIssueBacked(item)
+		if issueBacked {
+			if err := validateProjectItemRepositoryConsistency(item); err != nil {
+				invalidProjectItems[itemIndex] = err
+				preLookupWarnings = append(preLookupWarnings, fmt.Errorf("skip project item %s because its issue reference is invalid: %w", item.ID, err))
+				continue
+			}
+		}
 		if githubrepo.IsProjectRepositoryExcluded(settings, repositoryName(item)) {
 			continue
 		}
-		if !projectItemIsIssueBacked(item) {
+		if !issueBacked {
 			continue
 		}
 		id, err := projectItemRepositoryIssueID(item)
 		if err != nil {
+			invalidProjectItems[itemIndex] = err
+			preLookupWarnings = append(preLookupWarnings, fmt.Errorf("skip project item %s because its issue reference is invalid: %w", item.ID, err))
 			continue
 		}
 		if _, done := completed[id]; done {
@@ -179,10 +191,14 @@ func githubRepositoryBacklogItems(
 	seenIDs := make(map[string]struct{})
 	seenIssueURLs := make(map[string]struct{})
 	backlogItems := make([]map[string]any, 0, len(projectItems))
-	warnings := stateWarnings
+	warnings := append([]error{}, preLookupWarnings...)
+	warnings = append(warnings, stateWarnings...)
 	unconfirmedIssues := make([]string, 0)
 	unconfirmedSeen := make(map[string]struct{})
-	for _, item := range projectItems {
+	for itemIndex, item := range projectItems {
+		if _, invalid := invalidProjectItems[itemIndex]; invalid {
+			continue
+		}
 		repository := repositoryName(item)
 		if githubrepo.IsProjectRepositoryExcluded(settings, repository) {
 			continue
@@ -205,6 +221,9 @@ func githubRepositoryBacklogItems(
 				continue
 			}
 			if upstreamState != "OPEN" {
+				continue
+			}
+			if _, duplicate := seenIDs[issueID]; duplicate {
 				continue
 			}
 			seenIDs[issueID] = struct{}{}
@@ -443,10 +462,13 @@ func projectItemIsIssueBacked(item githubProjectItem) bool {
 	if strings.Contains(strings.ToLower(strings.TrimSpace(item.Content.URL)), "/issues/") {
 		return true
 	}
-	return contentType == "" && repositoryName(item) != ""
+	return contentType == "" && (strings.TrimSpace(item.Repository) != "" || strings.TrimSpace(item.Content.Repository) != "")
 }
 
 func projectItemRepositoryIssueID(item githubProjectItem) (string, error) {
+	if err := validateProjectItemRepositoryConsistency(item); err != nil {
+		return "", err
+	}
 	contentType := strings.TrimSpace(item.Content.Type)
 	if contentType == "" {
 		return "", errors.New("project issue content.type is missing")

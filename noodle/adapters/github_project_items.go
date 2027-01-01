@@ -86,18 +86,14 @@ func githubProjectBacklogID(item githubProjectItem) string {
 }
 
 func repositoryName(item githubProjectItem) string {
-	if repository := strings.TrimSpace(item.Content.Repository); repository != "" {
-		owner, repo := splitRepositoryName(repository)
-		if owner == "" || repo == "" {
-			return ""
-		}
-		name, err := githubrepo.NormalizeRepositoryName(owner + "/" + repo)
-		if err != nil {
-			return ""
-		}
-		return name
+	if repository := normalizeProjectRepository(item.Content.Repository); repository != "" {
+		return repository
 	}
-	owner, repo := splitRepositoryName(item.Repository)
+	return normalizeProjectRepository(item.Repository)
+}
+
+func normalizeProjectRepository(value string) string {
+	owner, repo := splitRepositoryName(value)
 	if owner == "" || repo == "" {
 		return ""
 	}
@@ -106,6 +102,26 @@ func repositoryName(item githubProjectItem) string {
 		return ""
 	}
 	return name
+}
+
+func validateProjectItemRepositoryConsistency(item githubProjectItem) error {
+	topLevelPresent := strings.TrimSpace(item.Repository) != ""
+	contentPresent := strings.TrimSpace(item.Content.Repository) != ""
+	if !topLevelPresent || !contentPresent {
+		return nil
+	}
+	topLevelRepository := normalizeProjectRepository(item.Repository)
+	contentRepository := normalizeProjectRepository(item.Content.Repository)
+	if topLevelRepository != contentRepository {
+		return fmt.Errorf(
+			"project issue repository mismatch: item.repository %q normalizes to %q but content.repository %q normalizes to %q",
+			item.Repository,
+			topLevelRepository,
+			item.Content.Repository,
+			contentRepository,
+		)
+	}
+	return nil
 }
 
 func repositoryURL(repository string) string {

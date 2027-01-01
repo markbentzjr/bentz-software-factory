@@ -36,6 +36,7 @@ type githubProjectSyncCacheFile struct {
 	FetchedAt   time.Time `json:"fetched_at"`
 	Fingerprint string    `json:"fingerprint"`
 	Output      string    `json:"output"`
+	HasOutput   bool      `json:"has_output"`
 }
 
 var errGitHubProjectItemNotFound = errors.New("github project item not found")
@@ -217,7 +218,7 @@ func readGitHubProjectSyncCache(cache githubProjectSyncCache) (githubProjectSync
 	if err := json.Unmarshal(content, &cached); err != nil {
 		return githubProjectSyncCacheFile{}, false
 	}
-	if cached.FetchedAt.IsZero() || cached.Output == "" {
+	if cached.FetchedAt.IsZero() || !cached.HasOutput {
 		return githubProjectSyncCacheFile{}, false
 	}
 	if cached.Fingerprint != githubProjectSyncCacheFingerprint(cache.Fingerprint, cached.Output) {
@@ -233,13 +234,14 @@ func withinGitHubProjectCacheFallbackAge(cache githubProjectSyncCache, cached gi
 }
 
 func writeGitHubProjectSyncCache(cache githubProjectSyncCache, output string) {
-	if strings.TrimSpace(cache.Path) == "" || cache.TTL <= 0 || output == "" {
+	if strings.TrimSpace(cache.Path) == "" || cache.TTL <= 0 {
 		return
 	}
 	payload, err := json.Marshal(githubProjectSyncCacheFile{
 		FetchedAt:   time.Now().UTC(),
 		Fingerprint: githubProjectSyncCacheFingerprint(cache.Fingerprint, output),
 		Output:      output,
+		HasOutput:   true,
 	})
 	if err != nil {
 		return

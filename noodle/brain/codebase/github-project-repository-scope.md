@@ -4,8 +4,10 @@
 - `excluded_project_repositories` filters Project-board items only. An explicit `issue_sources` entry remains active until unlinked.
 - Linked sources require `WRITE`, `MAINTAIN`, or `ADMIN` from `gh repo view` when linked and before every backlog sync.
 - Access checks run before reading the sync cache. A revoked source cannot reappear from cached backlog output.
-- Project issue state is re-read from GitHub in repository batches on every sync. Closed issues and issues whose state cannot be verified are omitted; lookup failures are reported as adapter warnings.
-- Cache output is only a fallback when the Project fetch fails. Fallback age is capped at five minutes and issue state is revalidated before any cached issue is emitted. The fingerprint covers the projection version, Project owner and number, repository settings, local issue-completion state, and serialized output.
+- Project issue state is re-read from GitHub in repository batches on every sync. Closed issues are omitted. Any unconfirmed Project issue state fails the whole sync without stdout; warning-only success must not be reintroduced.
+- Cache output is only a fallback when the Project fetch fails. Fallback age is capped at five minutes and issue state is revalidated before any cached issue is emitted. The fingerprint covers the projection version, Project owner and number, repository settings, local issue-completion state, and serialized output. Cache presence is explicit so fingerprinted verified-empty output can fall back without weakening fail-closed validation.
+- Duplicate Project rows for the same upstream issue emit only the first row in Project order; no Factory Stage precedence rule applies.
+- Top-level Project row repository metadata and issue content repository metadata are normalized independently. If both are present and differ, or the canonical issue URL disagrees with the normalized repository, the row is skipped with a warning before state lookup or emission.
 - `context canceled` in a `sync.degraded` event comes from the loop's context-aware adapter runner being canceled. The GitHub adapter's own 45-second timeout would report `context deadline exceeded`; repeated cancellation is not evidence of an adapter timeout bug.
 - Direct issues use stable IDs derived from normalized `owner/repo` and issue number. Their metadata includes `repository_url` and `issue_url`, so the scheduler routes them through `factory-issue`.
 - Direct issue completion is local in `.noodle/github-repository-issues.json`; it does not close GitHub issues.
