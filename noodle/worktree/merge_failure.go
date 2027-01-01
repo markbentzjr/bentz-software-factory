@@ -64,12 +64,16 @@ func (e *CommandError) Unwrap() error {
 }
 
 var (
-	urlCredentialPattern = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/@\s]+)@`)
-	secretValuePattern   = regexp.MustCompile(`(?i)(authorization|api[-_]?key|(?:access|refresh|github)[_-]?token|client[_-]?secret|token|secret|password)(\s*[:=]\s*)[^\r\n]*`)
+	urlCredentialPattern     = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)([^/@\s]+)@`)
+	secretValuePattern       = regexp.MustCompile(`(?i)(authorization|api[-_]?key|(?:access|refresh|github)[_-]?token|client[_-]?secret|token|secret|password)(\s*[:=]\s*)[^\r\n]*`)
+	quotedKeySecretPattern   = regexp.MustCompile(`(?i)("(?:authorization|api[-_]?key|(?:access|refresh|github)[_-]?token|client[_-]?secret|token|secret|password)"\s*:\s*)"[^"]*"`)
+	quotedValueSecretPattern = regexp.MustCompile(`(?i)\b((?:authorization|api[-_]?key|(?:access|refresh|github)[_-]?token|client[_-]?secret|token|secret|password)\s*:\s*)"[^"]*"`)
 )
 
 func redactCommandOutput(output string) string {
 	output = urlCredentialPattern.ReplaceAllString(output, `${1}***@`)
+	output = quotedKeySecretPattern.ReplaceAllString(output, `${1}"***"`)
+	output = quotedValueSecretPattern.ReplaceAllString(output, `${1}"***"`)
 	output = secretValuePattern.ReplaceAllString(output, `${1}${2}***`)
 	return output
 }
