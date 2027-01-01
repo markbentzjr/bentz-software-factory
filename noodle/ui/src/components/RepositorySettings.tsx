@@ -293,8 +293,8 @@ export function RepositorySettingsPage() {
               </ul>
             ) : (
               <div className="repo-empty-state repo-empty-linked">
-                No repositories linked. Add one above to scan a repository&apos;s open issues. Issues
-                already on the Project board are not added twice.
+                No repositories linked. Add one above to scan a repository&apos;s open issues.
+                Issues already on the Project board are not added twice.
               </div>
             )}
             <div className="repo-source-footnote">

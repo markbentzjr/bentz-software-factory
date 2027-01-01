@@ -292,7 +292,7 @@ export function Sidebar() {
                     return (
                       <button
                         type="button"
-                        key={stageNodeKey(order.id, i)}
+                        key={`${order.id}:${stageNodeKey(order.id, i)}`}
                         className={`tree-stage ${info.cls} ${agentChannel ? "stage-clickable" : ""}`}
                         onClick={(event) => {
                           event.stopPropagation();
