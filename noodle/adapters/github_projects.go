@@ -22,6 +22,7 @@ const (
 	defaultGitHubProjectNumber       = "2"
 	githubCommandTimeout             = 45 * time.Second
 	defaultGitHubProjectSyncCacheTTL = 5 * time.Minute
+	maxGitHubProjectCacheFallbackAge = 5 * time.Minute
 )
 
 type githubProjectSyncCache struct {
@@ -212,10 +213,16 @@ func readGitHubProjectSyncCache(cache githubProjectSyncCache) (githubProjectSync
 	if cached.FetchedAt.IsZero() || cached.Output == "" {
 		return githubProjectSyncCacheFile{}, false
 	}
-	if cached.Fingerprint != cache.Fingerprint {
+	if cached.Fingerprint != githubProjectSyncCacheFingerprint(cache.Fingerprint, cached.Output) {
 		return githubProjectSyncCacheFile{}, false
 	}
 	return cached, true
+}
+
+func withinGitHubProjectCacheFallbackAge(cache githubProjectSyncCache, cached githubProjectSyncCacheFile) bool {
+	age := time.Since(cached.FetchedAt)
+	maxAge := min(cache.TTL, maxGitHubProjectCacheFallbackAge)
+	return age >= 0 && age <= maxAge
 }
 
 func writeGitHubProjectSyncCache(cache githubProjectSyncCache, output string) {
@@ -224,7 +231,7 @@ func writeGitHubProjectSyncCache(cache githubProjectSyncCache, output string) {
 	}
 	payload, err := json.Marshal(githubProjectSyncCacheFile{
 		FetchedAt:   time.Now().UTC(),
-		Fingerprint: cache.Fingerprint,
+		Fingerprint: githubProjectSyncCacheFingerprint(cache.Fingerprint, output),
 		Output:      output,
 	})
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -14,15 +15,15 @@ import (
 )
 
 type fakeGitHubCLI struct {
-	itemList   string
-	issues     string
-	project    string
-	fields     string
-	permission string
-	calls      [][]string
-	failOn     string
-	failError  error
-	issueStates map[string]string
+	itemList            string
+	issues              string
+	project             string
+	fields              string
+	permission          string
+	calls               [][]string
+	failOn              string
+	failError           error
+	issueStates         map[string]string
 	failStateRepository string
 }
 
@@ -53,8 +54,8 @@ func (f *fakeGitHubCLI) Run(_ context.Context, args ...string) ([]byte, error) {
 		}
 		return nil, errFakeGitHubCommand{joined}
 	}
-	if len(args) >= 3 && args[0] == "api" && args[1] == "graphql" {
-		return f.issueStateResponse(args[2])
+	if len(args) >= 4 && args[0] == "api" && args[1] == "graphql" && args[2] == "-f" {
+		return f.issueStateResponse(args[3])
 	}
 	if len(args) >= 2 && args[0] == "project" && args[1] == "item-list" {
 		return []byte(f.itemList), nil
@@ -84,7 +85,7 @@ func (f *fakeGitHubCLI) Run(_ context.Context, args ...string) ([]byte, error) {
 
 func (f *fakeGitHubCLI) issueStateResponse(queryArg string) ([]byte, error) {
 	query := strings.TrimPrefix(queryArg, "query=")
-	repositoryMatch := regexp.MustCompile(`repository\(owner:"([^"]+)", name:"([^"]+)"\)`).FindStringSubmatch(query)
+	repositoryMatch := regexp.MustCompile(`repository\(owner: "([^"]+)", name: "([^"]+)"\)`).FindStringSubmatch(query)
 	if len(repositoryMatch) != 3 {
 		return nil, errFakeGitHubCommand{"invalid issue-state query"}
 	}
@@ -92,7 +93,7 @@ func (f *fakeGitHubCLI) issueStateResponse(queryArg string) ([]byte, error) {
 	if f.failStateRepository == repository {
 		return nil, errFakeGitHubCommand{"issue-state access failed for " + repository}
 	}
-	issueMatches := regexp.MustCompile(`issue(\d+): issue\(number:(\d+)\)`).FindAllStringSubmatch(query, -1)
+	issueMatches := regexp.MustCompile(`issue(\d+): issue\(number: (\d+)\)`).FindAllStringSubmatch(query, -1)
 	response := map[string]any{"data": make(map[string]any)}
 	data := response["data"].(map[string]any)
 	for _, match := range issueMatches {
@@ -101,7 +102,7 @@ func (f *fakeGitHubCLI) issueStateResponse(queryArg string) ([]byte, error) {
 		if configured := f.issueStates[repository+"#"+number]; configured != "" {
 			state = configured
 		}
-		data[match[1]] = map[string]any{
+		data["issue"+match[1]] = map[string]any{
 			"issue": map[string]string{"state": state},
 		}
 	}
@@ -430,8 +431,8 @@ func TestSyncGitHubBacklogProjectExclusionDoesNotDisableLinkedIssueSource(t *tes
 	if len(items) != 4 {
 		t.Fatalf("backlog items = %#v, want two board items and two explicit-source issues", items)
 	}
-	if len(cli.calls) != 3 {
-		t.Fatalf("GitHub calls = %#v, want Project item-list, write-access check, and linked issue scan", cli.calls)
+	if len(cli.calls) != 5 {
+		t.Fatalf("GitHub calls = %#v, want repository access check, Project item-list, two batched issue-state lookups, and linked issue scan", cli.calls)
 	}
 }
 
@@ -682,9 +683,9 @@ func TestSyncSkipsCachedLinkedIssuesAfterWriteAccessIsRevoked(t *testing.T) {
 			t.Fatal("sync returned cached linked issues after write access was revoked")
 		}
 	}
-	if len(cli.calls) != 2 || cli.calls[0][0] != "repo" || cli.calls[0][1] != "view" ||
+	if len(cli.calls) != 5 || cli.calls[0][0] != "repo" || cli.calls[0][1] != "view" ||
 		cli.calls[1][0] != "project" || cli.calls[1][1] != "item-list" {
-		t.Fatalf("GitHub calls after permission revocation = %#v, want access check and Project item-list", cli.calls)
+		t.Fatalf("GitHub calls after permission revocation = %#v, want access check, Project item-list, and board issue-state lookups", cli.calls)
 	}
 }
 
@@ -748,8 +749,8 @@ func TestSyncGitHubProjectBacklogCachesSuccessfulOutput(t *testing.T) {
 	if err := syncGitHubProjectBacklogDefault(context.Background(), &second, cli, cfg, cache); err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
-	if len(cli.calls) != 1 {
-		t.Fatalf("gh calls = %d, want 1: %#v", len(cli.calls), cli.calls)
+	if len(cli.calls) != 4 {
+		t.Fatalf("gh calls = %d, want 2 project fetches and 2 batched state lookups: %#v", len(cli.calls), cli.calls)
 	}
 	if second.String() != first.String() {
 		t.Fatalf("cached output changed\nfirst: %q\nsecond: %q", first.String(), second.String())
@@ -804,8 +805,36 @@ func TestSyncGitHubProjectBacklogInvalidatesCacheWithoutScopeFingerprint(t *test
 	if strings.Contains(out.String(), "pre-scope-cache") {
 		t.Fatalf("sync reused cache without a repository-scope fingerprint: %q", out.String())
 	}
-	if len(cli.calls) != 1 {
-		t.Fatalf("gh calls = %d, want 1", len(cli.calls))
+	if len(cli.calls) != 2 {
+		t.Fatalf("gh calls = %d, want project fetch and batched issue-state lookup", len(cli.calls))
+	}
+}
+
+func TestGitHubProjectCacheFingerprintCoversSerializedOutput(t *testing.T) {
+	cache := githubProjectSyncCache{
+		Path:        filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:         time.Minute,
+		Fingerprint: "current-scope",
+	}
+	writeGitHubProjectSyncCache(cache, "{\"id\":\"original\"}\n")
+	content, err := os.ReadFile(cache.Path)
+	if err != nil {
+		t.Fatalf("read cache: %v", err)
+	}
+	var cached githubProjectSyncCacheFile
+	if err := json.Unmarshal(content, &cached); err != nil {
+		t.Fatalf("parse cache: %v", err)
+	}
+	cached.Output = "{\"id\":\"changed\"}\n"
+	content, err = json.Marshal(cached)
+	if err != nil {
+		t.Fatalf("encode modified cache: %v", err)
+	}
+	if err := os.WriteFile(cache.Path, content, 0o600); err != nil {
+		t.Fatalf("write modified cache: %v", err)
+	}
+	if _, ok := readGitHubProjectSyncCache(cache); ok {
+		t.Fatal("cache output changed without invalidating its fingerprint")
 	}
 }
 
@@ -834,6 +863,14 @@ func TestSyncGitHubProjectBacklogDoesNotUseExpiredCacheFallback(t *testing.T) {
 	}
 	if len(cli.calls) != 1 {
 		t.Fatalf("gh calls = %d, want 1: %#v", len(cli.calls), cli.calls)
+	}
+}
+
+func TestGitHubProjectCacheFallbackAgeHasFixedMaximum(t *testing.T) {
+	cache := githubProjectSyncCache{TTL: time.Hour}
+	cached := githubProjectSyncCacheFile{FetchedAt: time.Now().Add(-maxGitHubProjectCacheFallbackAge - time.Second)}
+	if withinGitHubProjectCacheFallbackAge(cache, cached) {
+		t.Fatal("cache fallback exceeded the fixed maximum age")
 	}
 }
 

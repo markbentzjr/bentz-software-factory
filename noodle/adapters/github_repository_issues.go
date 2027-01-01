@@ -9,8 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
-	"time"
 
 	"github.com/poteto/noodle/internal/githubrepo"
 )
@@ -26,6 +26,14 @@ type githubRepositoryIssue struct {
 type githubRepositoryIssueLabel struct {
 	Name string `json:"name"`
 }
+
+type githubIssueReference struct {
+	ID         string
+	Repository string
+	Number     int
+}
+
+const githubIssueStateBatchSize = 50
 
 func syncGitHubProjectBacklogWithSettings(
 	ctx context.Context,
@@ -64,18 +72,14 @@ func syncGitHubProjectBacklogWithSettings(
 	}
 	reportGitHubSyncWarnings(verificationWarnings)
 	cacheAllowed := len(verificationWarnings) == 0
-	if cacheAllowed {
-		if cached, ok := readGitHubProjectSyncCache(cache); ok && time.Since(cached.FetchedAt) < cache.TTL {
-			_, err := io.WriteString(out, cached.Output)
-			return err
-		}
-	}
 
 	items, err := listGitHubProjectItems(ctx, cli, cfg)
 	if err != nil {
 		if cacheAllowed {
-			if cached, ok := readGitHubProjectSyncCache(cache); ok {
-				_, writeErr := io.WriteString(out, cached.Output)
+			if cached, ok := readGitHubProjectSyncCache(cache); ok && withinGitHubProjectCacheFallbackAge(cache, cached) {
+				output, warnings := reconcileCachedGitHubProjectOutput(ctx, cli, cached.Output)
+				reportGitHubSyncWarnings(warnings)
+				_, writeErr := io.WriteString(out, output)
 				return writeErr
 			}
 		}
@@ -105,18 +109,25 @@ func githubRepositorySyncFingerprint(
 	state githubrepo.IssueState,
 ) string {
 	data, err := json.Marshal(struct {
-		Project  githubProjectConfig   `json:"project"`
-		Settings githubrepo.Settings   `json:"settings"`
-		State    githubrepo.IssueState `json:"state"`
+		ProjectionVersion int                   `json:"projection_version"`
+		Project           githubProjectConfig   `json:"project"`
+		Settings          githubrepo.Settings   `json:"settings"`
+		State             githubrepo.IssueState `json:"state"`
 	}{
-		Project:  cfg,
-		Settings: settings,
-		State:    state,
+		ProjectionVersion: 2,
+		Project:           cfg,
+		Settings:          settings,
+		State:             state,
 	})
 	if err != nil {
 		return ""
 	}
 	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func githubProjectSyncCacheFingerprint(scopeFingerprint, output string) string {
+	sum := sha256.Sum256([]byte(scopeFingerprint + "\x00" + output))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -131,10 +142,29 @@ func githubRepositoryBacklogItems(
 	for _, id := range state.CompletedIssueIDs {
 		completed[id] = struct{}{}
 	}
+	references := make([]githubIssueReference, 0, len(projectItems))
+	for _, item := range projectItems {
+		if githubrepo.IsProjectRepositoryExcluded(settings, repositoryName(item)) {
+			continue
+		}
+		id, err := projectItemRepositoryIssueID(item)
+		if err != nil {
+			continue
+		}
+		if _, done := completed[id]; done {
+			continue
+		}
+		references = append(references, githubIssueReference{
+			ID:         id,
+			Repository: repositoryName(item),
+			Number:     item.Content.Number,
+		})
+	}
+	upstreamStates, stateWarnings := lookupGitHubIssueStates(ctx, cli, references)
 	seenIDs := make(map[string]struct{})
 	seenIssueURLs := make(map[string]struct{})
 	backlogItems := make([]map[string]any, 0, len(projectItems))
-	var warnings []error
+	warnings := stateWarnings
 	for _, item := range projectItems {
 		repository := repositoryName(item)
 		if githubrepo.IsProjectRepositoryExcluded(settings, repository) {
@@ -142,6 +172,10 @@ func githubRepositoryBacklogItems(
 		}
 		if issueID, err := projectItemRepositoryIssueID(item); err == nil {
 			if _, done := completed[issueID]; done {
+				continue
+			}
+			upstreamState, known := upstreamStates[issueID]
+			if !known || upstreamState != "OPEN" {
 				continue
 			}
 			seenIDs[issueID] = struct{}{}
@@ -186,6 +220,151 @@ func githubRepositoryBacklogItems(
 		}
 	}
 	return backlogItems, warnings
+}
+
+func lookupGitHubIssueStates(
+	ctx context.Context,
+	cli githubCLI,
+	references []githubIssueReference,
+) (map[string]string, []error) {
+	byRepository := make(map[string][]githubIssueReference)
+	repositories := make([]string, 0)
+	for _, reference := range references {
+		if _, exists := byRepository[reference.Repository]; !exists {
+			repositories = append(repositories, reference.Repository)
+		}
+		byRepository[reference.Repository] = append(byRepository[reference.Repository], reference)
+	}
+
+	states := make(map[string]string, len(references))
+	var warnings []error
+	for _, repository := range repositories {
+		issues := byRepository[repository]
+		for start := 0; start < len(issues); start += githubIssueStateBatchSize {
+			end := min(start+githubIssueStateBatchSize, len(issues))
+			batch := issues[start:end]
+			query, aliases, err := githubIssueStateQuery(repository, batch)
+			if err != nil {
+				warnings = append(warnings, fmt.Errorf("skip project issues in %s after building state query: %w", repository, err))
+				continue
+			}
+			output, err := cli.Run(ctx, "api", "graphql", "-f", "query="+query)
+			if err != nil {
+				warnings = append(warnings, fmt.Errorf("skip project issues in %s after upstream state lookup failed: %w", repository, err))
+				continue
+			}
+
+			var response struct {
+				Data map[string]*struct {
+					Issue *struct {
+						State string `json:"state"`
+					} `json:"issue"`
+				} `json:"data"`
+				Errors []struct {
+					Message string `json:"message"`
+				} `json:"errors"`
+			}
+			if err := json.Unmarshal(output, &response); err != nil {
+				warnings = append(warnings, fmt.Errorf("skip project issues in %s after parsing upstream state response: %w", repository, err))
+				continue
+			}
+			if len(response.Errors) > 0 {
+				warnings = append(warnings, fmt.Errorf("GitHub returned partial issue-state results for %s: %s", repository, response.Errors[0].Message))
+			}
+			for index, reference := range batch {
+				result := response.Data[aliases[index]]
+				if result == nil || result.Issue == nil {
+					warnings = append(warnings, fmt.Errorf("skip project issue %s#%d because its upstream state is unavailable", repository, reference.Number))
+					continue
+				}
+				state := strings.ToUpper(strings.TrimSpace(result.Issue.State))
+				if state != "OPEN" && state != "CLOSED" {
+					warnings = append(warnings, fmt.Errorf("skip project issue %s#%d because GitHub returned an unknown state %q", repository, reference.Number, result.Issue.State))
+					continue
+				}
+				states[reference.ID] = state
+			}
+		}
+	}
+	return states, warnings
+}
+
+func githubIssueStateQuery(repository string, references []githubIssueReference) (string, []string, error) {
+	parts := strings.Split(repository, "/")
+	if len(parts) != 2 || strings.TrimSpace(parts[0]) == "" || strings.TrimSpace(parts[1]) == "" {
+		return "", nil, fmt.Errorf("invalid repository name %q", repository)
+	}
+	owner, _ := json.Marshal(parts[0])
+	name, _ := json.Marshal(parts[1])
+	var query strings.Builder
+	fmt.Fprintf(&query, "query { repository(owner: %s, name: %s) { ", owner, name)
+	aliases := make([]string, len(references))
+	for index, reference := range references {
+		if reference.Number <= 0 {
+			return "", nil, fmt.Errorf("invalid issue number %d", reference.Number)
+		}
+		aliases[index] = "issue" + strconv.Itoa(index)
+		fmt.Fprintf(&query, "%s: issue(number: %d) { state } ", aliases[index], reference.Number)
+	}
+	query.WriteString("} }")
+	return query.String(), aliases, nil
+}
+
+func reconcileCachedGitHubProjectOutput(ctx context.Context, cli githubCLI, output string) (string, []error) {
+	type cachedBacklogIssue struct {
+		Repository  string `json:"repository"`
+		IssueNumber int    `json:"issue_number"`
+		ContentType string `json:"content_type"`
+	}
+	type cachedLine struct {
+		raw       string
+		reference *githubIssueReference
+	}
+
+	lines := make([]cachedLine, 0)
+	references := make([]githubIssueReference, 0)
+	var warnings []error
+	for lineNumber, raw := range strings.Split(output, "\n") {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		line := cachedLine{raw: raw}
+		var item cachedBacklogIssue
+		if err := json.Unmarshal([]byte(raw), &item); err != nil {
+			warnings = append(warnings, fmt.Errorf("skip malformed cached backlog line %d: %w", lineNumber+1, err))
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(item.ContentType), "Issue") {
+			id, err := githubrepo.IssueID(item.Repository, item.IssueNumber)
+			if err != nil {
+				warnings = append(warnings, fmt.Errorf("skip cached issue on line %d because its repository or number is invalid: %w", lineNumber+1, err))
+				continue
+			}
+			reference := githubIssueReference{
+				ID:         id,
+				Repository: strings.ToLower(strings.TrimSpace(item.Repository)),
+				Number:     item.IssueNumber,
+			}
+			line.reference = &reference
+			references = append(references, reference)
+		}
+		lines = append(lines, line)
+	}
+	states, stateWarnings := lookupGitHubIssueStates(ctx, cli, references)
+	warnings = append(warnings, stateWarnings...)
+
+	var reconciled strings.Builder
+	for _, line := range lines {
+		if line.reference != nil {
+			state, known := states[line.reference.ID]
+			if !known || state != "OPEN" {
+				continue
+			}
+		}
+		reconciled.WriteString(line.raw)
+		reconciled.WriteByte('\n')
+	}
+	return reconciled.String(), warnings
 }
 
 func projectItemRepositoryIssueID(item githubProjectItem) (string, error) {

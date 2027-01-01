@@ -4,7 +4,9 @@
 - `excluded_project_repositories` filters Project-board items only. An explicit `issue_sources` entry remains active until unlinked.
 - Linked sources require `WRITE`, `MAINTAIN`, or `ADMIN` from `gh repo view` when linked and before every backlog sync.
 - Access checks run before reading the sync cache. A revoked source cannot reappear from cached backlog output.
-- The sync cache fingerprint includes the Project owner and number, repository settings, and local issue-completion state. Cache files without a fingerprint are ignored.
+- Project issue state is re-read from GitHub in repository batches on every sync. Closed issues and issues whose state cannot be verified are omitted; lookup failures are reported as adapter warnings.
+- Cache output is only a fallback when the Project fetch fails. Fallback age is capped at five minutes and issue state is revalidated before any cached issue is emitted. The fingerprint covers the projection version, Project owner and number, repository settings, local issue-completion state, and serialized output.
+- `context canceled` in a `sync.degraded` event comes from the loop's context-aware adapter runner being canceled. The GitHub adapter's own 45-second timeout would report `context deadline exceeded`; repeated cancellation is not evidence of an adapter timeout bug.
 - Direct issues use stable IDs derived from normalized `owner/repo` and issue number. Their metadata includes `repository_url` and `issue_url`, so the scheduler routes them through `factory-issue`.
 - Direct issue completion is local in `.noodle/github-repository-issues.json`; it does not close GitHub issues.
 - Unlinking a source clears its local completion markers. If Noodle cannot clear those markers, the API restores the source instead of reporting a partial unlink.
