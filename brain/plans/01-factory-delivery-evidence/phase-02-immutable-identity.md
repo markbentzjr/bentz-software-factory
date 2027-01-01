@@ -10,7 +10,7 @@ Replace positional identity with immutable stage and attempt IDs across canonica
 
 - `noodle/internal/state/state.go` and `noodle/internal/ingest/types.go`: add `StageID`, immutable `AttemptID`, topology version, and identity fields on stage/pending-review/merge-recovery nodes and event payloads. Keep `stage_index` as ordering/display metadata only.
 - `noodle/internal/reducer/reducer.go`: resolve canonical mutations by stage/attempt identity, validate referenced identity structurally, mint deterministic IDs for admitted topology mutations, and preserve IDs across reorder/reset/insertion.
-- `noodle/loop/model_routing.go`, `noodle/loop/cook_spawn.go`, and `noodle/loop/util.go`: plan and dispatch by canonical stage ID, carry identity in cook handles, include it in the prompt header, and pass `NOODLE_STAGE_ID`/`NOODLE_ATTEMPT_ID` in dispatch environment variables.
+- `noodle/internal/dispatch/dispatch.go`, `noodle/loop/model_routing.go`, `noodle/loop/cook_spawn.go`, and identity-bearing control/pending-review/merge-recovery callers: plan and dispatch by canonical stage ID, carry identity in cook handles, include it in the prompt header, pass `NOODLE_STAGE_ID`/`NOODLE_ATTEMPT_ID` in dispatch environment variables, and remove positional lookup authority from those caller surfaces.
 
 ## Data structures
 

@@ -4,19 +4,20 @@ Back to [[plans/01-factory-delivery-evidence/overview]]
 
 ## Goal
 
-Remove positional dual-write synchronization as a live mutation mechanism so inserted, reset, reordered, and metadata-bearing stages cannot be erased by unrelated legacy writes.
+Remove positional dual-write synchronization as a live mutation mechanism, define canonical scheduler amendment/replacement before reverse sync disappears, and keep the external orders projection strictly legacy-compatible.
 
 ## Changes
 
-- `noodle/loop/canonical_checkpoint.go`: confine legacy-to-canonical synthesis to initial bootstrap or explicit disaster recovery, assign deterministic legacy stage IDs during that import, and delete live reverse-sync behavior.
-- `noodle/loop/state_orders.go` and `noodle/internal/projection/projection.go`: make `orders.json` a complete output projection of canonical topology, including immutable IDs/class metadata, exact insertion/reordering, and stage status. Runtime mutation callers no longer write orders first.
-- `noodle/loop/pending_review.go` and dispatch/control callers: read canonical topology directly and use projection only as an external view. Focused tests replace legacy dual-write expectations.
+- `noodle/loop/canonical_checkpoint.go` and `noodle/loop/state_orders.go`: confine legacy-to-canonical synthesis to initial bootstrap or explicit disaster recovery, assign deterministic legacy stage IDs during that import, delete live reverse-sync behavior, and make runtime admission/mutation planning read canonical state rather than `orders.json`.
+- `noodle/internal/reducer/reducer.go` and topology tests: implement `order_topology_amended` and `order_topology_replaced` with expected topology versions, immutable stage IDs, atomic pending-suffix amendment, busy/terminal-stage immutability, terminal replacement history, removal of legacy superseded-cook cancellation as an admission side effect, and fail-closed validation for omitted or redefined busy stages.
+- `noodle/internal/projection/projection.go` and projection/dispatch/control caller tests: regenerate complete `orders.json` as an external legacy-valid projection, map canonical statuses only through the documented compatibility mapping, place canonical IDs/classes/status detail in `extra`, and migrate dispatch/pending-review/control/order-preparation callers to canonical state. Runtime mutation callers no longer write orders first, and a missing/corrupt projection is regenerated rather than treated as corrupt scheduler input.
 
 ## Data structures
 
 - `CanonicalTopology`: ordered identity-bearing stage list plus per-order topology version.
-- `LegacyOrderProjection`: complete derived view, never a mutation source while canonical state exists.
-- `BootstrapImport`: one-way legacy input with deterministic IDs, original ordering, and explicit provenance.
+- `TopologyAmendment`: expected version, retained-stage identity correlation, exact pending-suffix operations, pre-minted stage IDs, and class metadata.
+- `TopologyReplacement`: external order ID, terminal predecessor generation identity, replacement topology, fresh pre-minted IDs, and canonical replacement-history reference.
+- `LegacyOrderProjection`: complete derived view using only the existing external status enum, never a mutation source while canonical state exists.
 
 ## Routing
 
@@ -24,6 +25,6 @@ Use Claude with `claude-opus-4-6` for the redesign review and Codex with `gpt-5.
 
 ## Verification
 
-- Static: projection, checkpoint, dispatch, and state-order tests pass. Live loop code no longer calls reverse synchronization after canonical bootstrap.
-- Runtime: prove insertion/reset/reorder round-trips from canonical state into a complete projection and dispatch uses canonical identity rather than positional legacy rows.
-- Write or alter a stale legacy/projection row in a test after bootstrap and prove the next mutation does not erase canonical-only locator, migration, class, or approval metadata. Startup regenerates projection from canonical state.
+- Static: projection, checkpoint, reducer, dispatch, and state-order tests pass. Live loop code no longer calls reverse synchronization after canonical bootstrap, and `orders.json` always validates under the existing `orderx` enum.
+- Runtime: prove insertion/reset/reorder round-trips from canonical state into a complete projection, scheduler amendment cannot drop or mutate a busy/terminal stage, terminal replacement preserves retired topology history, and dispatch uses canonical identity rather than positional legacy rows.
+- Write or alter a stale legacy/projection row in a test after bootstrap and prove the next mutation does not erase canonical-only locator, migration, class, or approval metadata. Startup regenerates projection from canonical state before dispatch.
