@@ -68,7 +68,7 @@ var (
 	secretValuePattern       = regexp.MustCompile(`(?i)(authorization|api[-_]?key|(?:access|refresh|github)[_-]?token|client[_-]?secret|token|secret|password)(\s*[:=]\s*)[^\r\n]*`)
 	quotedKeySecretPattern   = regexp.MustCompile(`(?i)("(?:authorization|api[-_]?key|(?:access|refresh|github)[_-]?token|client[_-]?secret|token|secret|password)"\s*:\s*)"[^"]*"`)
 	quotedValueSecretPattern = regexp.MustCompile(`(?i)\b((?:authorization|api[-_]?key|(?:access|refresh|github)[_-]?token|client[_-]?secret|token|secret|password)\s*:\s*)"[^"]*"`)
-	escapedKeySecretPattern  = regexp.MustCompile(`(?i)(\\"(?:authorization|api[-_]?key|(?:access|refresh|github)[_-]?token|client[_-]?secret|token|secret|password)\\"\s*:\s*\\").*?(\\")`)
+	escapedKeySecretPattern  = regexp.MustCompile(`(?i)(\\+"(?:authorization|api[-_]?key|(?:access|refresh|github)[_-]?token|client[_-]?secret|token|secret|password)\\+"\s*:\s*\\+").*?(\\+")`)
 )
 
 func redactCommandOutput(output string) string {
