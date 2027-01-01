@@ -1,0 +1,6 @@
+# Kyron manual rollup recovery
+
+- On 2027-01-01 the user explicitly overrode the normal factory rule against merging target-repository PRs and directed a manual “fix all issues and merge all PRs” recovery for `markbentzjr/kyron`.
+- The manual rollup branch `integration/merge-all-prs` merged every `noodle/gh-markbentzjr-kyron-13` through `-21` branch, fixed the CI smoke-seed/canary mismatch, rotated the mismatched pack-index signing key, and merged as PR #31 (`bc042ab`). GitHub automatically marked dependent draft PRs #23-#30 as merged because their head commits became ancestors of `main`; issues #13-#18 closed through the rollup body.
+- The live `data-packs` release index had valid pack bytes but its signature did not verify under the bundled app public key. The recovery generated a fresh ECDSA P-256 keypair locally, stored the private key only in the `PACK_SIGNING_KEY` GitHub Actions secret, uploaded a re-signed `index.json.sig`, committed the new public key, and never printed or committed private-key material. `tools/coverage/verify_pack_artifacts.py` then passed 29/29 rows.
+- `.noodle/orders-next.json` was intentionally written as an empty schedule (`{"action_needed":[],"orders":[]}`) so the Noodle loop would not duplicate the manual recovery while the scheduler order was active.
