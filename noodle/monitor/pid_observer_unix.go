@@ -4,31 +4,27 @@ package monitor
 
 import (
 	"path/filepath"
-	"syscall"
 
 	"github.com/poteto/noodle/internal/procx"
 )
 
 func terminateSessionByPID(runtimeDir, sessionID string) {
-	signalSessionByPID(runtimeDir, sessionID, syscall.SIGTERM)
+	if pid := sessionPID(runtimeDir, sessionID); pid > 0 {
+		_ = procx.TerminateProcessTree(pid)
+	}
 }
 
 func forceKillSessionByPID(runtimeDir, sessionID string) {
-	signalSessionByPID(runtimeDir, sessionID, syscall.SIGKILL)
+	if pid := sessionPID(runtimeDir, sessionID); pid > 0 {
+		_ = procx.ForceKillProcessTree(pid)
+	}
 }
 
-func signalSessionByPID(runtimeDir, sessionID string, signal syscall.Signal) {
+func sessionPID(runtimeDir, sessionID string) int {
 	pidPath := filepath.Join(runtimeDir, "sessions", sessionID, "process.json")
 	pid, err := procx.ReadPIDFile(pidPath)
-	if err != nil || !procx.IsPIDAlive(pid) {
-		return
+	if err != nil {
+		return 0
 	}
-	// Try signaling the process group first.
-	pgid, err := syscall.Getpgid(pid)
-	if err == nil {
-		_ = syscall.Kill(-pgid, signal)
-		return
-	}
-	// Fall back to signaling just the process.
-	_ = syscall.Kill(pid, signal)
+	return pid
 }
