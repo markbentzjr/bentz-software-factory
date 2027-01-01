@@ -36,5 +36,11 @@ one repository's markers so Noodle can consider its open issues again.
 The successful-output cache is an offline fallback, not a positive cache: every normal sync
 fetches fresh Project data. The cached output is used only when the Project item fetch fails,
 and only within the bounded fallback age. Cached issue rows are re-checked against upstream
-issue state before they are emitted; if no cached issue state can be confirmed during an
-outage, the sync fails instead of emitting an empty or unverified backlog.
+issue state before they are emitted; if any cached issue state cannot be confirmed during an
+outage, the sync fails instead of emitting an empty, partial, or unverified backlog.
+
+Issue-backed Project rows are authoritative only after their upstream issue state is verified.
+If any such row cannot be verified, the sync fails without emitting partially confirmed output.
+A successful empty response therefore represents a genuinely empty actionable backlog: every
+issue-backed reference was confirmed closed, filtered, or locally completed, or there were no
+actionable Project rows.

@@ -331,13 +331,16 @@ func TestNumberedIssueBackedProjectItemMissingTypeIsSkippedWithWarning(t *testin
 	}}
 	cli := &fakeGitHubCLI{}
 
-	items, warnings := githubRepositoryBacklogItems(
+	items, warnings, verificationErr := githubRepositoryBacklogItems(
 		context.Background(),
 		cli,
 		projectItems,
 		githubrepo.EmptySettings(),
 		githubrepo.IssueState{},
 	)
+	if verificationErr != nil {
+		t.Fatalf("invalid reference produced an upstream verification error: %v", verificationErr)
+	}
 	if len(items) != 0 {
 		t.Fatalf("numbered issue-backed item without content.type remained actionable: %#v", items)
 	}
@@ -545,6 +548,18 @@ func TestSyncFailsClosedForInvalidProjectIssueReferences(t *testing.T) {
 			name:     "invalid issue number",
 			itemList: `{"items":[{"id":"PVTI_invalid_number","title":"Invalid issue number","repository":"markbentzjr/project-dashboard","content":{"number":0,"repository":"markbentzjr/project-dashboard","title":"Invalid issue number","type":"Issue","url":"https://github.com/markbentzjr/project-dashboard/issues/0"}}]}`,
 		},
+		{
+			name:     "url repository mismatch",
+			itemList: `{"items":[{"id":"PVTI_url_repo_mismatch","title":"URL repository mismatch","repository":"markbentzjr/project-dashboard","content":{"number":2,"repository":"markbentzjr/project-dashboard","title":"URL repository mismatch","type":"Issue","url":"https://github.com/other/repo/issues/2"}}]}`,
+		},
+		{
+			name:     "url number mismatch",
+			itemList: `{"items":[{"id":"PVTI_url_number_mismatch","title":"URL number mismatch","repository":"markbentzjr/project-dashboard","content":{"number":2,"repository":"markbentzjr/project-dashboard","title":"URL number mismatch","type":"Issue","url":"https://github.com/markbentzjr/project-dashboard/issues/99"}}]}`,
+		},
+		{
+			name:     "malformed url",
+			itemList: `{"items":[{"id":"PVTI_malformed_url","title":"Malformed URL","repository":"markbentzjr/project-dashboard","content":{"number":2,"repository":"markbentzjr/project-dashboard","title":"Malformed URL","type":"Issue","url":"https://github.com/markbentzjr/project-dashboard/pull/2"}}]}`,
+		},
 	}
 
 	for _, tc := range tests {
@@ -562,7 +577,7 @@ func TestSyncFailsClosedForInvalidProjectIssueReferences(t *testing.T) {
 	}
 }
 
-func TestSyncKeepsHealthyProjectRepositoryWhenIssueStateLookupFails(t *testing.T) {
+func TestSyncFailsClosedWhenAnyProjectRepositoryIssueStateLookupFails(t *testing.T) {
 	cli := &fakeGitHubCLI{
 		itemList:            githubProjectItemsWithRepositoriesFixture,
 		failStateRepository: "contributor/repo",
@@ -580,12 +595,11 @@ func TestSyncKeepsHealthyProjectRepositoryWhenIssueStateLookupFails(t *testing.T
 		settings,
 		githubrepo.IssueState{},
 	)
-	if err != nil {
-		t.Fatalf("sync should continue after one repository state lookup fails: %v", err)
+	if err == nil {
+		t.Fatal("sync succeeded even though one repository issue-state lookup failed")
 	}
-	items := decodeBacklogOutput(t, out.String())
-	if len(items) != 1 || items[0]["issue_url"] != "https://github.com/markbentzjr/project-dashboard/issues/4" {
-		t.Fatalf("backlog items after partial state lookup failure = %#v, want only the healthy repository issue", items)
+	if out.Len() != 0 {
+		t.Fatalf("partial upstream verification emitted backlog output: %q", out.String())
 	}
 }
 
@@ -1218,6 +1232,50 @@ func TestCacheFallbackFailsWhenNoCachedIssueStatesCanBeConfirmed(t *testing.T) {
 	}
 	if fallback.Len() != 0 {
 		t.Fatalf("unconfirmed cached backlog was emitted during outage: %q", fallback.String())
+	}
+}
+
+func TestCacheFallbackFailsWhenAnyCachedIssueStateCannotBeConfirmed(t *testing.T) {
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  5 * time.Minute,
+	}
+	cli := &fakeGitHubCLI{itemList: githubProjectTwoIssueItemsFixture}
+	cfg := githubProjectConfig{Owner: "markbentzjr", Number: "2"}
+	var first bytes.Buffer
+	if err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&first,
+		cli,
+		cfg,
+		cache,
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	); err != nil {
+		t.Fatalf("initial sync: %v", err)
+	}
+	if len(decodeBacklogOutput(t, first.String())) != 2 {
+		t.Fatalf("initial sync did not cache both open issues: %q", first.String())
+	}
+
+	cli.failOn = "project item-list"
+	cli.issueStateRawOutput = realGitHubPartialOpenIssueStatesCLIOutput
+	cli.issueStateRawError = errFakeGitHubCommand{"graphql partial failure"}
+	var fallback bytes.Buffer
+	err := syncGitHubProjectBacklogWithSettings(
+		context.Background(),
+		&fallback,
+		cli,
+		cfg,
+		cache,
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	)
+	if err == nil {
+		t.Fatal("cache fallback succeeded with a partially confirmed cached backlog")
+	}
+	if fallback.Len() != 0 {
+		t.Fatalf("partially confirmed cache fallback emitted backlog output: %q", fallback.String())
 	}
 }
 

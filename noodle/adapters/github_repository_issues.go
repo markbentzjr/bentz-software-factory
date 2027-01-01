@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -89,8 +90,11 @@ func syncGitHubProjectBacklogWithSettings(
 		return err
 	}
 
-	backlogItems, issueWarnings := githubRepositoryBacklogItems(ctx, cli, items, verifiedSettings, state)
+	backlogItems, issueWarnings, verificationErr := githubRepositoryBacklogItems(ctx, cli, items, verifiedSettings, state)
 	reportGitHubSyncWarnings(issueWarnings)
+	if verificationErr != nil {
+		return verificationErr
+	}
 
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
@@ -117,7 +121,7 @@ func githubRepositorySyncFingerprint(
 		Settings          githubrepo.Settings   `json:"settings"`
 		State             githubrepo.IssueState `json:"state"`
 	}{
-		ProjectionVersion: 2,
+		ProjectionVersion: 3,
 		Project:           cfg,
 		Settings:          settings,
 		State:             state,
@@ -140,12 +144,13 @@ func githubRepositoryBacklogItems(
 	projectItems []githubProjectItem,
 	settings githubrepo.Settings,
 	state githubrepo.IssueState,
-) ([]map[string]any, []error) {
+) ([]map[string]any, []error, error) {
 	completed := make(map[string]struct{}, len(state.CompletedIssueIDs))
 	for _, id := range state.CompletedIssueIDs {
 		completed[id] = struct{}{}
 	}
 	references := make([]githubIssueReference, 0, len(projectItems))
+	referenceSeen := make(map[string]struct{}, len(projectItems))
 	for _, item := range projectItems {
 		if githubrepo.IsProjectRepositoryExcluded(settings, repositoryName(item)) {
 			continue
@@ -160,6 +165,10 @@ func githubRepositoryBacklogItems(
 		if _, done := completed[id]; done {
 			continue
 		}
+		if _, duplicate := referenceSeen[id]; duplicate {
+			continue
+		}
+		referenceSeen[id] = struct{}{}
 		references = append(references, githubIssueReference{
 			ID:         id,
 			Repository: repositoryName(item),
@@ -171,6 +180,8 @@ func githubRepositoryBacklogItems(
 	seenIssueURLs := make(map[string]struct{})
 	backlogItems := make([]map[string]any, 0, len(projectItems))
 	warnings := stateWarnings
+	unconfirmedIssues := make([]string, 0)
+	unconfirmedSeen := make(map[string]struct{})
 	for _, item := range projectItems {
 		repository := repositoryName(item)
 		if githubrepo.IsProjectRepositoryExcluded(settings, repository) {
@@ -186,7 +197,14 @@ func githubRepositoryBacklogItems(
 				continue
 			}
 			upstreamState, known := upstreamStates[issueID]
-			if !known || upstreamState != "OPEN" {
+			if !known {
+				if _, reported := unconfirmedSeen[issueID]; !reported {
+					unconfirmedSeen[issueID] = struct{}{}
+					unconfirmedIssues = append(unconfirmedIssues, fmt.Sprintf("%s#%d", repository, item.Content.Number))
+				}
+				continue
+			}
+			if upstreamState != "OPEN" {
 				continue
 			}
 			seenIDs[issueID] = struct{}{}
@@ -230,7 +248,14 @@ func githubRepositoryBacklogItems(
 			backlogItems = append(backlogItems, backlogItem)
 		}
 	}
-	return backlogItems, warnings
+	if len(unconfirmedIssues) > 0 {
+		return backlogItems, warnings, fmt.Errorf(
+			"upstream issue-state verification incomplete: %d project issue states unconfirmed (%s)",
+			len(unconfirmedIssues),
+			strings.Join(unconfirmedIssues, ", "),
+		)
+	}
+	return backlogItems, warnings, nil
 }
 
 func lookupGitHubIssueStates(
@@ -344,6 +369,7 @@ func reconcileCachedGitHubProjectOutput(ctx context.Context, cli githubCLI, outp
 
 	lines := make([]cachedLine, 0)
 	references := make([]githubIssueReference, 0)
+	referenceSeen := make(map[string]struct{})
 	var warnings []error
 	for lineNumber, raw := range strings.Split(output, "\n") {
 		if strings.TrimSpace(raw) == "" {
@@ -367,7 +393,10 @@ func reconcileCachedGitHubProjectOutput(ctx context.Context, cli githubCLI, outp
 				Number:     item.IssueNumber,
 			}
 			line.reference = &reference
-			references = append(references, reference)
+			if _, duplicate := referenceSeen[reference.ID]; !duplicate {
+				referenceSeen[reference.ID] = struct{}{}
+				references = append(references, reference)
+			}
 		}
 		lines = append(lines, line)
 	}
@@ -385,8 +414,20 @@ func reconcileCachedGitHubProjectOutput(ctx context.Context, cli githubCLI, outp
 		reconciled.WriteString(line.raw)
 		reconciled.WriteByte('\n')
 	}
-	if len(references) > 0 && len(states) == 0 {
-		return "", warnings, errors.New("cache fallback could not confirm any cached issue upstream states")
+	if len(references) > 0 {
+		unconfirmed := make([]string, 0)
+		for _, reference := range references {
+			if _, confirmed := states[reference.ID]; !confirmed {
+				unconfirmed = append(unconfirmed, fmt.Sprintf("%s#%d", reference.Repository, reference.Number))
+			}
+		}
+		if len(unconfirmed) > 0 {
+			return "", warnings, fmt.Errorf(
+				"cache fallback could not confirm %d cached issue upstream states (%s)",
+				len(unconfirmed),
+				strings.Join(unconfirmed, ", "),
+			)
+		}
 	}
 	return reconciled.String(), warnings, nil
 }
@@ -420,7 +461,47 @@ func projectItemRepositoryIssueID(item githubProjectItem) (string, error) {
 	if repository == "" {
 		return "", errors.New("project issue has no repository")
 	}
+	if rawURL := strings.TrimSpace(item.Content.URL); rawURL != "" {
+		if err := validateProjectItemIssueURL(rawURL, repository, item.Content.Number); err != nil {
+			return "", err
+		}
+	}
 	return githubrepo.IssueID(repository, item.Content.Number)
+}
+
+func validateProjectItemIssueURL(rawURL, repository string, number int) error {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return fmt.Errorf("project issue content.url is invalid: %w", err)
+	}
+	if !strings.EqualFold(parsed.Scheme, "https") || !strings.EqualFold(parsed.Host, "github.com") || parsed.User != nil {
+		return fmt.Errorf("project issue content.url %q is not a github.com issue URL", rawURL)
+	}
+	if parsed.RawQuery != "" || parsed.Fragment != "" {
+		return fmt.Errorf("project issue content.url %q has query or fragment components", rawURL)
+	}
+	path := strings.TrimSuffix(parsed.Path, "/")
+	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	if len(parts) != 4 || parts[0] == "" || parts[1] == "" || parts[2] != "issues" {
+		return fmt.Errorf("project issue content.url %q is not a github.com issue URL", rawURL)
+	}
+	issueNumber, err := strconv.Atoi(parts[3])
+	if err != nil || issueNumber <= 0 {
+		return fmt.Errorf("project issue content.url %q has invalid issue number %q", rawURL, parts[3])
+	}
+	urlRepository, err := githubrepo.NormalizeRepositoryName(parts[0] + "/" + parts[1])
+	if err != nil {
+		return fmt.Errorf("project issue content.url %q has invalid repository %q", rawURL, parts[0]+"/"+parts[1])
+	}
+	if urlRepository != repository || issueNumber != number {
+		return fmt.Errorf(
+			"project issue content.url %q does not match %s#%d",
+			rawURL,
+			repository,
+			number,
+		)
+	}
+	return nil
 }
 
 func listGitHubRepositoryIssues(ctx context.Context, cli githubCLI, repository string) ([]githubRepositoryIssue, error) {
