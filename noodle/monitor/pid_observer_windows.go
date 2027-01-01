@@ -3,8 +3,6 @@
 package monitor
 
 import (
-	"errors"
-	"os"
 	"path/filepath"
 
 	"github.com/poteto/noodle/internal/procx"
@@ -15,13 +13,7 @@ func terminateSessionByPID(runtimeDir, sessionID string) {
 	if !ok {
 		return
 	}
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		return
-	}
-	if err := process.Signal(os.Interrupt); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		_ = process.Kill()
-	}
+	_ = procx.TerminateProcessTree(pid)
 }
 
 func forceKillSessionByPID(runtimeDir, sessionID string) {
@@ -29,11 +21,7 @@ func forceKillSessionByPID(runtimeDir, sessionID string) {
 	if !ok {
 		return
 	}
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		return
-	}
-	_ = process.Kill()
+	_ = procx.ForceKillProcessTree(pid)
 }
 
 func sessionPID(runtimeDir, sessionID string) (int, bool) {

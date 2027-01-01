@@ -12,11 +12,10 @@ import (
 	"time"
 )
 
-// ProcessHandle wraps an os/exec.Cmd with lifecycle primitives for child
-// process management. It replaces what the tmux dispatcher provided: process isolation,
-// liveness checking, and graceful shutdown.
+// ProcessHandle tracks a session's process and its descendants.
 type ProcessHandle struct {
-	cmd *exec.Cmd
+	cmd  *exec.Cmd
+	tree processTree
 
 	stdin  io.WriteCloser
 	stdout io.ReadCloser
@@ -30,14 +29,18 @@ type ProcessHandle struct {
 	exited   bool
 }
 
-// processMetadata is written to process.json for crash recovery.
 type processMetadata struct {
 	PID       int       `json:"pid"`
 	SessionID string    `json:"session_id"`
 	StartedAt time.Time `json:"started_at"`
 }
 
-// StartProcess spawns a child process with process group isolation and
+type processTree interface {
+	ForceKill() error
+	Close() error
+}
+
+// StartProcess spawns a child process with process-tree isolation and
 // returns a handle for lifecycle management.
 func StartProcess(cmd *exec.Cmd) (*ProcessHandle, error) {
 	configureChildProcess(cmd)
@@ -59,8 +62,16 @@ func StartProcess(cmd *exec.Cmd) (*ProcessHandle, error) {
 		return nil, ProcessStartError{Cause: err}
 	}
 
+	tree, err := attachChildProcessTree(cmd)
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return nil, ProcessStartError{Cause: fmt.Errorf("attach process tree: %w", err)}
+	}
+
 	h := &ProcessHandle{
 		cmd:    cmd,
+		tree:   tree,
 		stdin:  stdin,
 		stdout: stdout,
 		stderr: stderr,
@@ -98,18 +109,25 @@ func (h *ProcessHandle) ExitCode() (int, bool) {
 	return h.exitCode, h.exited
 }
 
-// Terminate sends SIGTERM to the process group and returns immediately.
+// Terminate requests a graceful stop of the session process.
 func (h *ProcessHandle) Terminate() error {
 	return terminateProcess(h.cmd)
 }
 
-// ForceKill sends SIGKILL to the process group and returns immediately.
+// ForceKill terminates the process tree and waits for it to exit.
 func (h *ProcessHandle) ForceKill() error {
+	if h.tree != nil {
+		return h.tree.ForceKill()
+	}
 	return forceKillProcess(h.cmd)
 }
 
 func (h *ProcessHandle) wait() {
 	err := h.cmd.Wait()
+	var treeErr error
+	if h.tree != nil {
+		treeErr = h.tree.Close()
+	}
 	h.mu.Lock()
 	h.exited = true
 	if err != nil {
@@ -118,6 +136,8 @@ func (h *ProcessHandle) wait() {
 		} else {
 			h.exitCode = -1
 		}
+	} else if treeErr != nil {
+		h.exitCode = -1
 	}
 	h.mu.Unlock()
 	h.doneOnce.Do(func() { close(h.done) })
