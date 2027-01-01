@@ -65,6 +65,7 @@ func TestProjectDirFlagRegistered(t *testing.T) {
 }
 
 func TestResolveProjectDirDefaultsToCwd(t *testing.T) {
+	t.Setenv("NOODLE_PROJECT_DIR", "")
 	cwd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
