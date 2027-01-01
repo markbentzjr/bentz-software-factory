@@ -513,9 +513,10 @@ func (l *Loop) requeueStaleMerge(md mergeRecoveryStage) error {
 				Runtime: md.stage.Runtime,
 			},
 		},
-		worktreeName: md.stage.Merge.WorktreeName,
-		worktreePath: l.worktreePath(md.stage.Merge.WorktreeName),
-		session:      &adoptedSession{id: "crash-recovery", status: "completed"},
+		worktreeName:  md.stage.Merge.WorktreeName,
+		worktreePath:  l.worktreePath(md.stage.Merge.WorktreeName),
+		mergeRecovery: md.stage.Merge,
+		session:       &adoptedSession{id: "crash-recovery", status: "completed"},
 	}
 	if l.mergeQueue != nil {
 		l.mergeQueue.Enqueue(MergeRequest{Cook: cook})
