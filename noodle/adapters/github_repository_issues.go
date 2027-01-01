@@ -442,19 +442,38 @@ func reconcileCachedGitHubProjectOutput(ctx context.Context, cli githubCLI, outp
 			validationErrors = append(validationErrors, fmt.Errorf("malformed cached backlog line %d: %w", lineNumber+1, err))
 			continue
 		}
+		rawID, hasID := object["id"]
+		var backlogID string
+		var idErr error
+		if !hasID {
+			idErr = errors.New("backlog item id is missing")
+		} else if err := json.Unmarshal(rawID, &backlogID); err != nil {
+			idErr = err
+		} else if strings.TrimSpace(backlogID) == "" {
+			idErr = errors.New("backlog item id is empty")
+		}
+		if idErr != nil {
+			validationErrors = append(validationErrors, fmt.Errorf("malformed cached backlog line %d: %w", lineNumber+1, idErr))
+			continue
+		}
 		var item cachedBacklogIssue
 		if err := json.Unmarshal([]byte(raw), &item); err != nil {
 			validationErrors = append(validationErrors, fmt.Errorf("malformed cached backlog line %d: %w", lineNumber+1, err))
 			continue
 		}
-		if strings.EqualFold(strings.TrimSpace(item.ContentType), "Issue") {
-			id, err := githubrepo.IssueID(item.Repository, item.IssueNumber)
+		contentType := strings.TrimSpace(item.ContentType)
+		if contentType == "" && item.IssueNumber != 0 {
+			validationErrors = append(validationErrors, fmt.Errorf("cached issue on line %d is missing content_type", lineNumber+1))
+			continue
+		}
+		if strings.EqualFold(contentType, "Issue") {
+			issueID, err := githubrepo.IssueID(item.Repository, item.IssueNumber)
 			if err != nil {
 				validationErrors = append(validationErrors, fmt.Errorf("cached issue on line %d has invalid repository or number: %w", lineNumber+1, err))
 				continue
 			}
 			reference := githubIssueReference{
-				ID:         id,
+				ID:         issueID,
 				Repository: strings.ToLower(strings.TrimSpace(item.Repository)),
 				Number:     item.IssueNumber,
 			}

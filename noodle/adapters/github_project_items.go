@@ -36,7 +36,7 @@ func githubProjectBacklogItem(item githubProjectItem) map[string]any {
 		out["issue_number"] = item.Content.Number
 	}
 	issueURL := strings.TrimSpace(item.Content.URL)
-	if issueURL == "" && item.Content.Number > 0 && repository != "" {
+	if issueURL == "" && strings.EqualFold(strings.TrimSpace(item.Content.Type), "Issue") && item.Content.Number > 0 && repository != "" {
 		issueURL = fmt.Sprintf("%s/issues/%d", repositoryURL(repository), item.Content.Number)
 	}
 	if issueURL != "" {

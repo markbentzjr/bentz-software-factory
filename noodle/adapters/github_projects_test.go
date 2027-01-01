@@ -1506,8 +1506,10 @@ func TestMalformedCachedBacklogInvalidatesFallback(t *testing.T) {
 	}{
 		{name: "malformed only", output: `{"broken"` + "\n"},
 		{name: "non object line", output: `null` + "\n"},
+		{name: "missing item id", output: `{}` + "\n"},
 		{name: "malformed plus valid", output: `{"broken"` + "\n" + validIssueLine + "\n"},
 		{name: "invalid cached issue reference", output: `{"id":"bad","repository":"not a repository","issue_number":1,"content_type":"Issue"}` + "\n"},
+		{name: "cached issue metadata missing type", output: `{"id":"bad","repository":"markbentzjr/project-dashboard","issue_number":2}` + "\n"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
