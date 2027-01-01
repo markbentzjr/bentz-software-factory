@@ -122,8 +122,9 @@ type DevinConfig struct {
 
 // ServerConfig controls the web UI server.
 type ServerConfig struct {
-	Port    int   `toml:"port"`
-	Enabled *bool `toml:"enabled"` // nil = auto (enabled in interactive terminals)
+	Host    string `toml:"host"`
+	Port    int    `toml:"port"`
+	Enabled *bool  `toml:"enabled"` // nil = auto (enabled in interactive terminals)
 }
 
 type DiagnosticSeverity string
@@ -217,6 +218,7 @@ func DefaultConfig() Config {
 			Devin:   DevinConfig{MaxConcurrent: 4},
 		},
 		Server: ServerConfig{
+			Host: "127.0.0.1",
 			Port: 3000,
 		},
 	}

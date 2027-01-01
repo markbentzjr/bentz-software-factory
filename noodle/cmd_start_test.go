@@ -164,7 +164,7 @@ func TestNewAPILogger(t *testing.T) {
 	}
 }
 
-func TestNormalizeLoopbackHost(t *testing.T) {
+func TestNormalizeBrowserHost(t *testing.T) {
 	tests := []struct {
 		name string
 		in   string
@@ -172,14 +172,16 @@ func TestNormalizeLoopbackHost(t *testing.T) {
 	}{
 		{name: "ipv4 loopback", in: "127.0.0.1:3000", want: "localhost:3000"},
 		{name: "ipv6 loopback", in: "[::1]:3000", want: "localhost:3000"},
+		{name: "wildcard ipv4", in: "0.0.0.0:3000", want: "localhost:3000"},
+		{name: "wildcard ipv6", in: "[::]:3000", want: "localhost:3000"},
 		{name: "hostname stays", in: "example.com:3000", want: "example.com:3000"},
 		{name: "empty stays empty", in: "", want: ""},
 		{name: "invalid addr unchanged", in: "bad-address", want: "bad-address"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := normalizeLoopbackHost(tt.in); got != tt.want {
-				t.Fatalf("normalizeLoopbackHost(%q) = %q, want %q", tt.in, got, tt.want)
+			if got := normalizeBrowserHost(tt.in); got != tt.want {
+				t.Fatalf("normalizeBrowserHost(%q) = %q, want %q", tt.in, got, tt.want)
 			}
 		})
 	}

@@ -11,6 +11,7 @@ model = "claude-opus-4-6"
 paths = [".agents/skills"]
 
 [server]
+host = "0.0.0.0"
 port = 8771
 
 [agents.claude]

@@ -18,6 +18,7 @@ const (
 	defaultMode              = string(state.RunModeSupervised)
 	defaultMaxConcurrency    = 4
 	defaultRuntimeName       = "process"
+	defaultServerHost        = "127.0.0.1"
 	defaultServerPort        = 3000
 )
 
@@ -103,6 +104,11 @@ func applyDefaultsFromMetadata(config *Config, metadata toml.MetaData, diagnosti
 		config.Runtime.Devin.MaxConcurrent = 4
 	}
 
+	if !metadata.IsDefined("server", "host") || strings.TrimSpace(config.Server.Host) == "" {
+		config.Server.Host = defaultServerHost
+	} else {
+		config.Server.Host = strings.TrimSpace(config.Server.Host)
+	}
 	if !metadata.IsDefined("server", "port") {
 		config.Server.Port = defaultServerPort
 	}

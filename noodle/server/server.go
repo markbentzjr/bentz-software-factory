@@ -123,12 +123,16 @@ func New(opts Options) *Server {
 	return s
 }
 
-// FindPort tries to listen on startPort, incrementing up to 10 times if busy.
-// Returns the addr string "127.0.0.1:PORT" that succeeded, or an error.
-func FindPort(startPort int) (string, error) {
+// FindPort tries to listen on host:startPort, incrementing up to 10 times if busy.
+// Returns the first available address, or an error.
+func FindPort(host string, startPort int) (string, error) {
 	const maxAttempts = 10
+	host = strings.TrimSpace(host)
+	if host == "" {
+		host = "127.0.0.1"
+	}
 	for i := 0; i < maxAttempts; i++ {
-		addr := fmt.Sprintf("127.0.0.1:%d", startPort+i)
+		addr := net.JoinHostPort(host, fmt.Sprintf("%d", startPort+i))
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
 			continue

@@ -1040,15 +1040,25 @@ func TestGetIndex(t *testing.T) {
 }
 
 func TestFindPort(t *testing.T) {
-	addr, err := FindPort(0)
+	addr, err := FindPort("127.0.0.1", 0)
 	if err != nil {
-		t.Fatalf("FindPort(0): %v", err)
+		t.Fatalf("FindPort(127.0.0.1, 0): %v", err)
 	}
 	if addr == "" {
 		t.Fatal("expected non-empty addr")
 	}
 	if !strings.HasPrefix(addr, "127.0.0.1:") {
 		t.Fatalf("addr = %q, want 127.0.0.1:*", addr)
+	}
+}
+
+func TestFindPortBindsConfiguredHost(t *testing.T) {
+	addr, err := FindPort("0.0.0.0", 0)
+	if err != nil {
+		t.Fatalf("FindPort(0.0.0.0, 0): %v", err)
+	}
+	if !strings.HasPrefix(addr, "0.0.0.0:") {
+		t.Fatalf("addr = %q, want 0.0.0.0:*", addr)
 	}
 }
 
@@ -1061,9 +1071,9 @@ func TestFindPortSkipsBusy(t *testing.T) {
 	defer ln.Close()
 
 	port := ln.Addr().(*net.TCPAddr).Port
-	addr, err := FindPort(port)
+	addr, err := FindPort("127.0.0.1", port)
 	if err != nil {
-		t.Fatalf("FindPort(%d): %v", port, err)
+		t.Fatalf("FindPort(127.0.0.1, %d): %v", port, err)
 	}
 	// Should have found port+1 or later.
 	if addr == fmt.Sprintf("127.0.0.1:%d", port) {

@@ -157,7 +157,11 @@ func runWebServer(
 	if port == 0 {
 		port = 3000
 	}
-	addr, err := server.FindPort(port)
+	host := strings.TrimSpace(cfg.Server.Host)
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	addr, err := server.FindPort(host, port)
 	if err != nil {
 		return err
 	}
@@ -177,8 +181,9 @@ func runWebServer(
 	}()
 
 	srv.WaitReady()
-	displayAddr := normalizeLoopbackHost(srv.Addr())
-	logger.Info("listening", "addr", displayAddr)
+	listenAddr := srv.Addr()
+	displayAddr := normalizeBrowserHost(listenAddr)
+	logger.Info("listening", "addr", listenAddr)
 
 	url := "http://" + displayAddr
 	if devURL := os.Getenv("NOODLE_BROWSER_URL"); devURL != "" {
@@ -194,7 +199,7 @@ func runWebServer(
 	return <-errCh
 }
 
-func normalizeLoopbackHost(addr string) string {
+func normalizeBrowserHost(addr string) string {
 	addr = strings.TrimSpace(addr)
 	if addr == "" {
 		return ""
@@ -204,7 +209,7 @@ func normalizeLoopbackHost(addr string) string {
 		return addr
 	}
 	ip := net.ParseIP(host)
-	if ip != nil && ip.IsLoopback() {
+	if ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
 		host = "localhost"
 	}
 	return net.JoinHostPort(host, port)
