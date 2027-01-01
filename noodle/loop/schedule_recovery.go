@@ -20,6 +20,7 @@ const (
 	failureKindExtraKey          = "failure_kind"
 	worktreePreservationExtraKey = "worktree_preservation"
 	failureKindCancellation      = "cancellation"
+	failureKindMergeRecovery     = "merge_recovery"
 )
 
 func isScheduleStage(stage Stage) bool {

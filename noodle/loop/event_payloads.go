@@ -75,9 +75,10 @@ type ScheduleCompletedPayload struct {
 }
 
 type WorktreeMergedPayload struct {
-	OrderID      string `json:"order_id"`
-	StageIndex   int    `json:"stage_index"`
-	WorktreeName string `json:"worktree_name"`
+	OrderID      string   `json:"order_id"`
+	StageIndex   int      `json:"stage_index"`
+	WorktreeName string   `json:"worktree_name"`
+	Warnings     []string `json:"warnings,omitempty"`
 }
 
 type MergeConflictPayload struct {

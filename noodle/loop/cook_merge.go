@@ -15,6 +15,10 @@ import (
 	"github.com/poteto/noodle/worktree"
 )
 
+type mergeWarningReporter interface {
+	MergeWithWarnings(name string, opts ...worktree.MergeOpts) (worktree.MergeReport, error)
+}
+
 // mergeCookWorktree merges the cook's worktree to main.
 func (l *Loop) mergeCookWorktree(ctx context.Context, cook *cookHandle) error {
 	if !hasExplicitMergeRecovery(cook) {
@@ -23,6 +27,7 @@ func (l *Loop) mergeCookWorktree(ctx context.Context, cook *cookHandle) error {
 		}
 	}
 	mergeMode, mergeBranch, mergeHead := l.resolveMergeMode(cook)
+	mergeWarnings := []string(nil)
 	if mergeMode == "remote" && mergeBranch != "" {
 		if mergeHead == "" {
 			return fmt.Errorf("merge remote branch %s: exact remote head unavailable", mergeBranch)
@@ -31,15 +36,25 @@ func (l *Loop) mergeCookWorktree(ctx context.Context, cook *cookHandle) error {
 			return fmt.Errorf("merge remote branch %s: %w", mergeBranch, err)
 		}
 	} else {
-		if err := l.deps.Worktree.Merge(cook.worktreeName); err != nil {
+		warnings, err := l.mergeLocalWorktree(cook.worktreeName)
+		if err != nil {
 			return fmt.Errorf("merge %s: %w", cook.worktreeName, err)
 		}
+		mergeWarnings = warnings
+	}
+	for _, warning := range mergeWarnings {
+		l.logger.Warn("worktree merge left preserved recovery state",
+			"order", cook.orderID,
+			"stage", cook.stageIndex,
+			"worktree", cook.worktreeName,
+			"warning", warning)
 	}
 	l.logger.Info("cook merged", "order", cook.orderID, "worktree", cook.worktreeName)
 	_ = l.events.Emit(LoopEventWorktreeMerged, WorktreeMergedPayload{
 		OrderID:      cook.orderID,
 		StageIndex:   cook.stageIndex,
 		WorktreeName: cook.worktreeName,
+		Warnings:     mergeWarnings,
 	})
 
 	// NOTE: V2 canonical merge events are emitted by callers on the main
@@ -48,6 +63,17 @@ func (l *Loop) mergeCookWorktree(ctx context.Context, cook *cookHandle) error {
 	// emitEvent mutates l.canonical without synchronization.
 
 	return nil
+}
+
+func (l *Loop) mergeLocalWorktree(name string) ([]string, error) {
+	if reporter, ok := l.deps.Worktree.(mergeWarningReporter); ok {
+		report, err := reporter.MergeWithWarnings(name)
+		return append([]string(nil), report.Warnings...), err
+	}
+	if err := l.deps.Worktree.Merge(name); err != nil {
+		return nil, err
+	}
+	return nil, nil
 }
 
 func hasExplicitMergeRecovery(cook *cookHandle) bool {
@@ -91,6 +117,19 @@ func cookSessionID(cook *cookHandle) string {
 		return strings.TrimSpace(cook.session.ID())
 	}
 	return strings.TrimSpace(cook.sessionID)
+}
+
+func (l *Loop) validateMergeLifecycle(cook *cookHandle) error {
+	mergeMode, mergeBranch, mergeHead := l.resolveMergeMode(cook)
+	if cook != nil {
+		cook.mergeMode = mergeMode
+		cook.mergeBranch = mergeBranch
+		cook.mergeHead = mergeHead
+	}
+	if mergeMode == "remote" && strings.TrimSpace(mergeBranch) != "" && strings.TrimSpace(mergeHead) == "" {
+		return fmt.Errorf("remote merge missing exact head")
+	}
+	return nil
 }
 
 func (l *Loop) mergeLifecyclePayload(cook *cookHandle, mergeable bool) map[string]any {
@@ -168,6 +207,37 @@ func (l *Loop) readSessionSyncResult(sessionID string) (loopruntime.SyncResult, 
 	return payload.Sync, true, nil
 }
 
+// readSessionDeliveryResult reads the delivery-branch identity known when a
+// remote session was dispatched. Unlike the terminal sync result, this metadata
+// exists before the session finishes and is therefore available to force-kill
+// cancellation preservation.
+func (l *Loop) readSessionDeliveryResult(sessionID string) (loopruntime.SyncResult, bool, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return loopruntime.SyncResult{}, false, nil
+	}
+	sessionDir := filepath.Join(l.runtimeDir, "sessions", sessionID)
+	spawnPath := filepath.Join(sessionDir, "spawn.json")
+	data, err := os.ReadFile(spawnPath)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return loopruntime.SyncResult{}, false, fmt.Errorf("read spawn metadata: %w", err)
+		}
+	} else {
+		var payload struct {
+			Delivery loopruntime.SyncResult `json:"delivery"`
+		}
+		if err := json.Unmarshal(data, &payload); err != nil {
+			return loopruntime.SyncResult{}, false, fmt.Errorf("parse spawn metadata: %w", err)
+		}
+		if branch := strings.TrimSpace(payload.Delivery.Branch); branch != "" {
+			return loopruntime.SyncResult{Type: loopruntime.SyncResultTypeBranch, Branch: branch}, true, nil
+		}
+	}
+
+	return loopruntime.SyncResult{}, false, nil
+}
+
 func (l *Loop) handleMergeConflict(cook *cookHandle, err error) error {
 	return l.handleMergeError(cook, err)
 }
@@ -182,6 +252,7 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 		preservation := l.buildWorktreePreservation(cook, kind, err)
 		cook.failureKind = kind
 		cook.preservation = preservation
+		applyPreservationMergeIdentity(cook)
 		// Forward conflict to scheduler and park the exact work for review.
 		reason := mergeFailureReasonPrefix(kind) + ": " + err.Error()
 		if summary := worktreePreservationSummary(preservation); summary != "" {
@@ -222,6 +293,7 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 	preservation := l.buildWorktreePreservation(cook, kind, err)
 	cook.failureKind = kind
 	cook.preservation = preservation
+	applyPreservationMergeIdentity(cook)
 	reason := mergeFailureReasonPrefix(kind) + ": " + err.Error()
 	if summary := worktreePreservationSummary(preservation); summary != "" {
 		reason += "; " + summary
@@ -240,6 +312,9 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 		"attempt_id":    dispatchAttemptID(cook.orderID, cook.stageIndex, cook.attempt),
 		"session_id":    sessionIDPtr(cook),
 		"worktree_name": cook.worktreeName,
+		"merge_mode":    cook.mergeMode,
+		"merge_branch":  cook.mergeBranch,
+		"merge_head":    cook.mergeHead,
 		"error":         reason,
 	}); err != nil {
 		return err

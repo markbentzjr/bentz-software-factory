@@ -20,6 +20,15 @@ func (l *Loop) buildWorktreePreservation(cook *cookHandle, failureKind string, m
 		return nil
 	}
 	mode, remoteBranch, remoteHead := l.resolveMergeMode(cook)
+	if mode != "remote" || remoteBranch == "" {
+		if _, hasTerminalSync, err := l.readSessionSyncResult(cookSessionID(cook)); err == nil && !hasTerminalSync {
+			if delivery, hasDelivery, err := l.readSessionDeliveryResult(cookSessionID(cook)); err == nil && hasDelivery {
+				mode = "remote"
+				remoteBranch = strings.TrimSpace(delivery.Branch)
+				remoteHead = ""
+			}
+		}
+	}
 	worktreeName := strings.TrimSpace(cook.worktreeName)
 	worktreePath := strings.TrimSpace(cook.worktreePath)
 	if worktreePath == "" && worktreeName != "" {
@@ -28,6 +37,7 @@ func (l *Loop) buildWorktreePreservation(cook *cookHandle, failureKind string, m
 	record := &worktreePreservation{
 		OrderID:      cook.orderID,
 		StageIndex:   cook.stageIndex,
+		SessionID:    cookSessionID(cook),
 		WorktreeName: worktreeName,
 		WorktreePath: worktreePath,
 		Mode:         mode,
@@ -350,7 +360,7 @@ func hasWorktreePreservationMetadata(extra map[string]json.RawMessage) bool {
 		return false
 	}
 	var record worktreePreservation
-	return json.Unmarshal(raw, &record) == nil && (record.Branch != "" || record.WorktreePath != "" || record.Head != "")
+	return json.Unmarshal(raw, &record) == nil && (record.Branch != "" || record.RemoteBranch != "" || record.WorktreePath != "" || record.Head != "" || record.RemoteHead != "")
 }
 
 func preservedWorktreeResumeContext(extra map[string]json.RawMessage) string {
@@ -413,11 +423,29 @@ func mergeFailureReasonPrefix(kind string) string {
 	}
 }
 
+func applyPreservationMergeIdentity(cook *cookHandle) {
+	if cook == nil || cook.preservation == nil {
+		return
+	}
+	if cook.preservation.Mode == "remote" {
+		cook.mergeMode = "remote"
+	}
+	if branch := strings.TrimSpace(cook.preservation.RemoteBranch); branch != "" {
+		cook.mergeBranch = branch
+	}
+	if head := strings.TrimSpace(cook.preservation.RemoteHead); head != "" {
+		cook.mergeHead = head
+	}
+}
+
 func worktreePreservationSummary(record *worktreePreservation) string {
 	if record == nil {
 		return ""
 	}
 	parts := []string{}
+	if record.SessionID != "" {
+		parts = append(parts, "session "+record.SessionID)
+	}
 	if record.Branch != "" {
 		parts = append(parts, "branch "+record.Branch)
 	}

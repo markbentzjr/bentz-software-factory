@@ -309,9 +309,17 @@ func (l *Loop) controlSteer(target, prompt string) error {
 }
 
 func (l *Loop) controlStopAll() {
+	cooks := make([]*cookHandle, 0, len(l.cooks.activeCooksByOrder))
 	for _, cook := range l.cooks.activeCooksByOrder {
-		if err := cook.session.ForceKill(); err != nil {
-			l.logger.Warn("stop-all force kill failed", "session", cook.session.ID(), "error", err)
+		cooks = append(cooks, cook)
+	}
+	for _, cook := range cooks {
+		if err := l.forceKillCookWithPreservation(cook); err != nil {
+			sessionID := ""
+			if cook != nil && cook.session != nil {
+				sessionID = cook.session.ID()
+			}
+			l.logger.Warn("stop-all force kill failed", "session", sessionID, "error", err)
 		}
 	}
 }
@@ -347,6 +355,17 @@ func (l *Loop) controlStop(name string) error {
 // controlStopKill is the fallback for non-steerable sessions: kill the process
 // and leave its checkout intact for recovery.
 func (l *Loop) controlStopKill(cook *cookHandle) error {
+	return l.forceKillCookWithPreservation(cook)
+}
+
+// forceKillCookWithPreservation is the preserve-then-kill path for cancellation
+// requests that detach an active cook before terminal completion. The baseline
+// is durable before the kill, the post-kill finalizer refreshes it, and only
+// then is the active cook completion tracked and detached.
+func (l *Loop) forceKillCookWithPreservation(cook *cookHandle) error {
+	if cook == nil || cook.session == nil {
+		return fmt.Errorf("force kill session missing")
+	}
 	if err := l.persistCancellationBaseline(cook); err != nil {
 		return err
 	}

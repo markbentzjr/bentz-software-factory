@@ -330,8 +330,9 @@ func (l *Loop) reconcileFailedOrders() error {
 			continue
 		}
 		f := reconciledFailure{
-			OrderID: order.ID,
-			Title:   order.Title,
+			OrderID:   order.ID,
+			Title:     order.Title,
+			Preserved: l.failedOrderHasWorktreePreservation(order),
 		}
 		for _, stage := range order.Stages {
 			if stage.Status == StageStatusFailed {
@@ -353,7 +354,7 @@ func (l *Loop) reconcileFailedOrders() error {
 	if err := l.mutateOrdersState(func(orders *OrdersFile) (bool, error) {
 		kept := orders.Orders[:0]
 		for _, order := range orders.Orders {
-			if order.Status == OrderStatusFailed && !isScheduleOrder(order) {
+			if order.Status == OrderStatusFailed && !isScheduleOrder(order) && !l.failedOrderHasWorktreePreservation(order) {
 				continue
 			}
 			kept = append(kept, order)
@@ -366,7 +367,11 @@ func (l *Loop) reconcileFailedOrders() error {
 
 	l.reconciledFailures = failures
 	for _, f := range failures {
-		l.logger.Info("startup archived failed order",
+		message := "startup archived failed order"
+		if f.Preserved {
+			message = "startup retained failed order with worktree preservation"
+		}
+		l.logger.Info(message,
 			"order", f.OrderID, "title", f.Title, "task_key", f.TaskKey)
 	}
 	return nil
@@ -379,12 +384,29 @@ func timeNowUTC(nowFn func() time.Time) time.Time {
 	return time.Now().UTC()
 }
 
-// reconciledFailure holds a summary of a failed order archived during startup.
+func (l *Loop) failedOrderHasWorktreePreservation(order Order) bool {
+	for _, stage := range order.Stages {
+		if hasWorktreePreservationMetadata(stage.Extra) {
+			return true
+		}
+	}
+	if node, ok := l.canonical.Orders[order.ID]; ok {
+		for _, stage := range node.Stages {
+			if hasWorktreePreservationMetadata(stage.Extra) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// reconciledFailure holds a summary of a failed order collected during startup.
 type reconciledFailure struct {
-	OrderID string
-	Title   string
-	TaskKey string
-	Reason  string
+	OrderID   string
+	Title     string
+	TaskKey   string
+	Reason    string
+	Preserved bool
 }
 
 // mergeRecoveryStage holds the canonical recovery data for a stage stuck in
@@ -593,7 +615,10 @@ func (l *Loop) failMissingBranchStage(md mergeRecoveryStage) error {
 }
 
 // failMergingStage transitions a stuck merging stage to failed through the
-// canonical reducer and mirrors the legacy projection afterward.
+// canonical reducer and mirrors the legacy projection afterward. The original
+// merge recovery node is translated into durable worktree-preservation metadata
+// before the reducer clears terminal merge state, so fail-closed recovery does
+// not destroy the branch/session locator that explains what work was at risk.
 func (l *Loop) failMergingStage(orderID string, stageIdx int, reason string) error {
 	order, ok := l.canonical.Orders[orderID]
 	if !ok {
@@ -613,7 +638,25 @@ func (l *Loop) failMergingStage(orderID string, stageIdx int, reason string) err
 				Runtime: stage.Runtime,
 			},
 		},
-		worktreeName: latestStageMergeWorktree(stage),
+		worktreeName: latestStageWorktree(stage),
+		sessionID:    latestSessionID(stage),
+	}
+	if cook.worktreeName != "" {
+		cook.worktreePath = l.worktreePath(cook.worktreeName)
+	}
+	if stage.Merge != nil {
+		cook.mergeMode = strings.TrimSpace(stage.Merge.Mode)
+		cook.mergeBranch = strings.TrimSpace(stage.Merge.Branch)
+		cook.mergeHead = strings.TrimSpace(stage.Merge.RemoteHead)
+	}
+	cook.failureKind = failureKindMergeRecovery
+	cook.preservation = l.buildWorktreePreservation(cook, failureKindMergeRecovery, nil)
+	applyPreservationMergeIdentity(cook)
+	if summary := worktreePreservationSummary(cook.preservation); summary != "" && !strings.Contains(reason, summary) {
+		reason += "; " + summary
+	}
+	if err := l.writeStageFailureMetadata(cook, reason); err != nil {
+		return fmt.Errorf("persist merging-stage recovery metadata before failure transition: %w", err)
 	}
 	if err := l.emitEventChecked(ingest.EventStageFailed, map[string]any{
 		"order_id":      orderID,
@@ -621,6 +664,9 @@ func (l *Loop) failMergingStage(orderID string, stageIdx int, reason string) err
 		"attempt_id":    latestAttemptID(stage),
 		"session_id":    latestSessionID(stage),
 		"worktree_name": latestStageWorktree(stage),
+		"merge_mode":    cook.mergeMode,
+		"merge_branch":  cook.mergeBranch,
+		"merge_head":    cook.mergeHead,
 		"error":         reason,
 	}); err != nil {
 		return err
@@ -629,6 +675,9 @@ func (l *Loop) failMergingStage(orderID string, stageIdx int, reason string) err
 		return err
 	}
 	if err := l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil); err != nil {
+		return err
+	}
+	if err := l.queueSchedulerAfterMergeFailure(cook, reason, mergeFailureSchedulerHint(cook, reason)); err != nil {
 		return err
 	}
 	l.classifyOrderHard(
@@ -686,13 +735,6 @@ func latestStageWorktree(stage state.StageNode) string {
 		}
 	}
 	return ""
-}
-
-func latestStageMergeWorktree(stage state.StageNode) string {
-	if stage.Merge == nil {
-		return latestStageWorktree(stage)
-	}
-	return strings.TrimSpace(stage.Merge.WorktreeName)
 }
 
 func recoverySessionID(stage state.StageNode) string {

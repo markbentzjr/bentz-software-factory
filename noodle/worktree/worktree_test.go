@@ -635,8 +635,8 @@ func TestMergeCommandFailurePreservesBranchAndDiagnostics(t *testing.T) {
 }
 
 func TestCommandErrorRedactsCredentialsAndSecrets(t *testing.T) {
-	output := redactCommandOutput("fatal: https://user:pass@example.invalid/repo\nAuthorization: Bearer secret-token\ntoken=api-secret\naccess_token=access-secret\ngithub_token=github-secret\nclient_secret=client-secret\n{\"access_token\":\"json-access-secret\",\"client_secret\":\"json-client-secret\"}\naccess_token: \"yaml-access-secret\"\nUnable to access")
-	for _, leaked := range []string{"user:pass", "secret-token", "api-secret", "access-secret", "github-secret", "client-secret", "json-access-secret", "json-client-secret", "yaml-access-secret"} {
+	output := redactCommandOutput("fatal: https://user:pass@example.invalid/repo\nAuthorization: Bearer secret-token\ntoken=api-secret\naccess_token=access-secret\ngithub_token=github-secret\nclient_secret=client-secret\n{\"access_token\":\"json-access-secret\",\"client_secret\":\"json-client-secret\",\"accessToken\":\"camel-access-secret\"}\naccess_token: \"yaml-access-secret\"\nnested: {\\\"access_token\\\":\\\"escaped-access-secret\\\",\\\"refreshToken\\\":\\\"escaped-refresh-secret\\\"}\nUnable to access")
+	for _, leaked := range []string{"user:pass", "secret-token", "api-secret", "access-secret", "github-secret", "client-secret", "json-access-secret", "json-client-secret", "camel-access-secret", "yaml-access-secret", "escaped-access-secret", "escaped-refresh-secret"} {
 		if strings.Contains(output, leaked) {
 			t.Fatalf("command output leaked %q: %q", leaked, output)
 		}
@@ -1494,7 +1494,7 @@ func TestMergeWithDirtyWorktree(t *testing.T) {
 	skipWorktreeIntegrationShort(t)
 
 	dir := setupTestRepo(t)
-	app := &App{Root: dir}
+	app := &App{Root: dir, Quiet: true}
 
 	if err := app.Create("dirty-merge"); err != nil {
 		t.Fatalf("Create failed: %v", err)
@@ -1511,9 +1511,20 @@ func TestMergeWithDirtyWorktree(t *testing.T) {
 	writeFile(t, filepath.Join(wtPath, "noise.txt"), "uncommitted noise")
 	runGitIn(t, wtPath, "add", "noise.txt")
 
-	// Merge should handle the dirty worktree via stash
-	if err := app.Merge("dirty-merge"); err != nil {
+	// Merge should handle the dirty worktree via stash. Quiet mode must not
+	// suppress the structured preservation warning needed by programmatic callers.
+	report, err := app.MergeWithWarnings("dirty-merge")
+	if err != nil {
 		t.Fatalf("Merge with dirty worktree failed: %v", err)
+	}
+	warningFound := false
+	for _, warning := range report.Warnings {
+		if strings.Contains(warning, "preserved dirty worktree") {
+			warningFound = true
+		}
+	}
+	if !warningFound {
+		t.Fatalf("quiet merge report missing dirty-worktree preservation warning: %#v", report.Warnings)
 	}
 
 	// The committed file should be on main

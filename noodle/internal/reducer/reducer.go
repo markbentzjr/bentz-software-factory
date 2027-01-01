@@ -802,6 +802,9 @@ func finalizeAttempt(stage *state.StageNode, payload orderStagePayload, event in
 	if strings.TrimSpace(payload.WorktreeName) != "" {
 		attempt.WorktreeName = strings.TrimSpace(payload.WorktreeName)
 	}
+	if strings.TrimSpace(payload.MergeBranch) != "" {
+		attempt.RemoteBranch = strings.TrimSpace(payload.MergeBranch)
+	}
 	stage.Attempts[attemptIndex] = attempt
 }
 

@@ -330,7 +330,7 @@ func (d *ProcessDispatcher) startDevinSession(
 		cleanup()
 		return nil, fmt.Errorf("write process metadata: %w", err)
 	}
-	if err := writeDispatchMetadata(d.runtimeDir, sessionID, req, startedAt); err != nil {
+	if err := writeDispatchMetadata(d.runtimeDir, sessionID, req, startedAt, nil); err != nil {
 		cleanup()
 		return nil, fmt.Errorf("write spawn metadata: %w", err)
 	}

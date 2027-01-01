@@ -132,6 +132,7 @@ type cookHandle struct {
 type worktreePreservation struct {
 	OrderID        string    `json:"order_id"`
 	StageIndex     int       `json:"stage_index"`
+	SessionID      string    `json:"session_id,omitempty"`
 	WorktreeName   string    `json:"worktree_name"`
 	WorktreePath   string    `json:"worktree_path"`
 	Branch         string    `json:"branch"`

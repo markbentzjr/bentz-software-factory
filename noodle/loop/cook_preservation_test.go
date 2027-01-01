@@ -541,6 +541,89 @@ func TestWorktreePreservationMetadataWriteFailureReturnsError(t *testing.T) {
 	}
 }
 
+func TestUnpinnedRemoteCompletionFailsBeforeMergingAndPreservesBranch(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatalf("mkdir runtime: %v", err)
+	}
+	ordersPath := writeTestOrders(t, runtimeDir, OrdersFile{
+		Orders: []Order{testOrder("42", "execute", "execute", "claude", "claude-opus-4-6")},
+	})
+
+	runtime := newMockRuntime()
+	wt := &fakeWorktree{}
+	cfg := config.DefaultConfig()
+	cfg.Mode = "auto"
+	l := New(projectDir, "noodle", cfg, Dependencies{
+		Runtimes: map[string]loopruntime.Runtime{"process": runtime},
+		Worktree: wt,
+		Adapter:  &fakeAdapterRunner{},
+		Mise:     &fakeMise{},
+		Monitor:  fakeMonitor{},
+		Registry: testLoopRegistry(),
+		Now:      time.Now,
+	})
+
+	if err := l.Cycle(context.Background()); err != nil {
+		t.Fatalf("dispatch cycle: %v", err)
+	}
+	if len(runtime.sessions) != 1 {
+		t.Fatalf("sessions = %d, want 1", len(runtime.sessions))
+	}
+	sessionID := runtime.sessions[0].ID()
+	branch := "noodle/" + sessionID
+	sessionDir := filepath.Join(runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		t.Fatalf("mkdir session metadata: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(sessionDir, "spawn.json"), []byte(`{"sync":{"type":"branch","branch":"`+branch+`"}}`), 0o644); err != nil {
+		t.Fatalf("write terminal sync metadata: %v", err)
+	}
+	runtime.sessions[0].complete("completed")
+	if err := l.Cycle(context.Background()); err != nil {
+		t.Fatalf("unpinned remote completion cycle: %v", err)
+	}
+
+	if len(wt.remoteMerged) != 0 || len(wt.merged) != 0 {
+		t.Fatalf("unpinned remote completion attempted a merge: remote=%#v local=%#v", wt.remoteMerged, wt.merged)
+	}
+	updated, err := readOrders(ordersPath)
+	if err != nil {
+		t.Fatalf("read orders after unpinned completion: %v", err)
+	}
+	if len(updated.Orders) == 0 || len(updated.Orders[0].Stages) == 0 {
+		t.Fatalf("orders missing failed stage: %#v", updated.Orders)
+	}
+	stage := updated.Orders[0].Stages[0]
+	if stage.Status != StageStatusFailed {
+		t.Fatalf("stage status = %q, want %q", stage.Status, StageStatusFailed)
+	}
+	canonicalStage := l.canonical.Orders["42"].Stages[0]
+	if canonicalStage.Status != state.StageFailed {
+		t.Fatalf("canonical stage status = %q, want %q", canonicalStage.Status, state.StageFailed)
+	}
+	if canonicalStage.Merge != nil {
+		t.Fatalf("unpinned remote completion entered merging state: %#v", canonicalStage.Merge)
+	}
+	if len(canonicalStage.Attempts) == 0 || canonicalStage.Attempts[len(canonicalStage.Attempts)-1].RemoteBranch != branch {
+		t.Fatalf("remote branch missing from ordinary attempt metadata: %#v", canonicalStage.Attempts)
+	}
+	var preservation worktreePreservation
+	if err := json.Unmarshal(stage.Extra[worktreePreservationExtraKey], &preservation); err != nil {
+		t.Fatalf("decode preservation metadata: %v", err)
+	}
+	if preservation.SessionID != sessionID {
+		t.Fatalf("preservation session = %q, want %q", preservation.SessionID, sessionID)
+	}
+	if preservation.Mode != "remote" || preservation.RemoteBranch != branch {
+		t.Fatalf("remote delivery identity not preserved: %#v", preservation)
+	}
+	if reason := extraString(stage.Extra, failureReasonExtraKey); !strings.Contains(reason, branch) || !strings.Contains(reason, sessionID) {
+		t.Fatalf("failure reason missing remote recovery handle: %q", reason)
+	}
+}
+
 func TestRemoteMergeFailurePreservesExpectedHead(t *testing.T) {
 	expectedHead := strings.Repeat("a", 40)
 	replacementHead := strings.Repeat("b", 40)
@@ -683,4 +766,146 @@ func gitOutputForLoopTest(t *testing.T, dir string, args ...string) string {
 		t.Fatalf("git %s failed: %v", strings.Join(args, " "), err)
 	}
 	return string(out)
+}
+
+func TestControlStopKillPreservesDispatchKnownRemoteBranchBeforeTerminalSync(t *testing.T) {
+	projectDir := t.TempDir()
+	initGitRepoForTest(t, projectDir)
+	remoteDir := filepath.Join(t.TempDir(), "remote.git")
+	runGitInRepo(t, projectDir, "init", "--bare", remoteDir)
+	runGitInRepo(t, projectDir, "remote", "add", "origin", remoteDir)
+	runGitInRepo(t, projectDir, "push", "origin", "HEAD:refs/heads/noodle/cloud-session")
+	remoteHead := strings.TrimSpace(gitOutputForLoopTest(t, projectDir, "rev-parse", "HEAD"))
+
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	sessionID := "cloud-session"
+	sessionDir := filepath.Join(runtimeDir, "sessions", sessionID)
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		t.Fatalf("mkdir session dir: %v", err)
+	}
+	// This is the production pre-terminal cancellation instant: dispatch
+	// metadata already knows the delivery branch, while spawn.json has no
+	// terminal sync result yet.
+	if err := os.WriteFile(filepath.Join(sessionDir, "spawn.json"), []byte(`{"session_id":"cloud-session","runtime":"devin","delivery":{"type":"branch","branch":"noodle/cloud-session"}}`), 0o644); err != nil {
+		t.Fatalf("write spawn metadata: %v", err)
+	}
+	ordersPath := filepath.Join(runtimeDir, "orders.json")
+	if err := writeOrdersAtomic(ordersPath, OrdersFile{Orders: []Order{{
+		ID:     "order-remote-cancel",
+		Status: OrderStatusActive,
+		Stages: []Stage{{TaskKey: "execute", Skill: "execute", Runtime: "devin", Status: StageStatusActive}},
+	}}}); err != nil {
+		t.Fatalf("write orders: %v", err)
+	}
+
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes:   map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree:   &fakeWorktree{},
+		Adapter:    &fakeAdapterRunner{},
+		Mise:       &fakeMise{},
+		Monitor:    fakeMonitor{},
+		Registry:   testLoopRegistry(),
+		Now:        time.Now,
+		OrdersFile: ordersPath,
+	})
+	session := &mockSession{id: sessionID, status: "running", done: make(chan struct{})}
+	cook := &cookHandle{
+		cookIdentity: cookIdentity{
+			orderID:    "order-remote-cancel",
+			stageIndex: 0,
+			stage:      Stage{TaskKey: "execute", Skill: "execute", Runtime: "devin"},
+		},
+		worktreeName: "order-remote-cancel-0-execute",
+		worktreePath: filepath.Join(projectDir, ".worktrees", "order-remote-cancel-0-execute"),
+		session:      session,
+	}
+	l.cooks.activeCooksByOrder[cook.orderID] = cook
+
+	if err := l.controlStopKill(cook); err != nil {
+		t.Fatalf("controlStopKill: %v", err)
+	}
+	if session.status != "killed" {
+		t.Fatalf("session status = %q, want killed", session.status)
+	}
+
+	updated, err := readOrders(ordersPath)
+	if err != nil {
+		t.Fatalf("read orders: %v", err)
+	}
+	var preservation worktreePreservation
+	if err := json.Unmarshal(updated.Orders[0].Stages[0].Extra[worktreePreservationExtraKey], &preservation); err != nil {
+		t.Fatalf("decode preservation metadata: %v", err)
+	}
+	if preservation.SessionID != sessionID {
+		t.Fatalf("session identity = %q, want %q", preservation.SessionID, sessionID)
+	}
+	if preservation.Mode != "remote" || preservation.RemoteBranch != "noodle/cloud-session" {
+		t.Fatalf("dispatch-known remote identity lost: %#v", preservation)
+	}
+	if preservation.RemoteHead != remoteHead {
+		t.Fatalf("remote head = %q, want %q", preservation.RemoteHead, remoteHead)
+	}
+}
+
+func TestControlStopAllWritesCancellationPreservation(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatalf("mkdir runtime: %v", err)
+	}
+	ordersPath := filepath.Join(runtimeDir, "orders.json")
+	if err := writeOrdersAtomic(ordersPath, OrdersFile{Orders: []Order{{
+		ID:     "order-stop-all",
+		Status: OrderStatusActive,
+		Stages: []Stage{{TaskKey: "execute", Skill: "execute", Status: StageStatusActive}},
+	}}}); err != nil {
+		t.Fatalf("write orders: %v", err)
+	}
+
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes:   map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree:   &fakeWorktree{},
+		Adapter:    &fakeAdapterRunner{},
+		Mise:       &fakeMise{},
+		Monitor:    fakeMonitor{},
+		Registry:   testLoopRegistry(),
+		Now:        time.Now,
+		OrdersFile: ordersPath,
+	})
+	session := &mockSession{id: "stop-all-session", status: "running", done: make(chan struct{})}
+	cook := &cookHandle{
+		cookIdentity: cookIdentity{
+			orderID:    "order-stop-all",
+			stageIndex: 0,
+			stage:      Stage{TaskKey: "execute", Skill: "execute"},
+		},
+		worktreeName: "order-stop-all-0-execute",
+		worktreePath: filepath.Join(projectDir, ".worktrees", "order-stop-all-0-execute"),
+		session:      session,
+	}
+	l.cooks.activeCooksByOrder[cook.orderID] = cook
+
+	l.controlStopAll()
+
+	if session.status != "killed" {
+		t.Fatalf("session status = %q, want killed", session.status)
+	}
+	updated, err := readOrders(ordersPath)
+	if err != nil {
+		t.Fatalf("read orders: %v", err)
+	}
+	extra := updated.Orders[0].Stages[0].Extra
+	if !hasWorktreePreservationMetadata(extra) {
+		t.Fatalf("stop-all did not write cancellation preservation metadata: %#v", extra)
+	}
+	var preservation worktreePreservation
+	if err := json.Unmarshal(extra[worktreePreservationExtraKey], &preservation); err != nil {
+		t.Fatalf("decode preservation: %v", err)
+	}
+	if preservation.SessionID != session.ID() || preservation.Branch == "" || preservation.FailureKind != failureKindCancellation {
+		t.Fatalf("incomplete stop-all preservation: %#v", preservation)
+	}
+	if _, active := l.cooks.activeCooksByOrder[cook.orderID]; active {
+		t.Fatal("stop-all left force-killed cook active")
+	}
 }

@@ -153,6 +153,11 @@ func (l *Loop) handleCompletion(ctx context.Context, cook *cookHandle, resultSta
 			return l.parkPendingReview(cook, reason)
 		}
 		mergeable := canMerge && canAutoMerge
+		if mergeable {
+			if err := l.validateMergeLifecycle(cook); err != nil {
+				return err
+			}
+		}
 		if err := l.emitEventChecked(ingest.EventStageCompleted, l.mergeLifecyclePayload(cook, mergeable)); err != nil {
 			return err
 		}

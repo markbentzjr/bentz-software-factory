@@ -128,6 +128,7 @@ type AttemptNode struct {
 	CompletedAt  time.Time     `json:"completed_at"`
 	ExitCode     *int          `json:"exit_code"`
 	WorktreeName string        `json:"worktree_name"`
+	RemoteBranch string        `json:"remote_branch,omitempty"`
 	Error        string        `json:"error"`
 }
 

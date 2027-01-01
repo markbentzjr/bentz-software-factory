@@ -11,17 +11,18 @@ import (
 )
 
 type dispatchMetadata struct {
-	SessionID       string    `json:"session_id"`
-	Provider        string    `json:"provider"`
-	Model           string    `json:"model"`
-	Runtime         string    `json:"runtime,omitempty"`
-	Skill           string    `json:"skill,omitempty"`
-	WorktreePath    string    `json:"worktree_path,omitempty"`
-	CreatedAt       time.Time `json:"created_at"`
-	DispatchWarning string    `json:"dispatch_warning,omitempty"`
-	DisplayName     string    `json:"display_name,omitempty"`
-	Title           string    `json:"title,omitempty"`
-	RetryCount      int       `json:"retry_count,omitempty"`
+	SessionID       string      `json:"session_id"`
+	Provider        string      `json:"provider"`
+	Model           string      `json:"model"`
+	Runtime         string      `json:"runtime,omitempty"`
+	Skill           string      `json:"skill,omitempty"`
+	WorktreePath    string      `json:"worktree_path,omitempty"`
+	CreatedAt       time.Time   `json:"created_at"`
+	DispatchWarning string      `json:"dispatch_warning,omitempty"`
+	DisplayName     string      `json:"display_name,omitempty"`
+	Title           string      `json:"title,omitempty"`
+	RetryCount      int         `json:"retry_count,omitempty"`
+	Delivery        *SyncResult `json:"delivery,omitempty"`
 }
 
 func writeDispatchMetadata(
@@ -29,6 +30,7 @@ func writeDispatchMetadata(
 	sessionID string,
 	req DispatchRequest,
 	createdAt time.Time,
+	delivery *SyncResult,
 ) error {
 	runtimeDir = strings.TrimSpace(runtimeDir)
 	sessionID = strings.TrimSpace(sessionID)
@@ -40,6 +42,16 @@ func writeDispatchMetadata(
 	}
 
 	path := filepath.Join(runtimeDir, "sessions", sessionID, "spawn.json")
+
+	var deliveryResult *SyncResult
+	if delivery != nil {
+		candidate := *delivery
+		candidate.Type = strings.TrimSpace(candidate.Type)
+		candidate.Branch = strings.TrimSpace(candidate.Branch)
+		if candidate.Type != "" || candidate.Branch != "" {
+			deliveryResult = &candidate
+		}
+	}
 
 	payload, err := json.Marshal(dispatchMetadata{
 		SessionID:       sessionID,
@@ -53,6 +65,7 @@ func writeDispatchMetadata(
 		DisplayName:     strings.TrimSpace(req.DisplayName),
 		Title:           strings.TrimSpace(req.Title),
 		RetryCount:      req.RetryCount,
+		Delivery:        deliveryResult,
 	})
 	if err != nil {
 		return fmt.Errorf("encode spawn metadata: %w", err)

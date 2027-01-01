@@ -34,6 +34,11 @@ func (l *Loop) controlMerge(orderID string) error {
 	if err != nil {
 		return fmt.Errorf("merge check: %w", err)
 	}
+	if canMerge {
+		if err := l.validateMergeLifecycle(cook); err != nil {
+			return err
+		}
+	}
 	if err := l.emitEventChecked(ingest.EventStageReviewApproved, map[string]any{
 		"order_id":    cook.orderID,
 		"stage_index": cook.stageIndex,

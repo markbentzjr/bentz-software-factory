@@ -19,7 +19,7 @@ func TestWriteDispatchMetadata(t *testing.T) {
 		Runtime:      "sprites",
 		Skill:        "debugging",
 		WorktreePath: ".worktrees/cook-a",
-	}, createdAt)
+	}, createdAt, nil)
 	if err != nil {
 		t.Fatalf("write spawn metadata: %v", err)
 	}
@@ -59,4 +59,26 @@ func decodeJSONFile(path string, v any) error {
 		return err
 	}
 	return json.Unmarshal(data, v)
+}
+
+func TestWriteDispatchMetadataIncludesDeliveryIdentity(t *testing.T) {
+	runtimeDir := t.TempDir()
+	sessionID := "cook-remote"
+	err := writeDispatchMetadata(runtimeDir, sessionID, DispatchRequest{
+		Provider:     "devin",
+		Model:        "swe-2-1-medium",
+		Runtime:      "sprites",
+		WorktreePath: ".worktrees/cook-remote",
+	}, time.Now().UTC(), &SyncResult{Type: SyncResultTypeBranch, Branch: "noodle/" + sessionID})
+	if err != nil {
+		t.Fatalf("write spawn metadata: %v", err)
+	}
+
+	var meta dispatchMetadata
+	if err := decodeJSONFile(filepath.Join(runtimeDir, "sessions", sessionID, "spawn.json"), &meta); err != nil {
+		t.Fatalf("read spawn metadata: %v", err)
+	}
+	if meta.Delivery == nil || meta.Delivery.Type != SyncResultTypeBranch || meta.Delivery.Branch != "noodle/"+sessionID {
+		t.Fatalf("delivery metadata = %#v", meta.Delivery)
+	}
 }
