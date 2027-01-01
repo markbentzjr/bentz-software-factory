@@ -448,7 +448,7 @@ func TestSyncGitHubProjectBacklogMapsIssueMetadata(t *testing.T) {
 		t.Fatalf("parse output item: %v", err)
 	}
 
-	assertJSONValue(t, item, "id", "gh-markbentzjr-project-dashboard-2")
+	assertJSONValue(t, item, "id", "gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2")
 	assertJSONValue(t, item, "status", "open")
 	assertJSONValue(t, item, "factory_stage", "Ready")
 	assertJSONValue(t, item, "section", "Ready")
@@ -645,7 +645,7 @@ func TestSyncDeduplicatesRepeatedProjectRowsForEmission(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("duplicate Project rows emitted %d actionable items, want 1: %#v", len(items), items)
 	}
-	assertJSONValue(t, items[0], "id", "gh-markbentzjr-project-dashboard-2")
+	assertJSONValue(t, items[0], "id", "gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2")
 	assertJSONValue(t, items[0], "project_item_id", "PVTI_first_copy")
 	assertJSONValue(t, items[0], "title", "First copy")
 }
@@ -752,13 +752,13 @@ func TestSyncGitHubBacklogFiltersAndAddsLinkedRepositoryIssues(t *testing.T) {
 	for _, item := range items {
 		ids[item["id"].(string)] = item
 	}
-	if _, exists := ids["gh-markbentzjr-project-dashboard-4"]; !exists {
+	if _, exists := ids["gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-4"]; !exists {
 		t.Fatal("unconfigured Project board repository should remain included")
 	}
-	if _, exists := ids["gh-contributor-repo-7"]; !exists {
+	if _, exists := ids["gh-project-issue-Y29udHJpYnV0b3IvcmVwbw-7"]; !exists {
 		t.Fatal("Project board item for linked repo should be kept")
 	}
-	assertJSONValue(t, ids["gh-contributor-repo-7"], "repository_url", "https://github.com/contributor/repo")
+	assertJSONValue(t, ids["gh-project-issue-Y29udHJpYnV0b3IvcmVwbw-7"], "repository_url", "https://github.com/contributor/repo")
 	if _, exists := ids["gh-issue-Y29udHJpYnV0b3IvcmVwbw-8"]; !exists {
 		t.Fatalf("linked issue missing from backlog: %#v", ids)
 	}
@@ -1436,7 +1436,6 @@ func TestClosedProjectIssueIsRemovedFromCacheFallback(t *testing.T) {
 	}
 }
 
-
 func TestProjectIssueBacklogIDsAreCollisionResistantForValidRepositoryNames(t *testing.T) {
 	fixture := `{"items":[
 		{"id":"PVTI_underscore","title":"underscore","repository":"owner/a_b","content":{"number":1,"repository":"owner/a_b","title":"underscore","type":"Issue","url":"https://github.com/owner/a_b/issues/1"}},
@@ -1506,6 +1505,7 @@ func TestMalformedCachedBacklogInvalidatesFallback(t *testing.T) {
 		output string
 	}{
 		{name: "malformed only", output: `{"broken"` + "\n"},
+		{name: "non object line", output: `null` + "\n"},
 		{name: "malformed plus valid", output: `{"broken"` + "\n" + validIssueLine + "\n"},
 		{name: "invalid cached issue reference", output: `{"id":"bad","repository":"not a repository","issue_number":1,"content_type":"Issue"}` + "\n"},
 	}
@@ -1581,8 +1581,27 @@ func TestProjectInventoryUsesBoundedPaginatedLimitAndFailsAtCap(t *testing.T) {
 		t.Fatalf("encode capped response: %v", err)
 	}
 	cappedCLI := &fakeGitHubCLI{itemList: string(encoded)}
-	if _, err := listGitHubProjectItems(context.Background(), cappedCLI, githubProjectConfig{Owner: "markbentzjr", Number: "2"}); err == nil {
+	cfg := githubProjectConfig{Owner: "markbentzjr", Number: "2"}
+	if _, err := listGitHubProjectItems(context.Background(), cappedCLI, cfg); err == nil {
 		t.Fatal("project inventory at the fetch cap succeeded instead of failing closed as potentially truncated")
+	}
+
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  5 * time.Minute,
+		Fingerprint: githubRepositorySyncFingerprint(
+			cfg,
+			githubrepo.EmptySettings(),
+			githubrepo.IssueState{},
+		),
+	}
+	writeGitHubProjectSyncCache(cache, "{\"id\":\"cached\"}\n")
+	var out bytes.Buffer
+	if err := syncGitHubProjectBacklogDefault(context.Background(), &out, cappedCLI, cfg, cache); err == nil {
+		t.Fatal("potentially truncated project inventory succeeded through cache fallback")
+	}
+	if out.Len() != 0 {
+		t.Fatalf("potentially truncated project inventory emitted cache fallback output: %q", out.String())
 	}
 }
 
@@ -1651,7 +1670,7 @@ func TestCompleteGitHubProjectBacklogItemSetsBothDoneFields(t *testing.T) {
 		}`,
 	}
 
-	err := completeGitHubProjectBacklogItem(context.Background(), "gh-markbentzjr-project-dashboard-2", cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"})
+	err := completeGitHubProjectBacklogItem(context.Background(), "gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2", cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"})
 	if err != nil {
 		t.Fatalf("complete: %v", err)
 	}
@@ -1693,7 +1712,7 @@ func TestGitHubProjectBacklogID(t *testing.T) {
 			Repository: "markbentzjr/kyron",
 		},
 	}
-	if got := githubProjectBacklogID(item); got != "gh-markbentzjr-kyron-21" {
+	if got := githubProjectBacklogID(item); got != "gh-project-issue-bWFya2JlbnR6anIva3lyb24-21" {
 		t.Fatalf("issue id = %q", got)
 	}
 	if got := githubProjectBacklogID(githubProjectItem{ID: "PVTI_ABC_DEF"}); got != "gh-item-pvti-abc-def" {

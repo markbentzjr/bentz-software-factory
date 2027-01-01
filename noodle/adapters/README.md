@@ -28,12 +28,24 @@ or `ADMIN` access without requiring ownership. Noodle stores the selection in
 `.noodle/github-repositories.json`.
 
 The adapter reads linked feeds with `gh issue list --state open` and checks up to 100
-issues per repository. It deduplicates Project-board and linked items by issue ID and
-normalized issue URL. When duplicate Project rows reference the same upstream issue, the
-first row in Project order is authoritative and later copies are not emitted; there is no
-separate Factory Stage precedence rule. Noodle stores completion markers in
-`.noodle/github-repository-issues.json` without closing GitHub issues. **Re-scan** clears
-one repository's markers so Noodle can consider its open issues again.
+issues per repository. Project inventory uses the `gh` CLI's paginated item fetch with an
+explicit 1000-row safety bound. Reaching that bound fails the sync as potentially
+truncated rather than silently emitting an incomplete board or reusing cache fallback.
+Issue-backed Project rows use losslessly encoded `owner/repo` plus issue number in their
+external IDs, so dots, underscores, and hyphens in valid repository names cannot collide.
+When an issue-backed Project row omits `content.url` but has a valid normalized repository
+and positive issue number, the adapter synthesizes the canonical
+`https://github.com/owner/repo/issues/<number>` URL before emission; present URLs are
+still validated against that repository and number.
+
+The adapter deduplicates Project-board and linked items by canonical upstream issue
+identity and normalized issue URL. When duplicate Project rows reference the same upstream
+issue, the adapter does not depend on `gh project item-list` response ordering and does
+not infer a Factory Stage precedence. The row with the lexicographically smallest Project
+item ID is authoritative; the complete serialized row is the deterministic tie-breaker
+when IDs are empty or equal. Later copies are not emitted. Noodle stores completion
+markers in `.noodle/github-repository-issues.json` without closing GitHub issues.
+**Re-scan** clears one repository's markers so Noodle can consider its open issues again.
 
 The successful-output cache is an offline fallback, not a positive cache: every normal sync
 fetches fresh Project data. The cached output is used only when the Project item fetch fails,
@@ -41,7 +53,10 @@ and only within the bounded fallback age. Cache presence is explicit, so a finge
 verified-empty backlog can round-trip without treating an absent cache as valid output.
 Cached issue rows are re-checked against upstream issue state before they are emitted; if any
 cached issue state cannot be confirmed during an outage, the sync fails instead of emitting an
-empty, partial, or unverified backlog.
+empty, partial, or unverified backlog. Malformed cached NDJSON lines and cached issue rows
+with invalid repositories or issue numbers invalidate the cache boundary input entirely:
+fallback emits no output rather than dropping the malformed rows and succeeding with an
+empty or partial backlog.
 
 Issue-backed Project rows are authoritative only after their upstream issue state is verified.
 If any such row cannot be verified, the sync fails without emitting partially confirmed output.

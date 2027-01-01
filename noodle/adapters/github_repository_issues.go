@@ -76,6 +76,10 @@ func syncGitHubProjectBacklogWithSettings(
 
 	items, err := listGitHubProjectItems(ctx, cli, cfg)
 	if err != nil {
+		var inventoryTruncated githubProjectInventoryTruncatedError
+		if errors.As(err, &inventoryTruncated) {
+			return err
+		}
 		if cacheAllowed {
 			if cached, ok := readGitHubProjectSyncCache(cache); ok && withinGitHubProjectCacheFallbackAge(cache, cached) {
 				output, warnings, cacheErr := reconcileCachedGitHubProjectOutput(ctx, cli, cached.Output)
@@ -121,7 +125,7 @@ func githubRepositorySyncFingerprint(
 		Settings          githubrepo.Settings   `json:"settings"`
 		State             githubrepo.IssueState `json:"state"`
 	}{
-		ProjectionVersion: 4,
+		ProjectionVersion: 5,
 		Project:           cfg,
 		Settings:          settings,
 		State:             state,
@@ -145,6 +149,7 @@ func githubRepositoryBacklogItems(
 	settings githubrepo.Settings,
 	state githubrepo.IssueState,
 ) ([]map[string]any, []error, error) {
+	preferredIssueRows := preferredGitHubProjectIssueRows(projectItems)
 	completed := make(map[string]struct{}, len(state.CompletedIssueIDs))
 	for _, id := range state.CompletedIssueIDs {
 		completed[id] = struct{}{}
@@ -212,6 +217,9 @@ func githubRepositoryBacklogItems(
 			if _, done := completed[issueID]; done {
 				continue
 			}
+			if winnerIndex, ok := preferredIssueRows[issueID]; !ok || winnerIndex != itemIndex {
+				continue
+			}
 			upstreamState, known := upstreamStates[issueID]
 			if !known {
 				if _, reported := unconfirmedSeen[issueID]; !reported {
@@ -275,6 +283,36 @@ func githubRepositoryBacklogItems(
 		)
 	}
 	return backlogItems, warnings, nil
+}
+
+func preferredGitHubProjectIssueRows(projectItems []githubProjectItem) map[string]int {
+	preferred := make(map[string]int)
+	for itemIndex, item := range projectItems {
+		if !projectItemIsIssueBacked(item) {
+			continue
+		}
+		issueID, err := projectItemRepositoryIssueID(item)
+		if err != nil {
+			continue
+		}
+		currentIndex, exists := preferred[issueID]
+		if !exists || githubProjectItemPrecedenceLess(item, projectItems[currentIndex]) {
+			preferred[issueID] = itemIndex
+		}
+	}
+	return preferred
+}
+
+func githubProjectItemPrecedenceLess(candidate, current githubProjectItem) bool {
+	return githubProjectItemPrecedenceKey(candidate) < githubProjectItemPrecedenceKey(current)
+}
+
+func githubProjectItemPrecedenceKey(item githubProjectItem) string {
+	encoded, err := json.Marshal(item)
+	if err != nil {
+		encoded = nil
+	}
+	return item.ID + "\x00" + string(encoded)
 }
 
 func lookupGitHubIssueStates(
@@ -390,20 +428,29 @@ func reconcileCachedGitHubProjectOutput(ctx context.Context, cli githubCLI, outp
 	references := make([]githubIssueReference, 0)
 	referenceSeen := make(map[string]struct{})
 	var warnings []error
+	var validationErrors []error
 	for lineNumber, raw := range strings.Split(output, "\n") {
 		if strings.TrimSpace(raw) == "" {
 			continue
 		}
 		line := cachedLine{raw: raw}
+		var object map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(raw), &object); err != nil || object == nil {
+			if err == nil {
+				err = errors.New("line is not a JSON object")
+			}
+			validationErrors = append(validationErrors, fmt.Errorf("malformed cached backlog line %d: %w", lineNumber+1, err))
+			continue
+		}
 		var item cachedBacklogIssue
 		if err := json.Unmarshal([]byte(raw), &item); err != nil {
-			warnings = append(warnings, fmt.Errorf("skip malformed cached backlog line %d: %w", lineNumber+1, err))
+			validationErrors = append(validationErrors, fmt.Errorf("malformed cached backlog line %d: %w", lineNumber+1, err))
 			continue
 		}
 		if strings.EqualFold(strings.TrimSpace(item.ContentType), "Issue") {
 			id, err := githubrepo.IssueID(item.Repository, item.IssueNumber)
 			if err != nil {
-				warnings = append(warnings, fmt.Errorf("skip cached issue on line %d because its repository or number is invalid: %w", lineNumber+1, err))
+				validationErrors = append(validationErrors, fmt.Errorf("cached issue on line %d has invalid repository or number: %w", lineNumber+1, err))
 				continue
 			}
 			reference := githubIssueReference{
@@ -418,6 +465,9 @@ func reconcileCachedGitHubProjectOutput(ctx context.Context, cli githubCLI, outp
 			}
 		}
 		lines = append(lines, line)
+	}
+	if len(validationErrors) > 0 {
+		return "", warnings, fmt.Errorf("cached backlog is invalid: %w", errors.Join(validationErrors...))
 	}
 	states, stateWarnings := lookupGitHubIssueStates(ctx, cli, references)
 	warnings = append(warnings, stateWarnings...)

@@ -24,6 +24,7 @@ const (
 	githubCommandTimeout             = 45 * time.Second
 	defaultGitHubProjectSyncCacheTTL = 5 * time.Minute
 	maxGitHubProjectCacheFallbackAge = 5 * time.Minute
+	githubProjectInventoryLimit      = 1000
 )
 
 type githubProjectSyncCache struct {
@@ -40,6 +41,14 @@ type githubProjectSyncCacheFile struct {
 }
 
 var errGitHubProjectItemNotFound = errors.New("github project item not found")
+
+type githubProjectInventoryTruncatedError struct {
+	limit int
+}
+
+func (err githubProjectInventoryTruncatedError) Error() string {
+	return fmt.Sprintf("github project inventory reached bounded fetch limit %d and may be truncated", err.limit)
+}
 
 type githubCLI interface {
 	Run(ctx context.Context, args ...string) ([]byte, error)
@@ -260,7 +269,7 @@ func listGitHubProjectItems(ctx context.Context, cli githubCLI, cfg githubProjec
 		"project", "item-list", cfg.Number,
 		"--owner", cfg.Owner,
 		"--format", "json",
-		"--limit", "100",
+		"--limit", strconv.Itoa(githubProjectInventoryLimit),
 	)
 	if err != nil {
 		return nil, err
@@ -268,6 +277,9 @@ func listGitHubProjectItems(ctx context.Context, cli githubCLI, cfg githubProjec
 	var response githubProjectItemsResponse
 	if err := json.Unmarshal(output, &response); err != nil {
 		return nil, fmt.Errorf("parse github project items: %w", err)
+	}
+	if len(response.Items) >= githubProjectInventoryLimit {
+		return nil, githubProjectInventoryTruncatedError{limit: githubProjectInventoryLimit}
 	}
 	return response.Items, nil
 }

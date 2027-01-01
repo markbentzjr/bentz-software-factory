@@ -35,9 +35,13 @@ func githubProjectBacklogItem(item githubProjectItem) map[string]any {
 	if item.Content.Number > 0 {
 		out["issue_number"] = item.Content.Number
 	}
-	if item.Content.URL != "" {
-		out["issue_url"] = item.Content.URL
-		out["url"] = item.Content.URL
+	issueURL := strings.TrimSpace(item.Content.URL)
+	if issueURL == "" && item.Content.Number > 0 && repository != "" {
+		issueURL = fmt.Sprintf("%s/issues/%d", repositoryURL(repository), item.Content.Number)
+	}
+	if issueURL != "" {
+		out["issue_url"] = issueURL
+		out["url"] = issueURL
 	}
 	if item.Content.Type != "" {
 		out["content_type"] = item.Content.Type
@@ -78,7 +82,9 @@ func githubProjectBacklogID(item githubProjectItem) string {
 		if repository := repositoryName(item); repository != "" {
 			owner, repo := splitRepositoryName(repository)
 			if owner != "" && repo != "" {
-				return fmt.Sprintf("gh-%s-%s-%d", sanitizeGitHubToken(owner), sanitizeGitHubToken(repo), item.Content.Number)
+				if issueID, err := githubrepo.IssueID(repository, item.Content.Number); err == nil {
+					return "gh-project-issue-" + strings.TrimPrefix(issueID, "gh-issue-")
+				}
 			}
 		}
 	}
