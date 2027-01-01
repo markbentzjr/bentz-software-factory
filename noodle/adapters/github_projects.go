@@ -25,15 +25,17 @@ const (
 )
 
 type githubProjectSyncCache struct {
-	Path        string
-	TTL         time.Duration
-	Fingerprint string
+	Path                    string
+	ProjectRepositoriesPath string
+	TTL                     time.Duration
+	Fingerprint             string
 }
 
 type githubProjectSyncCacheFile struct {
-	FetchedAt   time.Time `json:"fetched_at"`
-	Fingerprint string    `json:"fingerprint"`
-	Output      string    `json:"output"`
+	FetchedAt           time.Time `json:"fetched_at"`
+	Fingerprint         string    `json:"fingerprint"`
+	Output              string    `json:"output"`
+	ProjectRepositories []string  `json:"project_repositories"`
 }
 
 var errGitHubProjectItemNotFound = errors.New("github project item not found")
@@ -62,10 +64,6 @@ type githubProjectConfig struct {
 	Number string
 }
 
-type githubProjectItemsResponse struct {
-	Items []githubProjectItem `json:"items"`
-}
-
 type githubProjectItem struct {
 	ID           string               `json:"id"`
 	Title        string               `json:"title"`
@@ -85,6 +83,7 @@ type githubProjectContent struct {
 	Title      string `json:"title"`
 	Type       string `json:"type"`
 	URL        string `json:"url"`
+	State      string `json:"state"`
 }
 
 type githubProjectView struct {
@@ -181,7 +180,11 @@ func githubProjectsEdit(id string) error {
 func defaultGitHubProjectSyncCache() githubProjectSyncCache {
 	return githubProjectSyncCache{
 		Path: envOrDefault("NOODLE_GITHUB_PROJECTS_CACHE_PATH", filepath.Join(".noodle", "cache", "github-projects-sync.json")),
-		TTL:  githubProjectSyncCacheTTLFromEnv(),
+		ProjectRepositoriesPath: envOrDefault(
+			"NOODLE_GITHUB_PROJECT_REPOSITORIES_PATH",
+			githubrepo.ProjectRepositoryCatalogPath(".noodle"),
+		),
+		TTL: githubProjectSyncCacheTTLFromEnv(),
 	}
 }
 
@@ -218,14 +221,15 @@ func readGitHubProjectSyncCache(cache githubProjectSyncCache) (githubProjectSync
 	return cached, true
 }
 
-func writeGitHubProjectSyncCache(cache githubProjectSyncCache, output string) {
+func writeGitHubProjectSyncCache(cache githubProjectSyncCache, output string, projectRepositories []string) {
 	if strings.TrimSpace(cache.Path) == "" || cache.TTL <= 0 || output == "" {
 		return
 	}
 	payload, err := json.Marshal(githubProjectSyncCacheFile{
-		FetchedAt:   time.Now().UTC(),
-		Fingerprint: cache.Fingerprint,
-		Output:      output,
+		FetchedAt:           time.Now().UTC(),
+		Fingerprint:         cache.Fingerprint,
+		Output:              output,
+		ProjectRepositories: projectRepositories,
 	})
 	if err != nil {
 		return
@@ -239,21 +243,11 @@ func invalidateGitHubProjectSyncCache(cache githubProjectSyncCache) {
 	}
 }
 
+// listGitHubProjectItems reads every item on the Project board.
+// `gh project item-list` cannot page past 100 items, so this delegates to the
+// GraphQL-paginated reader that follows the items connection end to end.
 func listGitHubProjectItems(ctx context.Context, cli githubCLI, cfg githubProjectConfig) ([]githubProjectItem, error) {
-	output, err := cli.Run(ctx,
-		"project", "item-list", cfg.Number,
-		"--owner", cfg.Owner,
-		"--format", "json",
-		"--limit", "100",
-	)
-	if err != nil {
-		return nil, err
-	}
-	var response githubProjectItemsResponse
-	if err := json.Unmarshal(output, &response); err != nil {
-		return nil, fmt.Errorf("parse github project items: %w", err)
-	}
-	return response.Items, nil
+	return listGitHubProjectItemsAll(ctx, cli, cfg)
 }
 
 func addGitHubProjectBacklogItem(ctx context.Context, in io.Reader, out io.Writer, cli githubCLI, cfg githubProjectConfig) error {
@@ -300,9 +294,21 @@ func completeGitHubProjectBacklogItem(ctx context.Context, backlogID string, cli
 	}
 	item, err := findGitHubProjectItem(ctx, cli, cfg, backlogID)
 	if err != nil {
+		// An item absent from item-list is already archived or never
+		// existed — completion stays a no-op so retries are safe.
 		if errors.Is(err, errGitHubProjectItemNotFound) {
 			return nil
 		}
+		return err
+	}
+	return finishGitHubProjectItem(ctx, cli, cfg, item)
+}
+
+// finishGitHubProjectItem closes the item's linked issue, marks both Done
+// fields, and archives the item. Every step is idempotent so a failed run
+// converges when it is retried.
+func finishGitHubProjectItem(ctx context.Context, cli githubCLI, cfg githubProjectConfig, item githubProjectItem) error {
+	if err := closeGitHubLinkedIssue(ctx, cli, item); err != nil {
 		return err
 	}
 	if err := setGitHubProjectSingleSelectByName(ctx, cli, cfg, item.ID, "Factory Stage", "Done"); err != nil {
@@ -311,14 +317,122 @@ func completeGitHubProjectBacklogItem(ctx context.Context, backlogID string, cli
 	if err := setGitHubProjectSingleSelectByName(ctx, cli, cfg, item.ID, "Status", "Done"); err != nil {
 		return fmt.Errorf("set Status Done: %w", err)
 	}
+	return archiveGitHubProjectItem(ctx, cli, cfg, item.ID)
+}
+
+// closeGitHubLinkedIssue closes the item's linked GitHub issue when it is
+// still open. Items without issue metadata (draft items, missing URL) are
+// left alone; a URL is never invented from other fields.
+func closeGitHubLinkedIssue(ctx context.Context, cli githubCLI, item githubProjectItem) error {
+	issueURL := strings.TrimSpace(item.Content.URL)
+	if issueURL == "" || !strings.EqualFold(strings.TrimSpace(item.Content.Type), "Issue") {
+		return nil
+	}
+	output, err := cli.Run(ctx, "issue", "view", issueURL, "--json", "state")
+	if err != nil {
+		return fmt.Errorf("read linked issue state: %w", err)
+	}
+	var state struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(output, &state); err != nil {
+		return fmt.Errorf("parse linked issue state: %w", err)
+	}
+	if !strings.EqualFold(strings.TrimSpace(state.State), "OPEN") {
+		return nil
+	}
+	if _, err := cli.Run(ctx, "issue", "close", issueURL); err != nil {
+		return fmt.Errorf("close linked issue: %w", err)
+	}
+	return nil
+}
+
+func archiveGitHubProjectItem(ctx context.Context, cli githubCLI, cfg githubProjectConfig, itemID string) error {
+	itemID = strings.TrimSpace(itemID)
+	if itemID == "" {
+		return fmt.Errorf("project item id required for archive")
+	}
+	if _, err := cli.Run(ctx,
+		"project", "item-archive", cfg.Number,
+		"--owner", cfg.Owner,
+		"--id", itemID,
+	); err != nil {
+		return fmt.Errorf("archive project item: %w", err)
+	}
 	return nil
 }
 
 func completeGitHubBacklogItem(ctx context.Context, backlogID string, cli githubCLI, cfg githubProjectConfig, issueStatePath string) error {
 	if _, _, ok := githubrepo.ParseIssueID(backlogID); ok {
-		return githubrepo.MarkIssueCompleted(ctx, issueStatePath, backlogID)
+		return completeGitHubLinkedBacklogIssue(ctx, backlogID, cli, cfg, issueStatePath)
 	}
 	return completeGitHubProjectBacklogItem(ctx, backlogID, cli, cfg)
+}
+
+// completeGitHubLinkedBacklogIssue completes a direct issue-source backlog
+// item: it closes the GitHub issue, finishes its Project board item when one
+// exists, and only then records local completion. Local state is written
+// last so the pending backlog-done retry converges after transient failures.
+func completeGitHubLinkedBacklogIssue(ctx context.Context, backlogID string, cli githubCLI, cfg githubProjectConfig, issueStatePath string) error {
+	repository, number, ok := githubrepo.ParseIssueID(strings.TrimSpace(backlogID))
+	if !ok {
+		return fmt.Errorf("invalid linked repository issue ID %q", backlogID)
+	}
+	if err := closeGitHubIssue(ctx, cli, repository, number); err != nil {
+		return err
+	}
+	item, found, err := findGitHubProjectItemByIssue(ctx, cli, cfg, repository, number)
+	if err != nil {
+		return err
+	}
+	if found {
+		if err := finishGitHubProjectItem(ctx, cli, cfg, item); err != nil {
+			return err
+		}
+	}
+	return githubrepo.MarkIssueCompleted(ctx, issueStatePath, backlogID)
+}
+
+// closeGitHubIssue closes the repository issue when it is still open. An
+// already-closed issue counts as success so retries stay idempotent.
+func closeGitHubIssue(ctx context.Context, cli githubCLI, repository string, number int) error {
+	output, err := cli.Run(ctx,
+		"issue", "view", strconv.Itoa(number),
+		"--repo", repository,
+		"--json", "state",
+	)
+	if err != nil {
+		return fmt.Errorf("read issue state: %w", err)
+	}
+	var state struct {
+		State string `json:"state"`
+	}
+	if err := json.Unmarshal(output, &state); err != nil {
+		return fmt.Errorf("parse issue state: %w", err)
+	}
+	if !strings.EqualFold(strings.TrimSpace(state.State), "OPEN") {
+		return nil
+	}
+	if _, err := cli.Run(ctx, "issue", "close", strconv.Itoa(number), "--repo", repository); err != nil {
+		return fmt.Errorf("close issue: %w", err)
+	}
+	return nil
+}
+
+// findGitHubProjectItemByIssue locates the active Project item for a
+// repository issue. Absence is not an error: a linked issue is not required
+// to sit on the board.
+func findGitHubProjectItemByIssue(ctx context.Context, cli githubCLI, cfg githubProjectConfig, repository string, number int) (githubProjectItem, bool, error) {
+	items, err := listGitHubProjectItems(ctx, cli, cfg)
+	if err != nil {
+		return githubProjectItem{}, false, err
+	}
+	for _, item := range items {
+		if item.Content.Number == number && strings.EqualFold(repositoryName(item), repository) {
+			return item, true, nil
+		}
+	}
+	return githubProjectItem{}, false, nil
 }
 
 func editGitHubProjectBacklogItem(ctx context.Context, backlogID string, in io.Reader, cli githubCLI, cfg githubProjectConfig) error {

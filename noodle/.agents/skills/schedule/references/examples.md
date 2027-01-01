@@ -147,9 +147,11 @@ External-repository items must use `factory-issue`, not ordinary `execute`. The 
       "stages": [
         {"do": "factory-issue", "with": "devin", "runtime": "process",
          "prompt": "Order: gh-markbentzjr-project-dashboard-2\nRepository: https://github.com/markbentzjr/project-dashboard\nIssue: https://github.com/markbentzjr/project-dashboard/issues/2\nFactory Stage: Ready\nTitle: Add desktop controller for engineering progress dashboard service\n\nFull issue body:\n<complete unmodified issue body>",
-         "extra_prompt": "Clone the target repo, implement the acceptance criteria, push noodle/gh-markbentzjr-project-dashboard-2, create/reuse a draft PR, never merge, and write factory/deliveries/gh-markbentzjr-project-dashboard-2.md."},
+         "extra_prompt": "Clone the target repo, implement the acceptance criteria, push noodle/gh-markbentzjr-project-dashboard-2, create/reuse a draft PR whose body starts with `Closes #2`, never merge, and commit nothing to the factory repository."},
         {"do": "quality", "with": "devin", "runtime": "process",
-         "extra_prompt": "Read factory/deliveries/gh-markbentzjr-project-dashboard-2.md and review the linked draft PR against the issue acceptance criteria. Never merge."},
+         "extra_prompt": "Order: gh-markbentzjr-project-dashboard-2\nRepository: https://github.com/markbentzjr/project-dashboard\nIssue: https://github.com/markbentzjr/project-dashboard/issues/2\nFind the draft PR linked to the issue on head branch noodle/gh-markbentzjr-project-dashboard-2 and review it against the issue acceptance criteria. Never merge."},
+        {"do": "merge-pr", "with": "devin", "runtime": "process",
+         "extra_prompt": "Order: gh-markbentzjr-project-dashboard-2\nRepository: https://github.com/markbentzjr/project-dashboard\nIssue: https://github.com/markbentzjr/project-dashboard/issues/2\nMerge only after this stage locates the PR linked to the issue on head branch noodle/gh-markbentzjr-project-dashboard-2 and all checks pass."},
         {"do": "reflect", "with": "devin", "runtime": "process"}
       ]
     }

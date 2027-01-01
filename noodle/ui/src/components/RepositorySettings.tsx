@@ -293,15 +293,15 @@ export function RepositorySettingsPage() {
               </ul>
             ) : (
               <div className="repo-empty-state repo-empty-linked">
-                No repositories linked. Add one above to scan a repository's open issues. Issues
-                already on the Project board are not added twice.
+                No repositories linked. Add one above to scan a repository&apos;s open issues.
+                Issues already on the Project board are not added twice.
               </div>
             )}
             <div className="repo-source-footnote">
-              Linked feeds scan up to 100 open issues per repository. Completed issues are marked
+              Linked feeds scan all open issues in each repository. Completed issues are marked
               locally; use Re-scan to clear those markers. Noodle removes duplicate board issues.
               Project exclusions do not stop linked feeds. Use Unlink to stop a direct feed. Noodle
-              never closes the GitHub issue.
+              closes the GitHub issue only after the linked pull request merges.
             </div>
           </section>
         </div>

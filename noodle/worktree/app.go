@@ -163,15 +163,70 @@ func (a *App) gitRunWithDetails(args ...string) error {
 	return nil
 }
 
-// assertRootClean returns an error if the root checkout has uncommitted changes
-// (staged or unstaged). This prevents merges from incorporating unintended state.
+// RootDirtyError reports that the root checkout has uncommitted changes
+// (staged, unstaged, or untracked). Callers detect it with errors.As so a
+// blocked merge can stay retryable instead of being classified terminal.
+type RootDirtyError struct {
+	Status string // `git status --porcelain` output describing the changes
+}
+
+func (e *RootDirtyError) Error() string {
+	status := strings.TrimSpace(e.Status)
+	if status == "" {
+		return "root checkout has uncommitted changes — commit or stash before merging"
+	}
+	return fmt.Sprintf("root checkout has uncommitted changes — commit or stash before merging:\n%s", status)
+}
+
+// assertRootClean returns a *RootDirtyError if the root checkout has
+// uncommitted changes, including untracked files. This prevents merges from
+// incorporating unintended state. Noodle-managed directories (.worktrees/,
+// .noodle/) are excluded so merged worktrees and runtime state never
+// self-block a merge; so is an untracked .gitignore that only contains the
+// managed .worktrees/ entry written by Create.
 func (a *App) assertRootClean() error {
-	unstaged := a.git("diff", "--quiet").Run() != nil
-	staged := a.git("diff", "--cached", "--quiet").Run() != nil
-	if unstaged || staged {
-		return fmt.Errorf("root checkout has uncommitted changes — commit or stash before merging")
+	out, err := a.gitOutput("status", "--porcelain", "--",
+		".", ":(exclude).worktrees", ":(exclude).noodle")
+	if err != nil {
+		return fmt.Errorf("check root checkout status: %w", err)
+	}
+	var changes []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimRight(line, " ")
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "?? .gitignore") && a.untrackedGitignoreIsManaged() {
+			continue
+		}
+		changes = append(changes, line)
+	}
+	if len(changes) > 0 {
+		return &RootDirtyError{Status: strings.Join(changes, "\n")}
 	}
 	return nil
+}
+
+// untrackedGitignoreIsManaged reports whether the root .gitignore exists only
+// to hold the .worktrees/ entry that Create appends. A .gitignore with any
+// other content counts as a user change.
+func (a *App) untrackedGitignoreIsManaged() bool {
+	data, err := os.ReadFile(filepath.Join(a.Root, ".gitignore"))
+	if err != nil {
+		return false
+	}
+	entries := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if line != ".worktrees/" && line != ".worktrees" {
+			return false
+		}
+		entries++
+	}
+	return entries > 0
 }
 
 func (a *App) assertCWDSafe(name string) error {

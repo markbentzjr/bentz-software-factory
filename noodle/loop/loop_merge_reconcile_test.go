@@ -63,6 +63,40 @@ func TestMergeCookWorktreeUsesRemoteBranchSyncResult(t *testing.T) {
 	}
 }
 
+func TestMergeCookWorktreeUsesPersistedRemoteMergeRecovery(t *testing.T) {
+	projectDir := t.TempDir()
+	wt := &fakeWorktree{}
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes: map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree: wt,
+		Adapter:  &fakeAdapterRunner{},
+		Mise:     &fakeMise{},
+		Monitor:  fakeMonitor{},
+		Registry: testLoopRegistry(),
+		Now:      time.Now,
+	})
+
+	cook := &cookHandle{
+		cookIdentity: cookIdentity{orderID: "42", stage: Stage{TaskKey: "execute", Skill: "execute"}},
+		session:      &adoptedSession{id: "crash-recovery", status: "completed"},
+		worktreeName: "42",
+		mergeRecovery: &state.MergeRecoveryNode{
+			WorktreeName: "42",
+			Mode:         "remote",
+			Branch:       "noodle/42",
+		},
+	}
+	if err := l.mergeCookWorktree(context.Background(), cook); err != nil {
+		t.Fatalf("mergeCookWorktree: %v", err)
+	}
+	if len(wt.remoteMerged) != 1 || wt.remoteMerged[0] != "noodle/42" {
+		t.Fatalf("unexpected remote merges: %#v", wt.remoteMerged)
+	}
+	if len(wt.merged) != 0 {
+		t.Fatalf("expected no local merge, got %#v", wt.merged)
+	}
+}
+
 func TestMergeCookWorktreeFallsBackToLocalMerge(t *testing.T) {
 	projectDir := t.TempDir()
 	runtimeDir := filepath.Join(projectDir, ".noodle")

@@ -124,16 +124,42 @@ export interface ModelOption {
   label: string;
 }
 
-export type ModelRole = "scheduler" | "ai-1" | "ai-2" | "ai-3" | "ai-4";
+export type AgentRole =
+  | "ai-1"
+  | "ai-2"
+  | "ai-3"
+  | "ai-4"
+  | "ai-5"
+  | "ai-6"
+  | "ai-7"
+  | "ai-8"
+  | "ai-9"
+  | "ai-10";
+
+export type ModelRole = "scheduler" | AgentRole;
 
 export interface ModelAssignmentStatus {
   role: ModelRole;
   label: string;
   model: string;
   fallbacks: string[];
+  disabled: boolean;
+  use_defaults: boolean;
+  max_subagents: number;
   paused: boolean;
   primary_cooling_down: boolean;
   retry_at?: string;
+}
+
+// Full replacement body for PUT /api/config/models/{role}. The server derives
+// the fallback chain when fallbacks is omitted on a custom-model update; an
+// explicit empty list selects no fallback.
+export interface ModelAssignmentUpdate {
+  model?: string;
+  fallbacks?: string[];
+  disabled?: boolean;
+  use_defaults?: boolean;
+  max_subagents?: number;
 }
 
 export type GitHubPermission = "WRITE" | "MAINTAIN" | "ADMIN";

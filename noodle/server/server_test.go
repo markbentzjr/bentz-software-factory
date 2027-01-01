@@ -127,8 +127,47 @@ func TestSetModelAssignmentPersistsAndQueuesControl(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(string(controlData))), &cmd); err != nil {
 		t.Fatalf("decode control command: %v", err)
 	}
-	if cmd.Action != "set-model-assignment" || cmd.Role != config.ModelRoleAI3 || cmd.Model != "gpt-6-luna-medium" {
-		t.Fatalf("control command = %s/%s/%s, want set-model-assignment/ai-3/gpt-6-luna-medium", cmd.Action, cmd.Role, cmd.Model)
+	if cmd.Action != "reload-model-assignments" {
+		t.Fatalf("control command action = %q, want reload-model-assignments", cmd.Action)
+	}
+}
+
+func TestSetModelAssignmentPersistsExplicitEmptyFallbacks(t *testing.T) {
+	runtimeDir := t.TempDir()
+	cfg := config.DefaultConfig()
+	cfg.Routing.Defaults.Provider = "devin"
+	cfg.Routing.Defaults.Model = "swe-2-1-medium"
+	cfg.Routing.Defaults.FallbackModels = []string{"swe-2-medium", "gpt-6-luna-medium"}
+	s := New(Options{
+		RuntimeDir: runtimeDir,
+		Addr:       "127.0.0.1:0",
+		Config:     &cfg,
+	})
+
+	req := httptest.NewRequest("PUT", "/api/config/models/ai-1", strings.NewReader(`{"model":"swe-2-1-medium","fallbacks":[]}`))
+	w := httptest.NewRecorder()
+	s.httpServer.Handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+
+	var response []modelAssignmentStatus
+	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(response) < 2 || response[1].Role != config.ModelRoleAI1 {
+		t.Fatalf("model assignments = %+v, want AI 1 after scheduler", response)
+	}
+	if response[1].FallbackModels == nil || len(response[1].FallbackModels) != 0 {
+		t.Fatalf("AI 1 fallbacks = %#v, want explicit empty chain", response[1].FallbackModels)
+	}
+
+	persisted, err := config.LoadModelAssignments(runtimeDir, cfg.Routing.Defaults)
+	if err != nil {
+		t.Fatalf("load persisted assignments: %v", err)
+	}
+	if persisted.Agents[0].FallbackModels == nil || len(persisted.Agents[0].FallbackModels) != 0 {
+		t.Fatalf("persisted AI 1 fallbacks = %#v, want explicit empty chain", persisted.Agents[0].FallbackModels)
 	}
 }
 
@@ -205,7 +244,7 @@ func TestGetConfigReturnsModelSelectionOptionsAndAgentAssignments(t *testing.T) 
 	}
 }
 
-func TestGetRepositoriesReturnsSettingsAndLatestProjectTargets(t *testing.T) {
+func TestGetRepositoriesReturnsProjectCatalogAndKeepsIssueSettings(t *testing.T) {
 	runtimeDir := t.TempDir()
 	if err := githubrepo.WriteSettings(githubrepo.SettingsPath(runtimeDir), githubrepo.Settings{
 		IssueSources:                []githubrepo.Repository{{Name: "contributor/repo", Permission: "WRITE"}},
@@ -213,12 +252,13 @@ func TestGetRepositoriesReturnsSettingsAndLatestProjectTargets(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("write settings: %v", err)
 	}
-	miseData := `{"backlog":[
-		{"id":"1","title":"first","repository":"owner/alpha"},
-		{"id":"2","title":"second","repository_url":"https://github.com/Owner/Beta/issues/2"},
-		{"id":"3","title":"duplicate","repository":"owner/alpha"},
-		{"id":"4","title":"linked issue","source":"github-repository","repository":"owner/direct"}
-	]}`
+	if err := githubrepo.WriteProjectRepositoryCatalog(
+		githubrepo.ProjectRepositoryCatalogPath(runtimeDir),
+		[]string{"markbentzjr/project-dashboard", "markbentzjr/kyron"},
+	); err != nil {
+		t.Fatalf("write project repository catalog: %v", err)
+	}
+	miseData := `{"backlog":[{"id":"1","title":"only active item","repository":"markbentzjr/kyron"}]}`
 	if err := os.WriteFile(filepath.Join(runtimeDir, "mise.json"), []byte(miseData), 0o644); err != nil {
 		t.Fatalf("write mise: %v", err)
 	}
@@ -245,7 +285,7 @@ func TestGetRepositoriesReturnsSettingsAndLatestProjectTargets(t *testing.T) {
 	if len(response.ExcludedProjectRepositories) != 1 || response.ExcludedProjectRepositories[0] != "blocked/repo" {
 		t.Fatalf("excluded repositories = %#v", response.ExcludedProjectRepositories)
 	}
-	if got := strings.Join(response.ProjectRepositories, ","); got != "owner/alpha,owner/beta" {
+	if got := strings.Join(response.ProjectRepositories, ","); got != "markbentzjr/kyron,markbentzjr/project-dashboard" {
 		t.Fatalf("Project repositories = %q", got)
 	}
 }
@@ -775,6 +815,64 @@ func TestWSHubDiffGatingIgnoresActiveSessionClockDrift(t *testing.T) {
 	}
 
 	hub.removeClient(fakeClient)
+}
+
+func TestWSHubBroadcastPreservesActiveSessionDuration(t *testing.T) {
+	broker := NewSessionEventBroker()
+	hub := newWSHub(broker)
+	nowAt := time.Date(2026, 2, 25, 12, 0, 0, 0, time.UTC)
+	provider := &staticProvider{
+		state: loop.LoopState{
+			Status: "running",
+			ActiveCooks: []loop.CookSummary{
+				{
+					SessionID: "s-1",
+					OrderID:   "o-1",
+					TaskKey:   "execute",
+					Status:    "running",
+					StartedAt: nowAt.Add(-10 * time.Second),
+				},
+			},
+		},
+	}
+
+	fakeSend := make(chan []byte, 1)
+	fakeClient := &wsClient{send: fakeSend, hub: hub}
+	hub.addClient(fakeClient)
+	t.Cleanup(func() { hub.removeClient(fakeClient) })
+
+	hub.loadAndBroadcast(t.TempDir(), func() time.Time { return nowAt }, provider, nil)
+
+	var msg []byte
+	select {
+	case msg = <-fakeSend:
+	default:
+		t.Fatal("expected initial snapshot broadcast")
+	}
+
+	var envelope struct {
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(msg, &envelope); err != nil {
+		t.Fatalf("decode snapshot envelope: %v", err)
+	}
+	var got snapshot.Snapshot
+	if err := json.Unmarshal(envelope.Data, &got); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+	if len(got.Active) != 1 {
+		t.Fatalf("active count = %d, want 1", len(got.Active))
+	}
+	if len(got.Sessions) != 1 {
+		t.Fatalf("session count = %d, want 1", len(got.Sessions))
+	}
+	if got.Active[0].DurationSeconds != 10 {
+		t.Errorf("active duration_seconds = %d, want 10", got.Active[0].DurationSeconds)
+	}
+	if got.Sessions[0].DurationSeconds != 10 {
+		t.Errorf("session duration_seconds = %d, want 10", got.Sessions[0].DurationSeconds)
+	}
+
 }
 
 func TestWSClientCloseUnsubscribesAllSessions(t *testing.T) {

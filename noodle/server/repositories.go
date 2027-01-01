@@ -6,16 +6,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
-	"github.com/poteto/noodle/adapter"
 	"github.com/poteto/noodle/internal/githubrepo"
-	"github.com/poteto/noodle/mise"
 )
 
 type repositorySource string
@@ -44,7 +40,7 @@ func (s *Server) handleGetRepositories(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issue_sources":                 settings.IssueSources,
 		"excluded_project_repositories": settings.ExcludedProjectRepositories,
-		"project_repositories":          s.projectRepositoriesFromMise(),
+		"project_repositories":          s.projectRepositoriesFromCatalog(),
 	})
 }
 
@@ -161,7 +157,7 @@ func (s *Server) handleUpdateRepository(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"issue_sources":                 updated.IssueSources,
 		"excluded_project_repositories": updated.ExcludedProjectRepositories,
-		"project_repositories":          s.projectRepositoriesFromMise(),
+		"project_repositories":          s.projectRepositoriesFromCatalog(),
 	})
 }
 
@@ -265,53 +261,16 @@ func setIssueSource(settings githubrepo.Settings, repository githubrepo.Reposito
 	return settings
 }
 
-func (s *Server) projectRepositoriesFromMise() []string {
-	data, err := os.ReadFile(filepath.Join(s.runtimeDir, "mise.json"))
+func (s *Server) projectRepositoriesFromCatalog() []string {
+	path := strings.TrimSpace(os.Getenv("NOODLE_GITHUB_PROJECT_REPOSITORIES_PATH"))
+	if path == "" {
+		path = githubrepo.ProjectRepositoryCatalogPath(s.runtimeDir)
+	} else if !filepath.IsAbs(path) {
+		path = filepath.Join(filepath.Dir(s.runtimeDir), path)
+	}
+	repositories, err := githubrepo.ReadProjectRepositoryCatalog(path)
 	if err != nil {
 		return []string{}
 	}
-	var brief mise.Brief
-	if err := json.Unmarshal(data, &brief); err != nil {
-		return []string{}
-	}
-	found := make(map[string]struct{})
-	for _, item := range brief.Backlog {
-		if source, ok := item.Extra["source"].(string); ok && source == "github-repository" {
-			continue
-		}
-		if repository := projectRepositoryName(item); repository != "" {
-			found[repository] = struct{}{}
-		}
-	}
-	repositories := make([]string, 0, len(found))
-	for repository := range found {
-		repositories = append(repositories, repository)
-	}
-	sort.Strings(repositories)
 	return repositories
-}
-
-func projectRepositoryName(item adapter.BacklogItem) string {
-	for _, key := range []string{"repository", "repository_url"} {
-		value, ok := item.Extra[key].(string)
-		if !ok {
-			continue
-		}
-		if name, err := githubrepo.NormalizeRepositoryName(value); err == nil {
-			return name
-		}
-		parsed, err := url.Parse(strings.TrimSpace(value))
-		if err != nil || !strings.EqualFold(parsed.Hostname(), "github.com") {
-			continue
-		}
-		parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-		if len(parts) < 2 {
-			continue
-		}
-		name, err := githubrepo.NormalizeRepositoryName(parts[0] + "/" + strings.TrimSuffix(parts[1], ".git"))
-		if err == nil {
-			return name
-		}
-	}
-	return ""
 }

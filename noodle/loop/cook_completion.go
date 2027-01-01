@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/poteto/noodle/adapter"
 	"github.com/poteto/noodle/event"
 	"github.com/poteto/noodle/internal/ingest"
 	"github.com/poteto/noodle/internal/mode"
@@ -17,6 +16,9 @@ import (
 )
 
 func (l *Loop) drainCompletions(ctx context.Context) error {
+	if err := l.retryPendingBacklogDone(ctx); err != nil {
+		return err
+	}
 	drainedAny := false
 	for {
 		select {
@@ -345,10 +347,10 @@ func (l *Loop) advanceAndPersist(ctx context.Context, cook *cookHandle, message 
 			}
 		}
 		// Final stage of a non-failing order — fire adapter "done".
-		if _, err := l.deps.Adapter.Run(ctx, "backlog", "done", adapter.RunOptions{Args: []string{cook.orderID}}); err != nil {
-			if !isMissingAdapter(err) {
-				return err
-			}
+		// Failures are queued for retry on later cycles; they do not roll
+		// back the completed order.
+		if err := l.runBacklogDone(ctx, cook.orderID); err != nil {
+			return err
 		}
 	}
 	return nil

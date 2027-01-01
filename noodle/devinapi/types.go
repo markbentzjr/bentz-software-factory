@@ -136,6 +136,7 @@ type CreateSessionRequest struct {
 	SecretIDs                []string       `json:"secret_ids,omitempty"`
 	MaxACULimit              *int           `json:"max_acu_limit,omitempty"`
 	Platform                 string         `json:"platform,omitempty"`
+	DevinMode                *DevinMode     `json:"devin_mode,omitempty"`
 	StructuredOutputSchema   map[string]any `json:"structured_output_schema,omitempty"`
 	StructuredOutputRequired *bool          `json:"structured_output_required,omitempty"`
 	BypassApproval           *bool          `json:"bypass_approval,omitempty"`

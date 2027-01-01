@@ -151,6 +151,64 @@ func TestDispatcherRuntimeDecrementOnDispatchError(t *testing.T) {
 	}
 }
 
+func TestDispatcherRuntimeAdoptedSessionsBlockDispatchAtCap(t *testing.T) {
+	fd := &fakeDispatcher{}
+	rt := NewDispatcherRuntime("test", fd, t.TempDir())
+	rt.SetMaxConcurrent(2)
+
+	adopted := &fakeSession{id: "adopted-1", done: make(chan struct{})}
+	rt.Adopt(adopted)
+
+	ctx := context.Background()
+	h1, err := rt.Dispatch(ctx, DispatchRequest{})
+	if err != nil {
+		t.Fatalf("dispatch beside adopted session: %v", err)
+	}
+	if _, err := rt.Dispatch(ctx, DispatchRequest{}); err == nil {
+		t.Fatal("dispatch exceeded the cap while an adopted session is active")
+	} else if !strings.Contains(err.Error(), "concurrency limit reached") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	select {
+	case <-adopted.done:
+		t.Fatal("adopted session was terminated to make room")
+	default:
+	}
+
+	// Freeing the non-adopted slot must not drop the adopted session's claim.
+	_ = h1.ForceKill()
+	waitForActiveCount(t, rt, 1)
+	h2, err := rt.Dispatch(ctx, DispatchRequest{})
+	if err != nil {
+		t.Fatalf("dispatch after freeing a slot: %v", err)
+	}
+	select {
+	case <-adopted.done:
+		t.Fatal("adopted session was terminated")
+	default:
+	}
+	_ = h2.ForceKill()
+	_ = adopted.closeDone()
+}
+
+func waitForActiveCount(t *testing.T, rt *DispatcherRuntime, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		rt.mu.Lock()
+		active := rt.active
+		rt.mu.Unlock()
+		if active == want {
+			return
+		}
+		runtime.Gosched()
+	}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	t.Fatalf("active = %d, want %d", rt.active, want)
+}
+
 type failOnNthDispatcher struct {
 	delegate dispatcher.Dispatcher
 	failOn   int

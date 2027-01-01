@@ -6,7 +6,9 @@ import {
   fetchReviewDiff,
   rescanRepositoryIssues,
   sendControl,
-  setModelAssignment,
+  updateModelAssignment,
+  addModelAgent,
+  removeModelAgent,
   setRepositorySelection,
 } from "./api";
 
@@ -66,7 +68,7 @@ describe("fetchConfig", () => {
   });
 });
 
-describe("setModelAssignment", () => {
+describe("updateModelAssignment", () => {
   it("persists a model choice for one role", async () => {
     const data = [
       {
@@ -80,7 +82,7 @@ describe("setModelAssignment", () => {
     ];
     mockFetch.mockResolvedValue(jsonResponse(data));
 
-    const result = await setModelAssignment("ai-2", "gpt-6-luna-medium");
+    const result = await updateModelAssignment("ai-2", { model: "gpt-6-luna-medium" });
     expect(result).toEqual(data);
     expect(mockFetch).toHaveBeenCalledWith("/api/config/models/ai-2", {
       method: "PUT",
@@ -91,9 +93,23 @@ describe("setModelAssignment", () => {
 
   it("surfaces model selection errors", async () => {
     mockFetch.mockResolvedValue(jsonResponse({}, 400));
-    await expect(setModelAssignment("ai-1", "unknown-model")).rejects.toThrow(
-      "setModelAssignment: 400",
+    await expect(updateModelAssignment("ai-1", { model: "unknown-model" })).rejects.toThrow(
+      "updateModelAssignment: 400",
     );
+  });
+});
+
+describe("model agent add/remove", () => {
+  it("adds an agent profile", async () => {
+    mockFetch.mockResolvedValue(jsonResponse([]));
+    await addModelAgent();
+    expect(mockFetch).toHaveBeenCalledWith("/api/config/models", { method: "POST" });
+  });
+
+  it("removes an agent profile", async () => {
+    mockFetch.mockResolvedValue(jsonResponse([]));
+    await removeModelAgent("ai-5");
+    expect(mockFetch).toHaveBeenCalledWith("/api/config/models/ai-5", { method: "DELETE" });
   });
 });
 

@@ -80,10 +80,6 @@ function statusLabel(status: ReturnType<typeof useWSStatus>): string {
   return "offline";
 }
 
-function stageNodeKey(orderID: string, stageIndex: number): string {
-  return `${orderID}:${stageIndex}`;
-}
-
 function isScheduleOnlyOrder(order: { stages: { task_key?: string }[] }): boolean {
   return (
     order.stages.length > 0 &&
@@ -288,11 +284,12 @@ export function Sidebar() {
                     const info = stageStatusIcon[stage.status] || stageStatusIcon.pending;
                     const stageBaseLabel = stage.task_key || stage.skill || "Stage";
                     const stageLabel = `${stageBaseLabel} ${i + 1}`;
+                    const stageDataKey = `${stageBaseLabel}:${stage.session_id ?? stage.status ?? "pending"}:${i}`;
 
                     return (
                       <button
                         type="button"
-                        key={stageNodeKey(order.id, i)}
+                        key={`${order.id}:${stageDataKey}`}
                         className={`tree-stage ${info.cls} ${agentChannel ? "stage-clickable" : ""}`}
                         onClick={(event) => {
                           event.stopPropagation();
