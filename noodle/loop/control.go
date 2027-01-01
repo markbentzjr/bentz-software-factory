@@ -347,8 +347,14 @@ func (l *Loop) controlStop(name string) error {
 // controlStopKill is the fallback for non-steerable sessions: kill the process
 // and leave its checkout intact for recovery.
 func (l *Loop) controlStopKill(cook *cookHandle) error {
+	if err := l.persistCancellationBaseline(cook); err != nil {
+		return err
+	}
 	if err := cook.session.ForceKill(); err != nil {
 		return fmt.Errorf("force kill session %q failed: %w", cook.session.ID(), err)
+	}
+	if err := l.finalizeCancellationPreservation(cook); err != nil {
+		return err
 	}
 	l.trackCookCompleted(cook, StageResult{
 		SessionID:   cook.session.ID(),
@@ -356,10 +362,7 @@ func (l *Loop) controlStopKill(cook *cookHandle) error {
 		CompletedAt: l.deps.Now(),
 	})
 	delete(l.cooks.activeCooksByOrder, cook.orderID)
-	if _, err := l.prepareCancellationPreservation(cook); err != nil {
-		return err
-	}
-	return l.persistWorktreePreservationMetadata(cook)
+	return nil
 }
 
 func (l *Loop) writeLastAppliedSeq() error {
