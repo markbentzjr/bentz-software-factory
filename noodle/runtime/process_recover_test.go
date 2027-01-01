@@ -108,7 +108,7 @@ func TestProcessRuntimeRecoverDeadPIDUpdatesMetaToExited(t *testing.T) {
 	}
 }
 
-func TestProcessRuntimeRecoverSkipsNoProcessJSON(t *testing.T) {
+func TestProcessRuntimeRecoverMarksNoProcessJSONExited(t *testing.T) {
 	runtimeDir := t.TempDir()
 	sessionID := "cook-no-process-json"
 	sessionDir := filepath.Join(runtimeDir, "sessions", sessionID)
@@ -116,7 +116,6 @@ func TestProcessRuntimeRecoverSkipsNoProcessJSON(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 
-	// meta.json with running status but no process.json.
 	metaJSON, _ := json.Marshal(map[string]any{
 		"session_id": sessionID,
 		"status":     "running",
@@ -134,13 +133,12 @@ func TestProcessRuntimeRecoverSkipsNoProcessJSON(t *testing.T) {
 		t.Fatalf("recovered %d sessions, want 0 (no process.json)", len(recovered))
 	}
 
-	// meta.json should not have been modified.
 	data, err := os.ReadFile(filepath.Join(sessionDir, "meta.json"))
 	if err != nil {
 		t.Fatalf("read meta.json: %v", err)
 	}
-	if !strings.Contains(string(data), `"status":"running"`) {
-		t.Fatalf("meta.json should still be running: %s", string(data))
+	if !strings.Contains(string(data), `"status":"exited"`) {
+		t.Fatalf("meta.json should be marked exited: %s", string(data))
 	}
 }
 

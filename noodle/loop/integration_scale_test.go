@@ -262,6 +262,60 @@ func TestMockRuntimeRecoverBuildsAdoptedIndex(t *testing.T) {
 	}
 }
 
+func TestRecoverAdoptedSessionsStopsOrphansAndKeepsScheduler(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(filepath.Join(runtimeDir, "sessions"), 0o755); err != nil {
+		t.Fatalf("mkdir sessions: %v", err)
+	}
+	ordersPath := filepath.Join(runtimeDir, "orders.json")
+	if err := writeOrdersAtomic(ordersPath, OrdersFile{Orders: []Order{
+		{ID: "order-1", Status: OrderStatusActive, Stages: []Stage{{TaskKey: "execute", Provider: "claude", Model: "opus", Status: StageStatusActive}}},
+	}}); err != nil {
+		t.Fatalf("write orders: %v", err)
+	}
+
+	orphan := &mockSession{id: "orphan-session", status: "running", done: make(chan struct{})}
+	scheduler := &mockSession{id: "scheduler-session", status: "running", done: make(chan struct{})}
+	rt := newMockRuntime()
+	rt.recovered = []loopruntime.RecoveredSession{
+		{OrderID: "removed-order", SessionHandle: orphan, RuntimeName: "process"},
+		{OrderID: ScheduleTaskKey(), SessionHandle: scheduler, RuntimeName: "process"},
+	}
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes:   map[string]loopruntime.Runtime{"process": rt},
+		Worktree:   &fakeWorktree{},
+		Adapter:    &fakeAdapterRunner{},
+		Mise:       &fakeMise{},
+		Monitor:    fakeMonitor{},
+		Registry:   testLoopRegistry(),
+		Now:        time.Now,
+		OrdersFile: ordersPath,
+	})
+	if err := l.loadOrdersState(); err != nil {
+		t.Fatalf("loadOrdersState: %v", err)
+	}
+
+	if err := l.recoverAdoptedSessions(context.Background()); err != nil {
+		t.Fatalf("recoverAdoptedSessions: %v", err)
+	}
+	if orphan.status != "killed" {
+		t.Fatalf("orphan session status = %q, want killed", orphan.status)
+	}
+	if scheduler.status != "running" {
+		t.Fatalf("scheduler status = %q, want running", scheduler.status)
+	}
+	if _, ok := l.cooks.adoptedTargets["removed-order"]; ok {
+		t.Fatal("removed order was adopted")
+	}
+	if got := l.cooks.adoptedTargets[ScheduleTaskKey()]; got != scheduler.id {
+		t.Fatalf("adopted scheduler session = %q, want %q", got, scheduler.id)
+	}
+	if len(l.cooks.adoptedSessions) != 1 || l.cooks.adoptedSessions[0] != scheduler.id {
+		t.Fatalf("adopted sessions = %#v, want only scheduler session", l.cooks.adoptedSessions)
+	}
+}
+
 func TestRecoverAdoptedSessionsUpdatesActiveSummary(t *testing.T) {
 	projectDir := t.TempDir()
 	runtimeDir := filepath.Join(projectDir, ".noodle")

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,7 +12,6 @@ import (
 	"github.com/poteto/noodle/internal/procx"
 )
 
-// processRuntime adds PID-based session recovery to the base DispatcherRuntime.
 type processRuntime struct {
 	*DispatcherRuntime
 }
@@ -45,15 +45,27 @@ func (p *processRuntime) Recover(_ context.Context) ([]RecoveredSession, error) 
 		sessionID := entry.Name()
 		sessionDir := filepath.Join(sessionsDir, sessionID)
 
-		pid, err := procx.ReadPIDFile(filepath.Join(sessionDir, "process.json"))
-		if err != nil {
-			// No process.json — skip.
+		pid, pidErr := procx.ReadPIDFile(filepath.Join(sessionDir, "process.json"))
+		metaPath := filepath.Join(sessionDir, "meta.json")
+		data, metaErr := os.ReadFile(metaPath)
+		if os.IsNotExist(pidErr) {
+			if metaErr == nil && strings.Contains(string(data), `"status":"running"`) {
+				if err := markSessionExited(metaPath, data); err != nil {
+					return nil, fmt.Errorf("mark session %s exited: %w", sessionID, err)
+				}
+			}
 			continue
 		}
-
-		metaPath := filepath.Join(sessionDir, "meta.json")
-		data, err := os.ReadFile(metaPath)
-		if err != nil {
+		if pidErr != nil {
+			continue
+		}
+		if os.IsNotExist(metaErr) {
+			if err := procx.ForceKillProcessTree(pid); err != nil {
+				return nil, fmt.Errorf("stop process tree for session %s without metadata: %w", sessionID, err)
+			}
+			continue
+		}
+		if metaErr != nil {
 			continue
 		}
 		if !strings.Contains(string(data), `"status":"running"`) {
@@ -61,16 +73,19 @@ func (p *processRuntime) Recover(_ context.Context) ([]RecoveredSession, error) 
 		}
 
 		if !procx.IsPIDAlive(pid) {
-			// Dead process — update meta.json status.
-			updated := strings.Replace(string(data), `"status":"running"`, `"status":"exited"`, 1)
-			_ = os.WriteFile(metaPath, []byte(updated), 0o644)
+			if err := procx.ForceKillProcessTree(pid); err != nil {
+				return nil, fmt.Errorf("stop orphaned process tree for session %s: %w", sessionID, err)
+			}
+			if err := markSessionExited(metaPath, data); err != nil {
+				return nil, fmt.Errorf("mark session %s exited: %w", sessionID, err)
+			}
 			continue
 		}
 
 		target := ReadSessionTarget(filepath.Join(sessionDir, "prompt.txt"))
 		recovered = append(recovered, RecoveredSession{
 			OrderID:       target,
-			SessionHandle: &recoveredSessionHandle{id: sessionID, status: "running"},
+			SessionHandle: &recoveredSessionHandle{id: sessionID, status: "running", pid: pid},
 			RuntimeName:   p.name,
 			Reason:        "live PID found",
 		})
@@ -79,19 +94,27 @@ func (p *processRuntime) Recover(_ context.Context) ([]RecoveredSession, error) 
 	return recovered, nil
 }
 
-// recoveredSessionHandle represents a session discovered during crash recovery.
+func markSessionExited(metaPath string, data []byte) error {
+	updated := strings.Replace(string(data), `"status":"running"`, `"status":"exited"`, 1)
+	if updated == string(data) {
+		return nil
+	}
+	return os.WriteFile(metaPath, []byte(updated), 0o644)
+}
+
 type recoveredSessionHandle struct {
 	id     string
 	status string
+	pid    int
 }
 
 func (s *recoveredSessionHandle) ID() string              { return s.id }
 func (s *recoveredSessionHandle) Status() string          { return s.status }
 func (s *recoveredSessionHandle) Outcome() SessionOutcome { return SessionOutcome{} }
 func (s *recoveredSessionHandle) TotalCost() float64      { return 0 }
-func (s *recoveredSessionHandle) Terminate() error    { return nil }
-func (s *recoveredSessionHandle) ForceKill() error    { return nil }
-func (s *recoveredSessionHandle) VerdictPath() string { return "" }
+func (s *recoveredSessionHandle) Terminate() error        { return procx.TerminateProcessTree(s.pid) }
+func (s *recoveredSessionHandle) ForceKill() error        { return procx.ForceKillProcessTree(s.pid) }
+func (s *recoveredSessionHandle) VerdictPath() string     { return "" }
 func (s *recoveredSessionHandle) Controller() AgentController {
 	return dispatcher.NoopController()
 }
@@ -102,10 +125,8 @@ func (s *recoveredSessionHandle) Done() <-chan struct{} {
 	return ch
 }
 
-// scheduleOrderID is the well-known order ID for the scheduler session.
 const scheduleOrderID = "schedule"
 
-// Prompt parsing patterns for extracting order IDs from session prompts.
 var (
 	promptOrderRegexp    = regexp.MustCompile(`(?im)^\[order:([^\]]+)\]`)
 	schedulePromptRegexp = regexp.MustCompile(`(?im)^\s*use skill\([^)]+\)\s+to refresh .+from \.noodle/mise\.json\.`)

@@ -57,7 +57,7 @@ func (l *Loop) spawnCook(ctx context.Context, cand dispatchCandidate, order Orde
 
 	created, err := l.ensureWorktree(name)
 	if err != nil {
-		return fmt.Errorf("create worktree %s: %w", name, err)
+		return l.handleCookWorktreeSetupFailure(cand, order, name, opts.attempt, err)
 	}
 
 	// Guard: only one cook may use a worktree at a time.
@@ -227,11 +227,11 @@ func (l *Loop) handleCookDispatchFailure(cand dispatchCandidate, stage Stage, wo
 	}
 	l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil)
 	l.emitEvent(ingest.EventStageFailed, map[string]any{
-		"order_id":    cand.OrderID,
-		"stage_index": cand.StageIndex,
-		"attempt_id":  attemptID,
+		"order_id":      cand.OrderID,
+		"stage_index":   cand.StageIndex,
+		"attempt_id":    attemptID,
 		"worktree_name": worktreeName,
-		"error":       reason,
+		"error":         reason,
 	})
 	l.forwardToScheduler(cook, "dispatch_failed", reason, nil)
 	l.classifyOrderHard(
@@ -244,6 +244,56 @@ func (l *Loop) handleCookDispatchFailure(cand dispatchCandidate, stage Stage, wo
 	)
 	l.logger.Warn("cook dispatch failed; order marked failed",
 		"order", cand.OrderID, "stage", cand.StageIndex, "error", err, "class", envelope.Class)
+	return nil
+}
+
+func (l *Loop) handleCookWorktreeSetupFailure(cand dispatchCandidate, order Order, worktreeName string, attempt int, err error) error {
+	reason := "worktree setup failed: " + err.Error()
+	if err := l.mutateOrdersState(func(orders *OrdersFile) (bool, error) {
+		updated, err := failStage(*orders, cand.OrderID, reason)
+		if err != nil {
+			return false, err
+		}
+		*orders = updated
+		return true, nil
+	}); err != nil {
+		return fmt.Errorf("record worktree setup failure: %w", err)
+	}
+
+	attemptID := dispatchAttemptID(cand.OrderID, cand.StageIndex, attempt)
+	cook := &cookHandle{
+		cookIdentity: cookIdentity{
+			orderID:    cand.OrderID,
+			stageIndex: cand.StageIndex,
+			stage:      cand.Stage,
+			plan:       order.Plan,
+		},
+		worktreeName: worktreeName,
+		worktreePath: l.worktreePath(worktreeName),
+		attempt:      attempt,
+	}
+	l.recordStageFailure(cook, reason, OrderFailureClassStageTerminal, nil)
+	l.emitEvent(ingest.EventStageFailed, map[string]any{
+		"order_id":      cand.OrderID,
+		"stage_index":   cand.StageIndex,
+		"attempt_id":    attemptID,
+		"worktree_name": worktreeName,
+		"error":         reason,
+	})
+	l.forwardToScheduler(cook, "worktree_setup_failed", reason, nil)
+	l.classifyOrderHard(
+		"cycle.dispatch_terminal",
+		OrderFailureClassStageTerminal,
+		cand.OrderID,
+		cand.StageIndex,
+		reason,
+		err,
+	)
+	l.logger.Warn("cook worktree setup failed; order marked failed",
+		"order", cand.OrderID,
+		"stage", cand.StageIndex,
+		"worktree", worktreeName,
+		"error", err)
 	return nil
 }
 
@@ -274,9 +324,19 @@ func (l *Loop) ensureWorktree(name string) (bool, error) {
 		if !info.IsDir() {
 			return false, fmt.Errorf("worktree path %s is not a directory", path)
 		}
-		return false, nil
-	}
-	if !os.IsNotExist(err) {
+		_, validateErr := worktree.ValidateLinkedCheckout(path)
+		if validateErr == nil {
+			return false, nil
+		}
+		if !shouldQuarantineInvalidWorktree(path) {
+			return false, fmt.Errorf("existing worktree %s is not a valid linked checkout: %w", path, validateErr)
+		}
+		quarantined, quarantineErr := l.quarantineInvalidWorktree(path)
+		if quarantineErr != nil {
+			return false, fmt.Errorf("quarantine invalid worktree %s: %w", path, quarantineErr)
+		}
+		l.logger.Warn("quarantined invalid managed worktree", "path", path, "quarantined_to", quarantined, "error", validateErr)
+	} else if !os.IsNotExist(err) {
 		return false, fmt.Errorf("stat worktree path %s: %w", path, err)
 	}
 
@@ -287,6 +347,58 @@ func (l *Loop) ensureWorktree(name string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+func shouldQuarantineInvalidWorktree(path string) bool {
+	markerPath := filepath.Join(path, ".git")
+	info, err := os.Lstat(markerPath)
+	if err != nil {
+		return os.IsNotExist(err)
+	}
+	if info.IsDir() {
+		return true
+	}
+	if !info.Mode().IsRegular() {
+		return false
+	}
+	data, err := os.ReadFile(markerPath)
+	if err != nil {
+		return false
+	}
+	content := strings.TrimSpace(string(data))
+	if !strings.HasPrefix(content, "gitdir:") {
+		return true
+	}
+	target := strings.TrimSpace(strings.TrimPrefix(content, "gitdir:"))
+	if target == "" {
+		return true
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(path, target)
+	}
+	_, err = os.Stat(target)
+	return os.IsNotExist(err)
+}
+
+func (l *Loop) quarantineInvalidWorktree(path string) (string, error) {
+	stamp := timeNowUTC(l.deps.Now).Format("20060102-150405")
+	base := path + ".invalid-" + stamp
+	for i := 0; i < 100; i++ {
+		candidate := base
+		if i > 0 {
+			candidate = fmt.Sprintf("%s-%d", base, i)
+		}
+		if _, err := os.Stat(candidate); err == nil {
+			continue
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+		if err := os.Rename(path, candidate); err != nil {
+			return "", err
+		}
+		return candidate, nil
+	}
+	return "", fmt.Errorf("quarantine path unavailable for %s", path)
 }
 
 func dispatchAttemptID(orderID string, stageIndex, attempt int) string {

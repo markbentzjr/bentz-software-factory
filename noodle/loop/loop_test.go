@@ -21,6 +21,26 @@ import (
 	"github.com/poteto/noodle/worktree"
 )
 
+func initGitRepoForTest(t *testing.T, projectDir string) {
+	t.Helper()
+	runGitInRepo(t, projectDir, "init")
+	runGitInRepo(t, projectDir, "config", "user.email", "test@noodle.dev")
+	runGitInRepo(t, projectDir, "config", "user.name", "Noodle Test")
+	if err := os.WriteFile(filepath.Join(projectDir, "README.md"), []byte("hello"), 0o644); err != nil {
+		t.Fatalf("write README: %v", err)
+	}
+	runGitInRepo(t, projectDir, "add", "README.md")
+	runGitInRepo(t, projectDir, "commit", "-m", "init")
+}
+
+func createLinkedWorktreeForTest(t *testing.T, projectDir, name string) string {
+	t.Helper()
+	initGitRepoForTest(t, projectDir)
+	worktreePath := filepath.Join(projectDir, ".worktrees", name)
+	runGitInRepo(t, projectDir, "worktree", "add", worktreePath, "-b", name)
+	return worktreePath
+}
+
 type fakeWorktree struct {
 	created            []string
 	merged             []string
@@ -230,10 +250,7 @@ func TestCycleReusesExistingWorktree(t *testing.T) {
 		t.Fatalf("write orders: %v", err)
 	}
 
-	existingWorktree := filepath.Join(projectDir, ".worktrees", "42-0-execute")
-	if err := os.MkdirAll(existingWorktree, 0o755); err != nil {
-		t.Fatalf("mkdir existing worktree: %v", err)
-	}
+	existingWorktree := createLinkedWorktreeForTest(t, projectDir, "42-0-execute")
 
 	rt := newMockRuntime()
 	wt := &fakeWorktree{}
@@ -309,9 +326,7 @@ func TestCycleSpawnFailureDoesNotCleanupReusedWorktree(t *testing.T) {
 		t.Fatalf("write orders: %v", err)
 	}
 
-	if err := os.MkdirAll(filepath.Join(projectDir, ".worktrees", "42-0-execute"), 0o755); err != nil {
-		t.Fatalf("mkdir existing worktree: %v", err)
-	}
+	createLinkedWorktreeForTest(t, projectDir, "42-0-execute")
 
 	rt := newMockRuntime()
 	rt.dispatchErr = errors.New("spawn failed")
