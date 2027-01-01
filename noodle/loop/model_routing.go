@@ -32,8 +32,10 @@ func (l *Loop) planCycleSpawns(orders OrdersFile, brief mise.Brief, capacity int
 		blockedOrders[targetID] = "pending_review"
 	}
 
-	busyCount := len(l.canonical.OrderBusyIndex())
-	planningCapacity := capacity + busyCount + len(l.canonical.Orders) + 1
+	busyIndex := l.canonical.OrderBusyIndex()
+	workerBusyCount := l.busyWorkerOrderCount(busyIndex)
+	planningBusyCount := len(busyIndex)
+	planningCapacity := capacity + planningBusyCount + len(l.canonical.Orders) + 1
 	plan := dispatch.PlanDispatches(l.canonical, planningCapacity, blockedOrders)
 	if len(plan.Candidates) == 0 {
 		return nil, nil
@@ -117,7 +119,7 @@ func (l *Loop) planCycleSpawns(orders OrdersFile, brief mise.Brief, capacity int
 			MaxSubagents:   assignment.MaxSubagents,
 		})
 	}
-	available := capacity - busyCount
+	available := capacity - workerBusyCount
 	if available < 0 {
 		available = 0
 	}
@@ -137,6 +139,21 @@ func (l *Loop) planCycleSpawns(orders OrdersFile, brief mise.Brief, capacity int
 	return candidates, nil
 }
 
+// busyWorkerOrderCount counts active execution sessions that consume the
+// user-selected worker-agent concurrency budget. Scheduler sessions keep
+// their own role and do not consume a worker slot.
+func (l *Loop) busyWorkerOrderCount(busyIndex map[string]int) int {
+	count := 0
+	for orderID, stageIndex := range busyIndex {
+		if _, stageNode, ok := l.canonical.LookupStage(orderID, stageIndex); ok {
+			if isScheduleStage(Stage{TaskKey: stageNode.TaskKey}) {
+				continue
+			}
+		}
+		count++
+	}
+	return count
+}
 func (l *Loop) activeAgentModelRoles() map[string]struct{} {
 	used := make(map[string]struct{}, len(config.AgentModelRoles))
 	seenOrders := make(map[string]struct{}, len(l.cooks.activeCooksByOrder)+len(l.cooks.adoptedTargets))

@@ -48,6 +48,30 @@ func TestPlanCycleSpawnsSkipsDisabledAgentRoles(t *testing.T) {
 	}
 }
 
+func TestPlanCycleSpawnsCountsOnlyWorkerBusySessionsTowardCapacity(t *testing.T) {
+	now := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
+	cfg := scheduleRecoveryConfig()
+	schedulerOrder := scheduleOrder(cfg, "")
+	schedulerOrder.Stages[0].Status = StageStatusActive
+	workerOrder := dispatchTestOrder("order-worker-after-scheduler")
+	orders := OrdersFile{Orders: []Order{schedulerOrder, workerOrder}}
+	l, _ := newScheduleRecoveryTestLoop(t, cfg, orders, &now)
+	if err := l.applyRoutingDefaults(&orders); err != nil {
+		t.Fatalf("apply routing defaults: %v", err)
+	}
+
+	candidates, err := l.planCycleSpawns(orders, mise.Brief{}, 1)
+	if err != nil {
+		t.Fatalf("planCycleSpawns: %v", err)
+	}
+	if len(candidates) != 1 || candidates[0].OrderID != workerOrder.ID {
+		t.Fatalf("planned candidates = %+v, want only worker order %q", candidates, workerOrder.ID)
+	}
+	if candidates[0].ModelRole == config.ModelRoleScheduler {
+		t.Fatalf("worker candidate used scheduler role: %+v", candidates[0])
+	}
+}
+
 func TestPlanCycleSpawnsStopsWhenEveryAgentRoleDisabled(t *testing.T) {
 	now := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
 	cfg := scheduleRecoveryConfig()

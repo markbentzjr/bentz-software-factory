@@ -292,10 +292,10 @@ provider = "devin"
 	if cfg.Routing.Defaults.Provider != "devin" {
 		t.Fatalf("provider = %q, want devin", cfg.Routing.Defaults.Provider)
 	}
-	if cfg.Routing.Defaults.Model != "swe-2-1-medium" {
-		t.Fatalf("model = %q, want swe-2-1-medium", cfg.Routing.Defaults.Model)
+	if cfg.Routing.Defaults.Model != "swe-2-medium" {
+		t.Fatalf("model = %q, want swe-2-medium", cfg.Routing.Defaults.Model)
 	}
-	if got, want := strings.Join(cfg.Routing.Defaults.FallbackModels, ","), "swe-2-medium,gpt-6-luna-medium"; got != want {
+	if got, want := strings.Join(cfg.Routing.Defaults.FallbackModels, ","), "swe-2-1-medium,gpt-6-luna-medium"; got != want {
 		t.Fatalf("fallback models = %q, want %q", got, want)
 	}
 }
@@ -315,12 +315,12 @@ model = ""
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Routing.Defaults.Model != "swe-2-1-medium" {
-		t.Fatalf("model = %q, want swe-2-1-medium", cfg.Routing.Defaults.Model)
+	if cfg.Routing.Defaults.Model != "swe-2-medium" {
+		t.Fatalf("model = %q, want swe-2-medium", cfg.Routing.Defaults.Model)
 	}
 	found := false
 	for _, diagnostic := range validation.Warnings() {
-		if diagnostic.FieldPath == "routing.defaults.model" && strings.Contains(diagnostic.Message, `using "swe-2-1-medium"`) {
+		if diagnostic.FieldPath == "routing.defaults.model" && strings.Contains(diagnostic.Message, `using "swe-2-medium"`) {
 			found = true
 			break
 		}
