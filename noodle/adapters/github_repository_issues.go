@@ -107,7 +107,7 @@ func syncGitHubProjectBacklogWithSettings(
 			return err
 		}
 	}
-	if cacheAllowed && len(issueWarnings) == 0 {
+	if cacheAllowed && githubProjectSyncWarningsAllowCache(issueWarnings) {
 		writeGitHubProjectSyncCache(cache, encoded.String())
 	}
 	_, err = out.Write(encoded.Bytes())
@@ -142,6 +142,24 @@ func githubProjectSyncCacheFingerprint(scopeFingerprint, output string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+type gitHubPullRequestOutOfScopeWarning struct {
+	itemID string
+}
+
+func (warning gitHubPullRequestOutOfScopeWarning) Error() string {
+	return fmt.Sprintf("skip project item %s because PullRequest project rows are out of scope", warning.itemID)
+}
+
+func githubProjectSyncWarningsAllowCache(warnings []error) bool {
+	for _, warning := range warnings {
+		var outOfScope gitHubPullRequestOutOfScopeWarning
+		if !errors.As(warning, &outOfScope) {
+			return false
+		}
+	}
+	return true
+}
+
 func githubRepositoryBacklogItems(
 	ctx context.Context,
 	cli githubCLI,
@@ -162,7 +180,7 @@ func githubRepositoryBacklogItems(
 	for itemIndex, item := range projectItems {
 		if projectItemIsPullRequestBacked(item) {
 			pullRequestProjectItems[itemIndex] = struct{}{}
-			preLookupWarnings = append(preLookupWarnings, fmt.Errorf("skip project item %s because PullRequest project rows are out of scope", item.ID))
+			preLookupWarnings = append(preLookupWarnings, gitHubPullRequestOutOfScopeWarning{itemID: item.ID})
 			continue
 		}
 		issueBacked := projectItemIsIssueBacked(item)

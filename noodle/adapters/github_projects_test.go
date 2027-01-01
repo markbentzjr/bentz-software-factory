@@ -1706,6 +1706,18 @@ func TestPullRequestProjectRowsAreIgnoredWithDocumentedWarning(t *testing.T) {
 	if !foundWarning {
 		t.Fatalf("PullRequest row was ignored without the documented warning: %#v", warnings)
 	}
+
+	cache := githubProjectSyncCache{Path: filepath.Join(t.TempDir(), "sync-cache.json"), TTL: 5 * time.Minute}
+	cli := &fakeGitHubCLI{itemList: fixture}
+	var out bytes.Buffer
+	if err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, cache); err != nil {
+		t.Fatalf("sync with an out-of-scope PullRequest row: %v", err)
+	}
+	cache.Fingerprint = githubRepositorySyncFingerprint(githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubrepo.EmptySettings(), githubrepo.IssueState{})
+	cached, ok := readGitHubProjectSyncCache(cache)
+	if !ok || cached.Output != out.String() {
+		t.Fatalf("out-of-scope PullRequest warning prevented canonical output caching: ok=%v output=%q cached=%q", ok, out.String(), cached.Output)
+	}
 }
 
 func TestProjectIssueWithoutURLSynthesizesCanonicalIssueURL(t *testing.T) {
