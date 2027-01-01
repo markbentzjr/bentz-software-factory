@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/poteto/noodle/internal/filex"
 	"github.com/poteto/noodle/internal/ingest"
 	"github.com/poteto/noodle/internal/state"
 	"github.com/poteto/noodle/internal/stringx"
@@ -98,6 +99,7 @@ func (l *Loop) reconcile(ctx context.Context) error {
 func (l *Loop) recoverAdoptedSessions(ctx context.Context) error {
 	l.cooks.adoptedTargets = map[string]string{}
 	l.cooks.adoptedSessions = l.cooks.adoptedSessions[:0]
+	l.cooks.adoptedCooks = map[string]*cookHandle{}
 
 	orders, err := l.currentOrders()
 	if err != nil {
@@ -125,25 +127,48 @@ func (l *Loop) recoverAdoptedSessions(ctx context.Context) error {
 		}
 		for _, rs := range recovered {
 			targetID := strings.TrimSpace(rs.OrderID)
+			sessionID := ""
+			if rs.SessionHandle != nil {
+				sessionID = rs.SessionHandle.ID()
+			}
 			_, orderExists := orderMap[targetID]
 			isSchedule := strings.EqualFold(targetID, ScheduleTaskKey())
 			if !isSchedule && (targetID == "" || !orderExists) {
+				tombstonePath, tombstoneErr := l.writeOrphanedRecoveryTombstone(rs, targetID)
+				if tombstoneErr != nil {
+					l.logger.Warn("orphaned recovered session left running because tombstone persistence failed",
+						"session", sessionID,
+						"order", targetID,
+						"error", tombstoneErr,
+					)
+					continue
+				}
+				if rs.SessionHandle == nil {
+					l.logger.Warn("orphaned recovered session handle missing after tombstone",
+						"session", sessionID,
+						"order", targetID,
+						"tombstone", tombstonePath,
+					)
+					continue
+				}
 				if err := rs.SessionHandle.ForceKill(); err != nil {
 					l.logger.Warn("orphaned recovered session stop failed",
-						"session", rs.SessionHandle.ID(),
+						"session", sessionID,
 						"order", targetID,
+						"tombstone", tombstonePath,
 						"error", err,
 					)
 				} else {
 					l.logger.Info("orphaned recovered session stopped",
-						"session", rs.SessionHandle.ID(),
+						"session", sessionID,
 						"order", targetID,
+						"tombstone", tombstonePath,
 					)
 				}
 				continue
 			}
 			if targetID != "" {
-				l.cooks.adoptedTargets[targetID] = rs.SessionHandle.ID()
+				l.cooks.adoptedTargets[targetID] = sessionID
 				stageIndex := 0
 				var activeStage *Stage
 				if order, ok := orderMap[targetID]; ok {
@@ -152,18 +177,139 @@ func (l *Loop) recoverAdoptedSessions(ctx context.Context) error {
 						activeStage = s
 					}
 				}
+				if cook, processable, err := l.buildAdoptedCook(targetID, sessionID, "running"); err != nil {
+					return l.classifySystemHard(
+						"reconcile.adopted_recovery_handle",
+						"reconcile build adopted recovery handle failed",
+						err,
+					)
+				} else if processable {
+					cook.session = rs.SessionHandle
+					cook.sessionID = sessionID
+					cook.dispatchedRuntime = stringx.Normalize(rs.RuntimeName)
+					l.repairRecoveredCookIdentity(cook)
+					l.cooks.adoptedCooks[targetID] = cook
+				}
 				l.emitEvent(ingest.EventSessionAdopted, map[string]any{
 					"order_id":    targetID,
 					"stage_index": stageIndex,
-					"attempt_id":  "adopted-" + rs.SessionHandle.ID(),
-					"session_id":  rs.SessionHandle.ID(),
+					"attempt_id":  "adopted-" + sessionID,
+					"session_id":  sessionID,
 				})
 				l.trackAdoptedInSummary(activeStage)
 			}
-			l.cooks.adoptedSessions = append(l.cooks.adoptedSessions, rs.SessionHandle.ID())
+			l.cooks.adoptedSessions = append(l.cooks.adoptedSessions, sessionID)
 		}
 	}
 	return nil
+}
+
+func (l *Loop) repairRecoveredCookIdentity(cook *cookHandle) {
+	if cook == nil {
+		return
+	}
+	spawn, found, err := l.readSessionSpawnMetadata(cookSessionID(cook))
+	if err == nil && found {
+		if path := strings.TrimSpace(spawn.WorktreePath); path != "" {
+			cook.worktreePath = path
+		}
+		if cook.dispatchedRuntime == "" {
+			cook.dispatchedRuntime = stringx.Normalize(spawn.Runtime)
+		}
+		if branch := strings.TrimSpace(spawn.Delivery.Branch); branch != "" {
+			cook.deliveryMode = "remote"
+			cook.deliveryBranch = branch
+		}
+	}
+	if cook.deliveryBranch == "" {
+		if branch := remoteDeliveryBranchForRuntime(cook.dispatchedRuntime, cookSessionID(cook)); branch != "" {
+			cook.deliveryMode = "remote"
+			cook.deliveryBranch = branch
+		}
+	}
+}
+
+type orphanedRecoveryTombstone struct {
+	SessionID      string    `json:"session_id"`
+	Runtime        string    `json:"runtime"`
+	OrderID        string    `json:"order_id,omitempty"`
+	Reason         string    `json:"reason"`
+	RecoveryReason string    `json:"recovery_reason,omitempty"`
+	PromptExcerpt  string    `json:"prompt_excerpt,omitempty"`
+	WorktreePath   string    `json:"worktree_path,omitempty"`
+	Mode           string    `json:"mode,omitempty"`
+	Branch         string    `json:"branch,omitempty"`
+	RemoteBranch   string    `json:"remote_branch,omitempty"`
+	RemoteHead     string    `json:"remote_head,omitempty"`
+	MetadataError  string    `json:"metadata_error,omitempty"`
+	FailureKind    string    `json:"failure_kind"`
+	PreservedAt    time.Time `json:"preserved_at"`
+}
+
+func (l *Loop) writeOrphanedRecoveryTombstone(rs loopruntime.RecoveredSession, targetID string) (string, error) {
+	sessionID := ""
+	if rs.SessionHandle != nil {
+		sessionID = strings.TrimSpace(rs.SessionHandle.ID())
+	}
+	if sessionID == "" {
+		return "", fmt.Errorf("orphaned recovered session id missing")
+	}
+	tombstone := orphanedRecoveryTombstone{
+		SessionID:      sessionID,
+		Runtime:        stringx.Normalize(rs.RuntimeName),
+		OrderID:        strings.TrimSpace(targetID),
+		Reason:         "orphaned recovered session has no canonical active order",
+		RecoveryReason: strings.TrimSpace(rs.Reason),
+		FailureKind:    failureKindCancellation,
+		PreservedAt:    timeNowUTC(l.deps.Now),
+	}
+	sessionDir := filepath.Join(l.runtimeDir, "sessions", sessionID)
+	if prompt, err := os.ReadFile(filepath.Join(sessionDir, "prompt.txt")); err == nil {
+		excerpt := strings.Join(strings.Fields(string(prompt)), " ")
+		if len(excerpt) > 600 {
+			excerpt = excerpt[:600]
+		}
+		tombstone.PromptExcerpt = excerpt
+	}
+	spawn, found, err := l.readSessionSpawnMetadata(sessionID)
+	if err != nil {
+		tombstone.MetadataError = err.Error()
+	} else if found {
+		tombstone.WorktreePath = strings.TrimSpace(spawn.WorktreePath)
+		if tombstone.Runtime == "" {
+			tombstone.Runtime = stringx.Normalize(spawn.Runtime)
+		}
+		if branch := strings.TrimSpace(spawn.Delivery.Branch); branch != "" {
+			tombstone.Mode = "remote"
+			tombstone.RemoteBranch = branch
+		}
+	}
+	if tombstone.RemoteBranch == "" {
+		if branch := remoteDeliveryBranchForRuntime(tombstone.Runtime, sessionID); branch != "" {
+			tombstone.Mode = "remote"
+			tombstone.RemoteBranch = branch
+		}
+	}
+	if tombstone.RemoteBranch != "" {
+		tombstone.Branch = tombstone.RemoteBranch
+		tombstone.RemoteHead = l.remoteBranchHead(tombstone.RemoteBranch)
+	}
+	if tombstone.Mode == "" && tombstone.WorktreePath != "" {
+		tombstone.Mode = "local"
+	}
+	payload, err := json.MarshalIndent(tombstone, "", "  ")
+	if err != nil {
+		return "", fmt.Errorf("encode orphaned recovered session tombstone: %w", err)
+	}
+	recoveryDir := filepath.Join(l.runtimeDir, "recoveries")
+	if err := os.MkdirAll(recoveryDir, 0o755); err != nil {
+		return "", fmt.Errorf("create orphaned recovery tombstone directory: %w", err)
+	}
+	path := filepath.Join(recoveryDir, "orphaned-session-"+sanitizeRecoveryName(sessionID)+".json")
+	if err := filex.WriteFileAtomic(path, payload); err != nil {
+		return "", fmt.Errorf("write orphaned recovered session tombstone: %w", err)
+	}
+	return path, nil
 }
 
 func (l *Loop) ensureScheduleOrderPresent() error {
@@ -818,6 +964,7 @@ func (l *Loop) refreshAdoptedTargets() {
 	}
 	nextTargets := make(map[string]string, len(l.cooks.adoptedTargets))
 	nextSessions := make([]string, 0, len(l.cooks.adoptedTargets))
+	nextCooks := make(map[string]*cookHandle, len(l.cooks.adoptedTargets))
 	for target, sessionID := range l.cooks.adoptedTargets {
 		metaPath := filepath.Join(l.runtimeDir, "sessions", sessionID, "meta.json")
 		data, metaErr := os.ReadFile(metaPath)
@@ -844,9 +991,13 @@ func (l *Loop) refreshAdoptedTargets() {
 		}
 		nextTargets[target] = sessionID
 		nextSessions = append(nextSessions, sessionID)
+		if cook := l.cooks.adoptedCooks[target]; cook != nil {
+			nextCooks[target] = cook
+		}
 	}
 	l.cooks.adoptedTargets = nextTargets
 	l.cooks.adoptedSessions = nextSessions
+	l.cooks.adoptedCooks = nextCooks
 }
 
 // adoptedSession is a minimal SessionHandle for crash-recovery merge scenarios

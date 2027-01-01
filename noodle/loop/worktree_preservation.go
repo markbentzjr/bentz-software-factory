@@ -25,21 +25,28 @@ func (l *Loop) buildWorktreePreservationWithError(cook *cookHandle, failureKind 
 		return nil, nil
 	}
 	mode, remoteBranch, remoteHead := l.resolveMergeMode(cook)
+	var metadataErr error
 	if mode != "remote" || remoteBranch == "" {
 		_, hasTerminalSync, err := l.readSessionSyncResult(cookSessionID(cook))
 		if err != nil {
-			return nil, err
-		}
-		if !hasTerminalSync {
+			metadataErr = err
+		} else if !hasTerminalSync {
 			delivery, hasDelivery, err := l.readSessionDeliveryResult(cookSessionID(cook))
 			if err != nil {
-				return nil, err
-			}
-			if hasDelivery {
+				metadataErr = err
+			} else if hasDelivery {
 				mode = "remote"
 				remoteBranch = strings.TrimSpace(delivery.Branch)
 				remoteHead = ""
-			} else if branch := dispatchKnownRemoteBranch(cook); branch != "" {
+			}
+		}
+		if remoteBranch == "" && strings.TrimSpace(cook.deliveryBranch) != "" {
+			mode = "remote"
+			remoteBranch = strings.TrimSpace(cook.deliveryBranch)
+			remoteHead = strings.TrimSpace(cook.deliveryHead)
+		}
+		if remoteBranch == "" {
+			if branch := dispatchKnownRemoteBranch(cook); branch != "" {
 				mode = "remote"
 				remoteBranch = branch
 				remoteHead = ""
@@ -48,6 +55,11 @@ func (l *Loop) buildWorktreePreservationWithError(cook *cookHandle, failureKind 
 	}
 	worktreeName := strings.TrimSpace(cook.worktreeName)
 	worktreePath := strings.TrimSpace(cook.worktreePath)
+	if worktreePath == "" {
+		if spawn, found, err := l.readSessionSpawnMetadata(cookSessionID(cook)); err == nil && found {
+			worktreePath = strings.TrimSpace(spawn.WorktreePath)
+		}
+	}
 	if worktreePath == "" && worktreeName != "" {
 		worktreePath = l.worktreePath(worktreeName)
 	}
@@ -81,6 +93,13 @@ func (l *Loop) buildWorktreePreservationWithError(cook *cookHandle, failureKind 
 			record.WorktreeHead = strings.TrimSpace(state.WorktreeHead)
 			record.Dirty = state.Dirty
 		}
+	}
+	if branch, worktreeHead, dirty, ok := inspectPreservationWorktreePath(record.WorktreePath); ok {
+		if branch != "" {
+			record.Branch = branch
+		}
+		record.WorktreeHead = worktreeHead
+		record.Dirty = dirty
 	}
 
 	var failure *worktree.MergeFailureError
@@ -134,9 +153,9 @@ func (l *Loop) buildWorktreePreservationWithError(cook *cookHandle, failureKind 
 		record.Head = record.RemoteHead
 	}
 	if record.Branch == "" && record.WorktreePath == "" && record.Head == "" {
-		return nil, nil
+		return nil, metadataErr
 	}
-	return record, nil
+	return record, metadataErr
 }
 
 func (l *Loop) persistWorktreePreservationMetadata(cook *cookHandle) error {
@@ -168,6 +187,27 @@ func (l *Loop) persistWorktreePreservationMetadata(cook *cookHandle) error {
 		return fmt.Errorf("reload orders after worktree preservation: %w", err)
 	}
 	return nil
+}
+
+func inspectPreservationWorktreePath(path string) (branch string, worktreeHead string, dirty bool, ok bool) {
+	path = strings.TrimSpace(path)
+	if path == "" || !worktree.IsRealWorktree(path) {
+		return "", "", false, false
+	}
+	head, err := runGitForCheckpoint(path, "rev-parse", "HEAD")
+	if err != nil {
+		return "", "", false, false
+	}
+	worktreeHead = strings.TrimSpace(string(head))
+	if branchOut, branchErr := runGitForCheckpoint(path, "rev-parse", "--abbrev-ref", "HEAD"); branchErr == nil {
+		branch = strings.TrimSpace(string(branchOut))
+		if branch == "HEAD" {
+			branch = ""
+		}
+	}
+	status, statusErr := runGitForCheckpoint(path, "status", "--porcelain")
+	dirty = statusErr != nil || strings.TrimSpace(string(status)) != ""
+	return branch, worktreeHead, dirty, true
 }
 
 func (l *Loop) remoteBranchHead(branch string) string {

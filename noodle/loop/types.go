@@ -120,6 +120,9 @@ type cookHandle struct {
 	startedAt         time.Time
 	displayName       string // stable kitchen name, preserved across retries
 	dispatchedRuntime string // actual runtime used (may differ from stage.Runtime after fallback)
+	deliveryMode      string // delivery identity captured when a session is adopted
+	deliveryBranch    string
+	deliveryHead      string
 	failureKind       string
 	preservation      *worktreePreservation
 	mergeMode         string

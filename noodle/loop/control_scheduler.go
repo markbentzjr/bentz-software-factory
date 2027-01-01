@@ -20,7 +20,7 @@ func (l *Loop) controlAdvance(orderID string) error {
 
 	// Kill the active session to prevent double-processing when it exits.
 	if cook, ok := l.cooks.activeCooksByOrder[orderID]; ok {
-		if err := l.forceKillCookWithPreservation(cook); err != nil {
+		if err := l.forceKillCookWithPreservation(cook, cancellationCompletionSuppress); err != nil {
 			return fmt.Errorf("force kill active session for order %q failed: %w", orderID, err)
 		}
 	}

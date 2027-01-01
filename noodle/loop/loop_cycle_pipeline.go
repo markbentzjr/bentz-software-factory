@@ -123,7 +123,7 @@ func (l *Loop) cancelSupersededCook(orderID string, cook *cookHandle, resume boo
 		"order", orderID,
 		"session", cook.session.ID(),
 		"stage", cook.stage.TaskKey)
-	if err := l.forceKillCookWithPreservation(cook); err != nil {
+	if err := l.forceKillCookWithPreservation(cook, cancellationCompletionSuppress); err != nil {
 		l.logger.Warn("cancel superseded cook force kill failed",
 			"order", orderID,
 			"session", cook.session.ID(),

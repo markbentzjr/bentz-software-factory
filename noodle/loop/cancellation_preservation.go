@@ -40,13 +40,21 @@ func (l *Loop) cancellationPreservationRecord(cook *cookHandle) (*worktreePreser
 	fresh, err := l.buildWorktreePreservationWithError(cook, failureKindCancellation, nil)
 	if err != nil {
 		metadataErr := &cancellationMetadataError{err: fmt.Errorf("read spawn delivery metadata: %w", err)}
+		if fresh != nil {
+			fresh.MetadataError = appendPreservationMetadataError(fresh.MetadataError, metadataErr.Error())
+			record := mergeCancellationPreservationRecords(cook.preservation, fresh)
+			record.FailureKind = failureKindCancellation
+			cook.failureKind = failureKindCancellation
+			cook.preservation = record
+			return record, metadataErr
+		}
 		if cook != nil && cook.preservation != nil {
 			record := *cook.preservation
 			record.FailureKind = failureKindCancellation
 			record.MetadataError = appendPreservationMetadataError(record.MetadataError, metadataErr.Error())
 			cook.failureKind = failureKindCancellation
 			cook.preservation = &record
-			return &record, nil
+			return &record, metadataErr
 		}
 		return nil, metadataErr
 	}
@@ -142,6 +150,10 @@ func cancellationRuntimeName(cook *cookHandle) string {
 	return stringx.Normalize(cook.stage.Runtime)
 }
 
+// remoteDeliveryBranchForRuntime is the bounded legacy repair fallback for
+// remote dispatchers that write noodle/<session> delivery metadata at spawn.
+// New delivery identity must come from dispatcher metadata; this is not a
+// general remote-capability classification.
 func remoteDeliveryBranchForRuntime(runtimeName, sessionID string) string {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
@@ -163,9 +175,13 @@ func dispatchKnownRemoteBranch(cook *cookHandle) string {
 // before cancellation irreversibly stops the session. The post-stop finalizer
 // refreshes this record with a dirty-work checkpoint.
 func (l *Loop) persistCancellationBaseline(cook *cookHandle) error {
+	hadDurableBaseline := cook != nil && cook.preservation != nil
 	record, err := l.cancellationPreservationRecord(cook)
 	if err != nil {
-		return err
+		var metadataErr *cancellationMetadataError
+		if !hadDurableBaseline || !errors.As(err, &metadataErr) {
+			return err
+		}
 	}
 	if record == nil {
 		return nil
@@ -188,7 +204,7 @@ func (l *Loop) finalizeCancellationPreservation(cook *cookHandle) error {
 
 func (l *Loop) prepareCancellationPreservation(cook *cookHandle) (*worktreePreservation, error) {
 	record, err := l.cancellationPreservationRecord(cook)
-	if err != nil {
+	if err != nil && record == nil {
 		return nil, err
 	}
 	if record == nil {
@@ -218,6 +234,9 @@ func (l *Loop) forceKillCookDuringShutdown(cook *cookHandle) error {
 
 func (l *Loop) preserveActiveCooksForShutdown() {
 	for _, cook := range l.cooks.activeCooksByOrder {
+		l.persistCancellationBaselineForShutdown(cook)
+	}
+	for _, cook := range l.cooks.adoptedCooks {
 		l.persistCancellationBaselineForShutdown(cook)
 	}
 }

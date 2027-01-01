@@ -314,7 +314,7 @@ func (l *Loop) controlStopAll() {
 		cooks = append(cooks, cook)
 	}
 	for _, cook := range cooks {
-		if err := l.forceKillCookWithPreservation(cook); err != nil {
+		if err := l.forceKillCookWithPreservation(cook, cancellationCompletionWatcher); err != nil {
 			sessionID := ""
 			if cook != nil && cook.session != nil {
 				sessionID = cook.session.ID()
@@ -355,14 +355,26 @@ func (l *Loop) controlStop(name string) error {
 // controlStopKill is the fallback for non-steerable sessions: kill the process
 // and leave its checkout intact for recovery.
 func (l *Loop) controlStopKill(cook *cookHandle) error {
-	return l.forceKillCookWithPreservation(cook)
+	return l.forceKillCookWithPreservation(cook, cancellationCompletionWatcher)
 }
 
-// forceKillCookWithPreservation is the preserve-then-kill path for cancellation
-// requests that detach an active cook before terminal completion. The baseline
-// is durable before the kill, the post-kill finalizer refreshes it, and only
-// then is the active cook completion tracked and detached.
-func (l *Loop) forceKillCookWithPreservation(cook *cookHandle) error {
+type cancellationCompletionPolicy int
+
+const (
+	// cancellationCompletionWatcher leaves the active handle in place so the
+	// session watcher applies the normal cancelled-stage transition.
+	cancellationCompletionWatcher cancellationCompletionPolicy = iota
+	// cancellationCompletionSuppress detaches the cook after the kill for
+	// steer, advance, and supersession paths that intentionally replace it.
+	cancellationCompletionSuppress
+)
+
+// forceKillCookWithPreservation is the shared preserve-then-kill primitive.
+// Cancellation mechanics are identical for all callers; only terminal
+// completion ownership differs. User stop/kill paths leave the active handle
+// for the session watcher, while superseding paths explicitly suppress that
+// watcher result before replacing or advancing the stage.
+func (l *Loop) forceKillCookWithPreservation(cook *cookHandle, completionPolicy cancellationCompletionPolicy) error {
 	if cook == nil || cook.session == nil {
 		return fmt.Errorf("force kill session missing")
 	}
@@ -374,6 +386,9 @@ func (l *Loop) forceKillCookWithPreservation(cook *cookHandle) error {
 	}
 	if err := l.finalizeCancellationPreservation(cook); err != nil {
 		return err
+	}
+	if completionPolicy == cancellationCompletionWatcher {
+		return nil
 	}
 	l.trackCookCompleted(cook, StageResult{
 		SessionID:   cook.session.ID(),

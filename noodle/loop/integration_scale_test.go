@@ -302,6 +302,14 @@ func TestRecoverAdoptedSessionsStopsOrphansAndKeepsScheduler(t *testing.T) {
 	if orphan.status != "killed" {
 		t.Fatalf("orphan session status = %q, want killed", orphan.status)
 	}
+	tombstonePath := filepath.Join(runtimeDir, "recoveries", "orphaned-session-orphan-session.json")
+	tombstone, err := os.ReadFile(tombstonePath)
+	if err != nil {
+		t.Fatalf("orphan force kill missing durable tombstone: %v", err)
+	}
+	if !strings.Contains(string(tombstone), "removed-order") || !strings.Contains(string(tombstone), "no canonical active order") {
+		t.Fatalf("orphan tombstone missing order and reason evidence: %q", string(tombstone))
+	}
 	if scheduler.status != "running" {
 		t.Fatalf("scheduler status = %q, want running", scheduler.status)
 	}

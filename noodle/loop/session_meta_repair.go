@@ -2,6 +2,7 @@ package loop
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/poteto/noodle/internal/stringx"
 )
@@ -53,6 +54,11 @@ func (l *Loop) enqueueTerminalActiveCompletions(ctx context.Context) error {
 			WorktreePath: cook.worktreePath,
 			CompletedAt:  l.deps.Now(),
 		})
+		if resultStatus == StageResultCancelled {
+			if err := l.persistCancellationBaseline(cook); err != nil {
+				return fmt.Errorf("preserve cancellation baseline before monitor close: %w", err)
+			}
+		}
 		_ = cook.session.ForceKill()
 	}
 	if l.bootstrapInFlight != nil {

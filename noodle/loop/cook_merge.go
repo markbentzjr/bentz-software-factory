@@ -181,9 +181,10 @@ func (l *Loop) worktreeHasChanges(cook *cookHandle) (bool, error) {
 }
 
 type sessionSpawnMetadata struct {
-	Sync     loopruntime.SyncResult `json:"sync"`
-	Delivery loopruntime.SyncResult `json:"delivery"`
-	Runtime  string                 `json:"runtime"`
+	Sync         loopruntime.SyncResult `json:"sync"`
+	Delivery     loopruntime.SyncResult `json:"delivery"`
+	Runtime      string                 `json:"runtime"`
+	WorktreePath string                 `json:"worktree_path"`
 }
 
 func (l *Loop) readSessionSpawnMetadata(sessionID string) (sessionSpawnMetadata, bool, error) {

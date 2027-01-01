@@ -884,8 +884,13 @@ func TestControlStopAllWritesCancellationPreservation(t *testing.T) {
 		session:      session,
 	}
 	l.cooks.activeCooksByOrder[cook.orderID] = cook
+	l.startSessionWatcher(context.Background(), cook, false)
 
 	l.controlStopAll()
+	l.watcherWG.Wait()
+	if err := l.drainCompletions(context.Background()); err != nil {
+		t.Fatalf("drainCompletions: %v", err)
+	}
 
 	if session.status != "killed" {
 		t.Fatalf("session status = %q, want killed", session.status)
@@ -906,6 +911,6 @@ func TestControlStopAllWritesCancellationPreservation(t *testing.T) {
 		t.Fatalf("incomplete stop-all preservation: %#v", preservation)
 	}
 	if _, active := l.cooks.activeCooksByOrder[cook.orderID]; active {
-		t.Fatal("stop-all left force-killed cook active")
+		t.Fatal("stop-all left force-killed cook active after watcher completion")
 	}
 }
