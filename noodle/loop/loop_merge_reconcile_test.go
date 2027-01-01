@@ -158,6 +158,22 @@ func TestCycleMergeConflictMarksFailedAndSkips(t *testing.T) {
 	if !strings.Contains(pending.reason, "merge conflict") {
 		t.Fatalf("pending review reason = %q, want 'merge conflict'", pending.reason)
 	}
+
+	updated, err := readOrders(ordersPath)
+	if err != nil {
+		t.Fatalf("read orders after conflict: %v", err)
+	}
+	stage := updated.Orders[0].Stages[0]
+	if got := extraString(stage.Extra, failureKindExtraKey); got != string(worktree.MergeFailureKindConflict) {
+		t.Fatalf("failure kind = %q, want %q", got, worktree.MergeFailureKindConflict)
+	}
+	var preservation worktreePreservation
+	if err := json.Unmarshal(stage.Extra[worktreePreservationExtraKey], &preservation); err != nil {
+		t.Fatalf("decode conflict preservation metadata: %v", err)
+	}
+	if preservation.OrderID != "42" || preservation.StageIndex != 0 || preservation.Branch == "" || preservation.WorktreePath == "" {
+		t.Fatalf("incomplete conflict preservation metadata: %#v", preservation)
+	}
 }
 
 func TestAutoMergeWithLocalChanges(t *testing.T) {

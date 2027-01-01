@@ -505,6 +505,139 @@ func TestMerge(t *testing.T) {
 	}
 }
 
+func TestMergeDirtyRootGuardPreservesBranch(t *testing.T) {
+	t.Parallel()
+	skipWorktreeIntegrationShort(t)
+
+	dir := setupTestRepo(t)
+	app := &App{Root: dir, Quiet: true}
+
+	if err := app.Create("dirty-root"); err != nil {
+		t.Fatalf("Create failed: %v", err)
+	}
+	wtPath := WorktreePath(dir, "dirty-root")
+	writeFile(t, filepath.Join(wtPath, "cook.txt"), "cook work")
+	runGitIn(t, wtPath, "add", "cook.txt")
+	runGitIn(t, wtPath, "commit", "-m", "cook commit")
+	branchHead := gitOutputIn(t, dir, "rev-parse", "dirty-root")
+
+	writeFile(t, filepath.Join(dir, "README.md"), "uncommitted root change\n")
+
+	err := app.Merge("dirty-root")
+	if err == nil {
+		t.Fatal("expected dirty-root guard to refuse merge")
+	}
+	var rootErr *RootDirtyError
+	if !errors.As(err, &rootErr) {
+		t.Fatalf("expected RootDirtyError, got %T: %v", err, err)
+	}
+	if !strings.Contains(err.Error(), "dirty-root merge guard") {
+		t.Fatalf("expected dirty-root guard classification in error, got: %v", err)
+	}
+
+	var failure *MergeFailureError
+	if !errors.As(err, &failure) {
+		t.Fatalf("expected MergeFailureError metadata, got %T: %v", err, err)
+	}
+	if failure.Kind != MergeFailureKindDirtyRoot {
+		t.Fatalf("failure kind = %q, want %q", failure.Kind, MergeFailureKindDirtyRoot)
+	}
+	if failure.Branch != "dirty-root" {
+		t.Fatalf("preserved branch = %q, want dirty-root", failure.Branch)
+	}
+	if failure.WorktreePath != wtPath {
+		t.Fatalf("preserved worktree path = %q, want %q", failure.WorktreePath, wtPath)
+	}
+	if failure.Head != branchHead {
+		t.Fatalf("preserved head = %q, want %q", failure.Head, branchHead)
+	}
+	if !fileExists(wtPath) {
+		t.Fatal("dirty-root guard removed the unmerged worktree")
+	}
+	if got := gitOutputIn(t, dir, "rev-parse", "dirty-root"); got != branchHead {
+		t.Fatalf("branch head changed/lost: got %q, want %q", got, branchHead)
+	}
+}
+
+func TestMergeCommandFailurePreservesBranchAndDiagnostics(t *testing.T) {
+	t.Parallel()
+	skipWorktreeIntegrationShort(t)
+
+	dir := setupTestRepo(t)
+	app := &App{Root: dir, Quiet: true}
+
+	if err := app.Create("merge-command-failure"); err != nil {
+		t.Fatalf("Create failed: %v", err)
+	}
+	wtPath := WorktreePath(dir, "merge-command-failure")
+	writeFile(t, filepath.Join(wtPath, "cook.txt"), "cook work")
+	runGitIn(t, wtPath, "add", "cook.txt")
+	runGitIn(t, wtPath, "commit", "-m", "cook commit")
+	branchHead := gitOutputIn(t, dir, "rev-parse", "merge-command-failure")
+
+	indexLock := filepath.Join(dir, ".git", "index.lock")
+	writeFile(t, indexLock, "")
+	t.Cleanup(func() { _ = os.Remove(indexLock) })
+
+	err := app.Merge("merge-command-failure")
+	if err == nil {
+		t.Fatal("expected git merge command to fail")
+	}
+	var rootErr *RootDirtyError
+	if errors.As(err, &rootErr) {
+		t.Fatalf("merge command failure misclassified as dirty-root guard: %v", err)
+	}
+	var conflictErr *MergeConflictError
+	if errors.As(err, &conflictErr) {
+		t.Fatalf("merge command failure misclassified as conflict: %v", err)
+	}
+	if !strings.Contains(err.Error(), "index.lock") {
+		t.Fatalf("expected git stderr/stdout diagnostics in error, got: %v", err)
+	}
+	var cmdErr *CommandError
+	if !errors.As(err, &cmdErr) {
+		t.Fatalf("expected CommandError diagnostics, got %T: %v", err, err)
+	}
+	if !strings.Contains(cmdErr.Output, "index.lock") {
+		t.Fatalf("command output missing index.lock diagnostic: %q", cmdErr.Output)
+	}
+
+	var failure *MergeFailureError
+	if !errors.As(err, &failure) {
+		t.Fatalf("expected MergeFailureError metadata, got %T: %v", err, err)
+	}
+	if failure.Kind != MergeFailureKindCommand {
+		t.Fatalf("failure kind = %q, want %q", failure.Kind, MergeFailureKindCommand)
+	}
+	if failure.Branch != "merge-command-failure" {
+		t.Fatalf("preserved branch = %q", failure.Branch)
+	}
+	if failure.Head != branchHead {
+		t.Fatalf("preserved head = %q, want %q", failure.Head, branchHead)
+	}
+	if !fileExists(wtPath) {
+		t.Fatal("failed merge removed the unmerged worktree")
+	}
+	if got := gitOutputIn(t, dir, "rev-parse", "merge-command-failure"); got != branchHead {
+		t.Fatalf("branch head changed/lost: got %q, want %q", got, branchHead)
+	}
+}
+
+func TestCommandErrorRedactsCredentialsAndSecrets(t *testing.T) {
+	output := redactCommandOutput("fatal: https://user:pass@example.invalid/repo\nAuthorization: Bearer secret-token\ntoken=api-secret\nUnable to access")
+	for _, leaked := range []string{"user:pass", "secret-token", "api-secret"} {
+		if strings.Contains(output, leaked) {
+			t.Fatalf("command output leaked %q: %q", leaked, output)
+		}
+	}
+	if !strings.Contains(output, "***") {
+		t.Fatalf("redacted output missing redaction marker: %q", output)
+	}
+	if !strings.Contains(output, "Unable to access") {
+		t.Fatalf("redaction removed non-secret diagnostic: %q", output)
+	}
+}
+
 func TestMergeRemoteBranch(t *testing.T) {
 	t.Parallel()
 	skipWorktreeIntegrationShort(t)
@@ -613,6 +746,55 @@ func TestMergeLockAcquiredAndReleased(t *testing.T) {
 
 	if fileExists(app.mergeLockPath()) {
 		t.Error("merge lock file should be removed after successful merge")
+	}
+}
+
+func TestMergeDirtyWorktreeRebaseConflictPreservesClassification(t *testing.T) {
+	t.Parallel()
+	skipWorktreeIntegrationShort(t)
+
+	dir := setupTestRepo(t)
+	app := &App{Root: dir, Quiet: true}
+
+	if err := app.Create("dirty-rebase-conflict"); err != nil {
+		t.Fatalf("Create failed: %v", err)
+	}
+	wtPath := WorktreePath(dir, "dirty-rebase-conflict")
+	writeFile(t, filepath.Join(wtPath, "README.md"), "branch change\n")
+	runGitIn(t, wtPath, "add", "README.md")
+	runGitIn(t, wtPath, "commit", "-m", "branch update")
+	branchHead := gitOutputIn(t, dir, "rev-parse", "dirty-rebase-conflict")
+
+	writeFile(t, filepath.Join(wtPath, "noise.txt"), "uncommitted noise")
+	runGitIn(t, wtPath, "add", "noise.txt")
+
+	writeFile(t, filepath.Join(dir, "README.md"), "main change\n")
+	runGitIn(t, dir, "add", "README.md")
+	runGitIn(t, dir, "commit", "-m", "main update")
+
+	err := app.Merge("dirty-rebase-conflict")
+	if err == nil {
+		t.Fatal("expected dirty worktree rebase conflict")
+	}
+	var conflictErr *MergeConflictError
+	if !errors.As(err, &conflictErr) {
+		t.Fatalf("dirty worktree rebase conflict misclassified: %T: %v", err, err)
+	}
+	var failure *MergeFailureError
+	if !errors.As(err, &failure) {
+		t.Fatalf("expected MergeFailureError metadata, got %T: %v", err, err)
+	}
+	if failure.Kind != MergeFailureKindConflict {
+		t.Fatalf("failure kind = %q, want %q", failure.Kind, MergeFailureKindConflict)
+	}
+	if !fileExists(wtPath) {
+		t.Fatal("rebase conflict removed the unmerged worktree")
+	}
+	if got := gitOutputIn(t, dir, "rev-parse", "dirty-rebase-conflict"); got != branchHead {
+		t.Fatalf("branch head changed/lost: got %q, want %q", got, branchHead)
+	}
+	if got := gitOutputIn(t, wtPath, "status", "--porcelain"); !strings.Contains(got, "noise.txt") {
+		t.Fatalf("uncommitted dirty-worktree content not restored after conflict classification: %q", got)
 	}
 }
 

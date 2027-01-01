@@ -345,7 +345,7 @@ func (l *Loop) controlStop(name string) error {
 }
 
 // controlStopKill is the fallback for non-steerable sessions: kill the process
-// and clean up the cook.
+// and leave its checkout intact for recovery.
 func (l *Loop) controlStopKill(cook *cookHandle) error {
 	if err := cook.session.ForceKill(); err != nil {
 		return fmt.Errorf("force kill session %q failed: %w", cook.session.ID(), err)
@@ -355,8 +355,9 @@ func (l *Loop) controlStopKill(cook *cookHandle) error {
 		Status:      StageResultCancelled,
 		CompletedAt: l.deps.Now(),
 	})
+	l.prepareCancellationPreservation(cook)
+	l.persistWorktreePreservationMetadata(cook)
 	delete(l.cooks.activeCooksByOrder, cook.orderID)
-	l.cleanupCookWorktree(cook)
 	return nil
 }
 

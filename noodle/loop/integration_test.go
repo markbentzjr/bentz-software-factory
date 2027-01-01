@@ -205,10 +205,17 @@ func seedCanonicalFromOrders(l *Loop, orders OrdersFile) {
 		stages := make([]state.StageNode, 0, len(order.Stages))
 		for i, stage := range order.Stages {
 			stages = append(stages, state.StageNode{
-				StageIndex: i,
-				Status:     legacyStageToCanonicalStatus(string(stage.Status)),
-				Skill:      stage.Skill,
-				Runtime:    stage.Runtime,
+				StageIndex:  i,
+				Status:      legacyStageToCanonicalStatus(string(stage.Status)),
+				TaskKey:     stage.TaskKey,
+				Prompt:      stage.Prompt,
+				Skill:       stage.Skill,
+				Provider:    stage.Provider,
+				Model:       stage.Model,
+				Runtime:     stage.Runtime,
+				Group:       stage.Group,
+				Extra:       cloneLegacyExtra(stage.Extra),
+				ExtraPrompt: stage.ExtraPrompt,
 			})
 		}
 		canonicalOrders[order.ID] = state.OrderNode{

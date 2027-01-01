@@ -39,6 +39,7 @@
 - [[codebase/fixture-directories]]
 - [[codebase/github-project-repository-scope]]
 - [[codebase/loop-test-overlap-matrix]]
+- [[codebase/merge-failure-preservation-contract]]
 - [[codebase/merge-recovery-synthetic-cooks-must-preserve-task-key]]
 - [[codebase/nested-project-worktree-root-assumption]]
 - [[codebase/orders-lifecycle-defaults-on-promotion]]

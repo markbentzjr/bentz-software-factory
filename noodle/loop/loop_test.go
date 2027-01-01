@@ -82,6 +82,9 @@ func (f *fakeWorktree) HasUnmergedCommits(name string) (bool, error) {
 	}
 	return true, nil
 }
+func (f *fakeWorktree) Inspect(name string) (worktree.WorktreeState, error) {
+	return worktree.WorktreeState{Name: name, Branch: name}, nil
+}
 
 type fakeAdapterRunner struct {
 	doneCalls []string

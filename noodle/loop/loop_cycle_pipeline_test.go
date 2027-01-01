@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
@@ -13,7 +14,11 @@ func TestCancelSupersededActiveCooksCancelsChangedStage(t *testing.T) {
 	projectDir := t.TempDir()
 	runtimeDir := filepath.Join(projectDir, ".noodle")
 	ordersPath := filepath.Join(runtimeDir, "orders.json")
-	if err := writeOrdersAtomic(ordersPath, OrdersFile{}); err != nil {
+	if err := writeOrdersAtomic(ordersPath, OrdersFile{Orders: []Order{{
+		ID:     "97",
+		Status: OrderStatusActive,
+		Stages: []Stage{{TaskKey: "execute", Prompt: "old prompt", Provider: "codex", Model: "gpt-5.4", Status: StageStatusActive}},
+	}}}); err != nil {
 		t.Fatalf("write orders: %v", err)
 	}
 
@@ -66,8 +71,19 @@ func TestCancelSupersededActiveCooksCancelsChangedStage(t *testing.T) {
 	if got := session.Status(); got != "killed" {
 		t.Fatalf("session status = %q, want killed", got)
 	}
-	if len(worktree.cleaned) != 1 || worktree.cleaned[0] != "97-0-execute" {
-		t.Fatalf("cleaned worktrees = %v, want [97-0-execute]", worktree.cleaned)
+	if len(worktree.cleaned) != 0 {
+		t.Fatalf("superseded cancellation cleaned preserved worktrees = %v, want none", worktree.cleaned)
+	}
+	updated, err := readOrders(ordersPath)
+	if err != nil {
+		t.Fatalf("read orders after superseded cancellation: %v", err)
+	}
+	var preservation worktreePreservation
+	if err := json.Unmarshal(updated.Orders[0].Stages[0].Extra[worktreePreservationExtraKey], &preservation); err != nil {
+		t.Fatalf("decode superseded cancellation preservation metadata: %v", err)
+	}
+	if preservation.OrderID != "97" || preservation.WorktreeName != "97-0-execute" || preservation.WorktreePath == "" {
+		t.Fatalf("incomplete superseded cancellation preservation metadata: %#v", preservation)
 	}
 }
 

@@ -9,13 +9,16 @@ import (
 )
 
 const (
-	scheduleRetryBaseDelay    = 2 * time.Minute
-	scheduleRetryMaxDelay     = 30 * time.Minute
-	scheduleRetryAttemptsKey  = "schedule_retry_attempts"
-	scheduleRetryNotBeforeKey = "schedule_retry_not_before"
-	scheduleRetryExhaustedKey = "schedule_retry_exhausted"
-	failureReasonExtraKey     = "failure_reason"
-	failureTimestampExtraKey  = "failure_at"
+	scheduleRetryBaseDelay       = 2 * time.Minute
+	scheduleRetryMaxDelay        = 30 * time.Minute
+	scheduleRetryAttemptsKey     = "schedule_retry_attempts"
+	scheduleRetryNotBeforeKey    = "schedule_retry_not_before"
+	scheduleRetryExhaustedKey    = "schedule_retry_exhausted"
+	failureReasonExtraKey        = "failure_reason"
+	failureTimestampExtraKey     = "failure_at"
+	failureKindExtraKey          = "failure_kind"
+	worktreePreservationExtraKey = "worktree_preservation"
+	failureKindCancellation      = "cancellation"
 )
 
 func isScheduleStage(stage Stage) bool {
@@ -295,6 +298,12 @@ func (l *Loop) writeStageFailureMetadata(cook *cookHandle, reason string) error 
 	}
 	writeRawJSONValue(stage.Extra, failureReasonExtraKey, strings.TrimSpace(reason))
 	writeRawJSONValue(stage.Extra, failureTimestampExtraKey, now.Format(time.RFC3339Nano))
+	if strings.TrimSpace(cook.failureKind) != "" {
+		writeRawJSONValue(stage.Extra, failureKindExtraKey, strings.TrimSpace(cook.failureKind))
+	}
+	if cook.preservation != nil {
+		writeRawJSONValue(stage.Extra, worktreePreservationExtraKey, cook.preservation)
+	}
 	if isScheduleOrder(Order{ID: orderID}) && isScheduleStage(Stage{TaskKey: stage.TaskKey}) {
 		attempts := extraInt(stage.Extra, scheduleRetryAttemptsKey) + 1
 		writeRawJSONValue(stage.Extra, scheduleRetryAttemptsKey, attempts)

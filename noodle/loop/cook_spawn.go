@@ -90,8 +90,12 @@ func (l *Loop) spawnCook(ctx context.Context, cand dispatchCandidate, order Orde
 	resumePrompt := opts.resume
 	worktreePath := l.worktreePath(name)
 	if !created {
-		if opts.attempt > 0 {
+		hasPreservation := hasWorktreePreservationMetadata(stage.Extra)
+		if opts.attempt > 0 && !hasPreservation {
 			resetWorktreeState(worktreePath)
+		}
+		if hint := preservedWorktreeResumeContext(stage.Extra); hint != "" {
+			resumePrompt = stringx.JoinNonEmpty("\n\n", hint, resumePrompt)
 		}
 		if hint := worktreeResumeContext(worktreePath, name); hint != "" {
 			resumePrompt = stringx.JoinNonEmpty("\n\n", hint, resumePrompt)
@@ -219,7 +223,7 @@ func (l *Loop) dispatchSession(ctx context.Context, req loopruntime.DispatchRequ
 }
 
 func (l *Loop) handleCookDispatchFailure(cand dispatchCandidate, stage Stage, worktreeName string, created bool, attemptID string, err error) error {
-	if created {
+	if created && !hasWorktreePreservationMetadata(stage.Extra) {
 		_ = l.deps.Worktree.Cleanup(worktreeName, worktree.CleanupOpts{Force: true})
 	}
 	envelope, ok := asDispatchFailureEnvelope(err)

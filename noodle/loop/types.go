@@ -119,6 +119,28 @@ type cookHandle struct {
 	startedAt         time.Time
 	displayName       string // stable kitchen name, preserved across retries
 	dispatchedRuntime string // actual runtime used (may differ from stage.Runtime after fallback)
+	failureKind       string
+	preservation      *worktreePreservation
+}
+
+// worktreePreservation is durable recovery state for cook work that must not
+// be discarded after a failed merge or cancellation.
+type worktreePreservation struct {
+	OrderID        string    `json:"order_id"`
+	StageIndex     int       `json:"stage_index"`
+	WorktreeName   string    `json:"worktree_name"`
+	WorktreePath   string    `json:"worktree_path"`
+	Branch         string    `json:"branch"`
+	Head           string    `json:"head"`
+	WorktreeHead   string    `json:"worktree_head,omitempty"`
+	RemoteBranch   string    `json:"remote_branch,omitempty"`
+	RemoteHead     string    `json:"remote_head,omitempty"`
+	Mode           string    `json:"mode"`
+	FailureKind    string    `json:"failure_kind"`
+	Dirty          bool      `json:"dirty"`
+	UntrackedFiles int       `json:"untracked_files,omitempty"`
+	CheckpointPath string    `json:"checkpoint_path,omitempty"`
+	PreservedAt    time.Time `json:"preserved_at"`
 }
 
 // pendingReviewCook is a completed cook waiting for human merge/reject.
@@ -136,6 +158,7 @@ type WorktreeManager interface {
 	MergeRemoteBranch(branch string) error
 	Cleanup(name string, opts ...worktree.CleanupOpts) error
 	HasUnmergedCommits(name string) (bool, error)
+	Inspect(name string) (worktree.WorktreeState, error)
 }
 
 type AdapterRunner interface {

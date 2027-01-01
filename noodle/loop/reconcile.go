@@ -240,6 +240,30 @@ func (l *Loop) reconcileStaleDispatchStages() error {
 					}
 				}
 			}
+			if worktreeName := latestStageWorktree(stage); worktreeName != "" {
+				cook := &cookHandle{
+					cookIdentity: cookIdentity{
+						orderID:    orderID,
+						stageIndex: i,
+						stage: Stage{
+							TaskKey: stage.TaskKey,
+							Skill:   stage.Skill,
+							Runtime: stage.Runtime,
+						},
+					},
+					worktreeName: worktreeName,
+					worktreePath: l.worktreePath(worktreeName),
+				}
+				if preservation := l.prepareCancellationPreservation(cook); preservation != nil {
+					if stage.Extra == nil {
+						stage.Extra = make(map[string]json.RawMessage)
+					}
+					writeRawJSONValue(stage.Extra, failureKindExtraKey, failureKindCancellation)
+					writeRawJSONValue(stage.Extra, failureReasonExtraKey, "restart cleared stale dispatch; preserved interrupted cook work")
+					writeRawJSONValue(stage.Extra, failureTimestampExtraKey, now.Format(time.RFC3339Nano))
+					writeRawJSONValue(stage.Extra, worktreePreservationExtraKey, preservation)
+				}
+			}
 			order.Stages[i] = stage
 			orderChanged = true
 			changed = true
@@ -271,6 +295,9 @@ func (l *Loop) reconcileStaleDispatchStages() error {
 					continue
 				}
 				order.Stages[si].Status = StageStatusPending
+				if canonicalOrder, ok := l.canonical.Orders[order.ID]; ok && si < len(canonicalOrder.Stages) {
+					order.Stages[si].Extra = cloneLegacyExtra(canonicalOrder.Stages[si].Extra)
+				}
 				ordersChanged = true
 			}
 		}

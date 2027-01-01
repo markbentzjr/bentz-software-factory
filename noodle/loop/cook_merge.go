@@ -49,7 +49,11 @@ func (l *Loop) mergeCookWorktree(ctx context.Context, cook *cookHandle) error {
 // remote branch push. Returns the mode ("local" or "remote") and the branch
 // name (empty for local merges).
 func (l *Loop) resolveMergeMode(cook *cookHandle) (mode string, branch string) {
-	syncResult, hasSyncResult, _ := l.readSessionSyncResult(cook.session.ID())
+	sessionID := ""
+	if cook != nil && cook.session != nil {
+		sessionID = cook.session.ID()
+	}
+	syncResult, hasSyncResult, _ := l.readSessionSyncResult(sessionID)
 	if hasSyncResult && syncResult.Type == loopruntime.SyncResultTypeBranch && strings.TrimSpace(syncResult.Branch) != "" {
 		return "remote", strings.TrimSpace(syncResult.Branch)
 	}
@@ -137,9 +141,20 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 		if isScheduleStage(cook.stage) {
 			return err
 		}
-		// Forward conflict to scheduler and mark the stage as failed.
-		reason := "merge conflict: " + conflictErr.Error()
+		kind := mergeFailureKind(err)
+		preservation := l.buildWorktreePreservation(cook, kind, err)
+		cook.failureKind = kind
+		cook.preservation = preservation
+		// Forward conflict to scheduler and park the exact work for review.
+		reason := mergeFailureReasonPrefix(kind) + ": " + err.Error()
+		if summary := worktreePreservationSummary(preservation); summary != "" {
+			reason += "; " + summary
+		}
 		l.logger.Warn("merge conflict, forwarding to scheduler", "order", cook.orderID, "reason", reason)
+		if err := l.ensureCanonicalOrderFromOrders(cook.orderID); err != nil {
+			return err
+		}
+		l.persistStageFailureMetadata(cook, reason)
 		l.forwardToScheduler(cook, "merge_conflict", reason, nil)
 		_ = l.events.Emit(LoopEventMergeConflict, MergeConflictPayload{
 			OrderID:      cook.orderID,
@@ -164,9 +179,16 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 	if isScheduleStage(cook.stage) {
 		return err
 	}
-	reason := "merge failed: " + err.Error()
+	kind := mergeFailureKind(err)
+	preservation := l.buildWorktreePreservation(cook, kind, err)
+	cook.failureKind = kind
+	cook.preservation = preservation
+	reason := mergeFailureReasonPrefix(kind) + ": " + err.Error()
+	if summary := worktreePreservationSummary(preservation); summary != "" {
+		reason += "; " + summary
+	}
 	schedulerHint := mergeFailureSchedulerHint(cook, reason)
-	l.logger.Warn("merge failed, requesting scheduler recovery", "order", cook.orderID, "reason", reason)
+	l.logger.Warn("merge failed, requesting scheduler recovery", "order", cook.orderID, "kind", kind, "reason", reason)
 	if err := l.ensureCanonicalOrderFromOrders(cook.orderID); err != nil {
 		return err
 	}
@@ -198,7 +220,6 @@ func (l *Loop) handleMergeError(cook *cookHandle, err error) error {
 		reason,
 		err,
 	)
-	l.cleanupCookWorktree(cook)
 	return nil
 }
 
@@ -210,7 +231,7 @@ func mergeFailureSchedulerHint(cook *cookHandle, reason string) string {
 		stageKey = cook.stage.TaskKey
 	}
 	return fmt.Sprintf(
-		"Order %q stage %q completed but failed during merge: %s. Use Skill(schedule) and create a new order to fix this issue before retrying. Do not blindly repeat completed implementation work. Check the session evidence for an existing PR and continue safe review work if one exists. Never commit, stash, reset, or overwrite dirty root-checkout changes to bypass the merge guard.",
+		"Order %q stage %q completed but failed during merge: %s. Use Skill(schedule) and create a new order to fix this issue before retrying. Do not blindly repeat completed implementation work. When preservation details are present, reuse the preserved branch/worktree exactly instead of rerunning implementation or discarding its commits; preserve any cancellation checkpoint as well. Check the session evidence for an existing PR and continue safe review work if one exists. Never commit, stash, reset, or overwrite dirty root-checkout changes to bypass the merge guard.",
 		orderID,
 		stageKey,
 		reason,

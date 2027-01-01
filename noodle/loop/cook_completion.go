@@ -240,9 +240,15 @@ func (l *Loop) handleStageFailure(ctx context.Context, cook *cookHandle, resultS
 	reason := "cook exited with status " + status
 	if resultStatus == StageResultCancelled {
 		reason = "cook cancelled with status " + status
+		l.prepareCancellationPreservation(cook)
 	}
 	if detail := l.terminalFailureDetail(cook); detail != "" && !strings.Contains(reason, detail) {
 		reason += ": " + detail
+	}
+	if resultStatus == StageResultCancelled {
+		if summary := worktreePreservationSummary(cook.preservation); summary != "" {
+			reason += "; " + summary
+		}
 	}
 	return l.failStage(nil, cook, reason)
 }
@@ -277,7 +283,9 @@ func (l *Loop) failStage(_ context.Context, cook *cookHandle, reason string) err
 	)
 
 	l.forwardToScheduler(cook, "stage_failed", reason, nil)
-	l.cleanupCookWorktree(cook)
+	if cook.failureKind != failureKindCancellation {
+		l.cleanupCookWorktree(cook)
+	}
 	return nil
 }
 

@@ -151,11 +151,11 @@ func (a *App) gitRunWithDetails(args ...string) error {
 	cmd := a.git(args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		details := strings.TrimSpace(string(out))
-		if details == "" {
-			return err
+		return &CommandError{
+			Args:   redactCommandArgs(args),
+			Output: redactCommandOutput(strings.TrimSpace(string(out))),
+			Err:    err,
 		}
-		return fmt.Errorf("%w: %s", err, details)
 	}
 	if !a.Quiet && len(out) > 0 {
 		_, _ = a.stdout().Write(out)
@@ -166,10 +166,17 @@ func (a *App) gitRunWithDetails(args ...string) error {
 // assertRootClean returns an error if the root checkout has uncommitted changes
 // (staged or unstaged). This prevents merges from incorporating unintended state.
 func (a *App) assertRootClean() error {
-	unstaged := a.git("diff", "--quiet").Run() != nil
-	staged := a.git("diff", "--cached", "--quiet").Run() != nil
-	if unstaged || staged {
-		return fmt.Errorf("root checkout has uncommitted changes — commit or stash before merging")
+	status, err := a.gitOutput("status", "--porcelain", "--untracked-files=no")
+	if err != nil {
+		unstaged := a.git("diff", "--quiet").Run() != nil
+		staged := a.git("diff", "--cached", "--quiet").Run() != nil
+		if unstaged || staged {
+			return &RootDirtyError{}
+		}
+		return nil
+	}
+	if strings.TrimSpace(status) != "" {
+		return &RootDirtyError{Status: status}
 	}
 	return nil
 }

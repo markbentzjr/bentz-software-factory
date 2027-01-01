@@ -25,6 +25,9 @@ func (noOpWorktree) Merge(string, ...worktree.MergeOpts) error     { return nil 
 func (noOpWorktree) MergeRemoteBranch(string) error                { return nil }
 func (noOpWorktree) Cleanup(string, ...worktree.CleanupOpts) error { return nil }
 func (noOpWorktree) HasUnmergedCommits(string) (bool, error)       { return false, nil }
+func (noOpWorktree) Inspect(string) (worktree.WorktreeState, error) {
+	return worktree.WorktreeState{}, nil
+}
 
 func defaultDependencies(projectDir, runtimeDir, noodleBin string, cfg config.Config, logger *slog.Logger, sink dispatcher.SessionEventSink) Dependencies {
 	resolver := skill.Resolver{SearchPaths: cfg.Skills.Paths}
