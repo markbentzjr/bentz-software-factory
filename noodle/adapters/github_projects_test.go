@@ -156,6 +156,7 @@ func itemListAsGraphQLPage(itemListJSON string, hasNext bool, endCursor string) 
 				"number":     content["number"],
 				"title":      firstFixtureString(content["title"], item["title"]),
 				"url":        content["url"],
+				"state":      content["state"],
 				"repository": repository,
 				"labels":     map[string]any{"nodes": labels},
 			},
@@ -1254,4 +1255,127 @@ func assertGitHubCallExists(t *testing.T, calls [][]string, want []string) {
 		}
 	}
 	t.Fatalf("call not found: %#v\ncalls: %#v", want, calls)
+}
+
+const githubProjectOrphanAndClosedItemsFixture = `{
+  "items": [
+    {
+      "id": "PVTI_orphan",
+      "title": "Done on board, issue still open",
+      "status": "Done",
+      "factory Stage": "Done",
+      "repository": "markbentzjr/kyron",
+      "content": {
+        "number": 14,
+        "repository": "markbentzjr/kyron",
+        "title": "Done on board, issue still open",
+        "type": "Issue",
+        "url": "https://github.com/markbentzjr/kyron/issues/14",
+        "state": "OPEN"
+      }
+    },
+    {
+      "id": "PVTI_closed",
+      "title": "Closed issue",
+      "status": "Done",
+      "factory Stage": "Done",
+      "repository": "closed/repo",
+      "content": {
+        "number": 5,
+        "repository": "closed/repo",
+        "title": "Closed issue",
+        "type": "Issue",
+        "url": "https://github.com/closed/repo/issues/5",
+        "state": "CLOSED"
+      }
+    },
+    {
+      "id": "PVTI_open",
+      "title": "Ordinary open item",
+      "status": "Todo",
+      "factory Stage": "Ready",
+      "repository": "markbentzjr/kyron",
+      "content": {
+        "number": 20,
+        "repository": "markbentzjr/kyron",
+        "title": "Ordinary open item",
+        "type": "Issue",
+        "url": "https://github.com/markbentzjr/kyron/issues/20",
+        "state": "OPEN"
+      }
+    }
+  ]
+}`
+
+// A Project item marked Done whose GitHub issue is still open is a legacy
+// orphan: a fresh runtime has no record of its delivery, so it must come back
+// as actionable backlog with reconciliation metadata instead of being dropped.
+func TestSyncGitHubBacklogDoneOpenIssueIsActionableOrphan(t *testing.T) {
+	cli := &fakeGitHubCLI{itemList: githubProjectOrphanAndClosedItemsFixture}
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklogDefault(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubProjectSyncCache{},
+	)
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+
+	var orphan map[string]any
+	for _, item := range decodeBacklogOutput(t, out.String()) {
+		if item["id"] == "gh-markbentzjr-kyron-14" {
+			orphan = item
+		}
+	}
+	if orphan == nil {
+		t.Fatalf("Done/Open orphan missing from backlog: %q", out.String())
+	}
+	assertJSONValue(t, orphan, "status", "open")
+	assertJSONValue(t, orphan, "issue_state", "OPEN")
+	assertJSONValue(t, orphan, "project_status", "Done")
+	assertJSONValue(t, orphan, "factory_stage", "Done")
+	assertJSONValue(t, orphan, "issue_url", "https://github.com/markbentzjr/kyron/issues/14")
+	assertJSONValue(t, orphan, "repository_url", "https://github.com/markbentzjr/kyron")
+	if orphan["needs_reconciliation"] != true {
+		t.Fatalf("needs_reconciliation = %#v, want true", orphan["needs_reconciliation"])
+	}
+}
+
+// A closed GitHub issue is never actionable backlog, whatever the Project
+// fields say. Its repository still belongs in the complete catalog.
+func TestSyncGitHubBacklogSuppressesClosedIssuesAndKeepsCatalog(t *testing.T) {
+	cli := &fakeGitHubCLI{itemList: githubProjectOrphanAndClosedItemsFixture}
+	catalogPath := githubrepo.ProjectRepositoryCatalogPath(t.TempDir())
+	var out bytes.Buffer
+	err := syncGitHubProjectBacklogDefault(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubProjectSyncCache{ProjectRepositoriesPath: catalogPath},
+	)
+	if err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+
+	items := decodeBacklogOutput(t, out.String())
+	if len(items) != 2 {
+		t.Fatalf("backlog items = %d, want 2 (orphan + open item): %#v", len(items), items)
+	}
+	for _, item := range items {
+		if item["issue_url"] == "https://github.com/closed/repo/issues/5" {
+			t.Fatalf("closed issue was returned as backlog: %#v", item)
+		}
+	}
+
+	repositories, err := githubrepo.ReadProjectRepositoryCatalog(catalogPath)
+	if err != nil {
+		t.Fatalf("read project repository catalog: %v", err)
+	}
+	if got := strings.Join(repositories, ","); got != "closed/repo,markbentzjr/kyron" {
+		t.Fatalf("project repository catalog = %q, want closed/repo kept", got)
+	}
 }

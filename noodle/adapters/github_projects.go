@@ -83,6 +83,7 @@ type githubProjectContent struct {
 	Title      string `json:"title"`
 	Type       string `json:"type"`
 	URL        string `json:"url"`
+	State      string `json:"state"`
 }
 
 type githubProjectView struct {

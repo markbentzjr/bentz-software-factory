@@ -160,6 +160,13 @@ func githubRepositoryBacklogItems(
 		if githubrepo.IsProjectRepositoryExcluded(settings, repository) {
 			continue
 		}
+		isIssue := strings.EqualFold(strings.TrimSpace(item.Content.Type), "Issue")
+		issueState := strings.ToUpper(strings.TrimSpace(item.Content.State))
+		// A closed GitHub issue is done regardless of Project fields. Never
+		// emit it as backlog; its repository still feeds the catalog above.
+		if isIssue && issueState == "CLOSED" {
+			continue
+		}
 		if issueID, err := projectItemRepositoryIssueID(item); err == nil {
 			if _, done := completed[issueID]; done {
 				continue
@@ -167,6 +174,18 @@ func githubRepositoryBacklogItems(
 			seenIDs[issueID] = struct{}{}
 		}
 		backlogItem := githubProjectBacklogItem(item)
+		if issueState != "" {
+			backlogItem["issue_state"] = issueState
+		}
+		// A Project item marked Done whose GitHub issue is still open is a
+		// legacy orphan: the earlier runtime state that proved delivery is
+		// gone. Surface it as actionable so the scheduler reconciles the
+		// existing PR instead of skipping the item forever.
+		if isIssue && issueState == "OPEN" && backlogItem["status"] == "done" {
+			backlogItem["status"] = "open"
+			backlogItem["project_status"] = strings.TrimSpace(item.Status)
+			backlogItem["needs_reconciliation"] = true
+		}
 		backlogItems = append(backlogItems, backlogItem)
 		if id, ok := backlogItem["id"].(string); ok {
 			seenIDs[id] = struct{}{}
@@ -314,7 +333,7 @@ fragment projectItems on ProjectV2Owner {
         content {
           __typename
           ... on Issue {
-            id body number title url
+            id body number title url state
             repository { nameWithOwner }
             labels(first: 50) { nodes { name } }
           }
@@ -394,6 +413,7 @@ type githubProjectItemNode struct {
 		Number     int    `json:"number"`
 		Title      string `json:"title"`
 		URL        string `json:"url"`
+		State      string `json:"state"`
 		Repository struct {
 			NameWithOwner string `json:"nameWithOwner"`
 		} `json:"repository"`
@@ -434,6 +454,7 @@ func (n githubProjectItemNode) toProjectItem() githubProjectItem {
 			Title:      n.Content.Title,
 			Type:       n.Content.Type,
 			URL:        n.Content.URL,
+			State:      n.Content.State,
 		},
 	}
 	for _, label := range n.Content.Labels.Nodes {

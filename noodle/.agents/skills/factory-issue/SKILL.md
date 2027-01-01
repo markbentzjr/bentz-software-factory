@@ -21,6 +21,22 @@ The stage prompt is the source of truth and must include:
 
 Do not look for the item in `brain/todos.md`; the GitHub issue is the backlog source. If required input is missing or contradictory, record the blocker instead of guessing.
 
+## Reconcile a Legacy Orphan First
+
+When the prompt carries `needs_reconciliation: true` (the Project board says Done but the issue is still open), a previous runtime may have already delivered this work. Before implementing anything, find the PR that delivered it:
+
+```bash
+gh pr list -R <owner>/<repo> --head noodle/<order-id> --state all --json url,number,state,mergedAt,closingIssuesReferences,headRefName
+```
+
+Keep only PRs whose `closingIssuesReferences` contains the issue number. The issue timeline (`gh api repos/<owner>/<repo>/issues/<issue-number>/timeline`) is an equivalent source; filter its cross-referenced PRs to head branch `noodle/<order-id>` the same way.
+
+- Exactly one open or merged PR exists: do not reimplement and do not create another PR. Report that PR in the yield message as the delivery so the `quality` and `merge-pr` stages can verify and merge it. An already-merged PR needs only the confirmation; `merge-pr` treats a confirmed `mergedAt` as success.
+- No matching PR exists: the board status was wrong. Proceed with normal implementation below.
+- Multiple matches, or the only match is a closed-unmerged PR: stop and report the state with the PR URLs, states, and `mergedAt` values as evidence. Do not guess, do not close the issue, and do not touch the Project item.
+
+Never mark the Project item done or close the issue here. Completion happens only after `merge-pr` confirms the merge.
+
 ## Workspace
 
 You start in the root of an isolated factory worktree. Do not create another Noodle worktree.
