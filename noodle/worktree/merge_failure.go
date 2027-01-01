@@ -1,9 +1,11 @@
 package worktree
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -72,12 +74,187 @@ var (
 )
 
 func redactCommandOutput(output string) string {
+	output = redactEscapedJSONObjects(output)
 	output = urlCredentialPattern.ReplaceAllString(output, `${1}***@`)
 	output = quotedKeySecretPattern.ReplaceAllString(output, `${1}"***"`)
 	output = quotedValueSecretPattern.ReplaceAllString(output, `${1}"***"`)
 	output = escapedKeySecretPattern.ReplaceAllString(output, `${1}***${2}`)
 	output = secretValuePattern.ReplaceAllString(output, `${1}${2}***`)
 	return output
+}
+
+// redactEscapedJSONObjects finds JSON objects embedded as escaped JSON string
+// content, decodes up to four escape layers, redacts secret keys recursively,
+// and then re-escapes the object at the original depth. Unlike a delimiter
+// regex, JSON parsing understands escaped quotes and backslashes inside secret
+// values.
+func redactEscapedJSONObjects(input string) string {
+	for start := 0; start < len(input); start++ {
+		if input[start] != '{' || !escapedJSONObjectStart(input, start) {
+			continue
+		}
+		end, decoded, escapeLayers, ok := decodeEscapedJSONObject(input, start)
+		if !ok {
+			continue
+		}
+		sanitized, changed := redactJSONSecretBytes([]byte(decoded))
+		if !changed {
+			continue
+		}
+		replacement := string(sanitized)
+		for layer := 0; layer < escapeLayers; layer++ {
+			replacement = escapeJSONStringContent(replacement)
+		}
+		input = input[:start] + replacement + input[end:]
+		start += len(replacement) - 1
+	}
+	return input
+}
+
+func escapedJSONObjectStart(input string, start int) bool {
+	if start+1 >= len(input) || input[start] != '{' {
+		return false
+	}
+	idx := start + 1
+	for idx < len(input) && (input[idx] == ' ' || input[idx] == '\t') {
+		idx++
+	}
+	backslashes := 0
+	for idx < len(input) && input[idx] == '\\' {
+		backslashes++
+		idx++
+	}
+	return backslashes > 0 && idx < len(input) && input[idx] == '"'
+}
+
+func decodeEscapedJSONObject(input string, start int) (int, string, int, bool) {
+	const maxEscapedJSONLength = 256 * 1024
+	for end := start + 1; end < len(input) && end-start <= maxEscapedJSONLength; end++ {
+		if input[end] == '\n' || input[end] == '\r' {
+			break
+		}
+		if input[end] != '}' {
+			continue
+		}
+		raw := input[start : end+1]
+		decoded, escapeLayers, ok := decodeEscapedJSONCandidate(raw)
+		if !ok {
+			continue
+		}
+		var value any
+		if err := json.Unmarshal([]byte(decoded), &value); err != nil {
+			continue
+		}
+		if _, ok := value.(map[string]any); !ok {
+			continue
+		}
+		return end + 1, decoded, escapeLayers, true
+	}
+	return 0, "", 0, false
+}
+
+func decodeEscapedJSONCandidate(raw string) (string, int, bool) {
+	decoded, err := strconv.Unquote(`"` + raw + `"`)
+	if err != nil {
+		return "", 0, false
+	}
+	for layers := 1; layers <= 4; layers++ {
+		if json.Valid([]byte(decoded)) {
+			return decoded, layers, true
+		}
+		next, nextErr := strconv.Unquote(`"` + decoded + `"`)
+		if nextErr != nil {
+			return "", 0, false
+		}
+		decoded = next
+	}
+	return "", 0, false
+}
+
+func escapeJSONStringContent(value string) string {
+	encoded, err := json.Marshal(value)
+	if err != nil || len(encoded) < 2 {
+		return value
+	}
+	return string(encoded[1 : len(encoded)-1])
+}
+
+func redactJSONSecretBytes(data []byte) ([]byte, bool) {
+	var value any
+	if err := json.Unmarshal(data, &value); err != nil {
+		return nil, false
+	}
+	redacted, changed := redactJSONSecretValue(value)
+	if !changed {
+		return nil, false
+	}
+	encoded, err := json.Marshal(redacted)
+	if err != nil {
+		return nil, false
+	}
+	return encoded, true
+}
+
+func redactJSONSecretValue(value any) (any, bool) {
+	changed := false
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, child := range typed {
+			if isJSONSecretKey(key) {
+				if typed[key] != "***" {
+					typed[key] = "***"
+					changed = true
+				}
+				continue
+			}
+			redactedChild, childChanged := redactJSONSecretValue(child)
+			if childChanged {
+				typed[key] = redactedChild
+				changed = true
+			}
+		}
+		return typed, changed
+	case []any:
+		for i, child := range typed {
+			redactedChild, childChanged := redactJSONSecretValue(child)
+			if childChanged {
+				typed[i] = redactedChild
+				changed = true
+			}
+		}
+		return typed, changed
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if len(trimmed) < 2 || (trimmed[0] != '{' && trimmed[0] != '[') || !json.Valid([]byte(trimmed)) {
+			return typed, false
+		}
+		var nested any
+		if err := json.Unmarshal([]byte(trimmed), &nested); err != nil {
+			return typed, false
+		}
+		redactedNested, nestedChanged := redactJSONSecretValue(nested)
+		if !nestedChanged {
+			return typed, false
+		}
+		encoded, err := json.Marshal(redactedNested)
+		if err != nil {
+			return typed, false
+		}
+		return string(encoded), true
+	default:
+		return typed, false
+	}
+}
+
+func isJSONSecretKey(key string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(key))
+	normalized = strings.NewReplacer("_", "", "-", "", " ", "").Replace(normalized)
+	switch normalized {
+	case "authorization", "apikey", "accesstoken", "refreshtoken", "githubtoken", "clientsecret", "token", "secret", "password":
+		return true
+	default:
+		return false
+	}
 }
 
 func redactCommandArgs(args []string) []string {
