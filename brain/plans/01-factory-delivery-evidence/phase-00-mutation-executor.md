@@ -10,7 +10,7 @@ Create the single canonical mutation owner, durable applied-mutation evidence, a
 
 - `noodle/loop/canonical_mutation.go`: add `CanonicalMutationExecutor`, mutation envelope validation, mutex serialization, durable-registry duplicate/conflict handling, reducer application on a cloned state, snapshot-first persistence, in-memory commit only after persistence, projection regeneration trigger, and typed caller results.
 - `noodle/internal/reducer/snapshot.go` and snapshot tests: extend the versioned durable snapshot with the append-only `AppliedMutationRegistry`; prove entries are atomic with their state transition and survive restart.
-- `noodle/loop` canonical-writer inventory/migration tests: route `emitEventChecked` through the executor, remove or eliminate unchecked canonical emission, and enumerate stale-dispatch reconciliation, pending-review reconciliation, schedule recovery/bootstrap, completion cleanup/failure metadata, order promotion/amendment/replacement, merge reconciliation, control paths, and legacy reverse-sync remnants as writers that must be executor-owned or deleted in later phases.
+- `noodle/loop` canonical-writer inventory/migration tests: route `emitEventChecked` through the executor, remove or eliminate unchecked canonical emission, and enumerate dispatch-time routing/role assignment, stale-dispatch reconciliation, pending-review reconciliation, schedule recovery/bootstrap, completion cleanup/failure metadata, order promotion/amendment/replacement, merge reconciliation, control paths, and legacy reverse-sync remnants as writers that must be executor-owned or deleted in later phases.
 
 ## Data structures
 
