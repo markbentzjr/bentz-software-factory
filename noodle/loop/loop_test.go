@@ -863,6 +863,54 @@ func TestProcessControlCommandsPauseAndAck(t *testing.T) {
 	}
 }
 
+func TestProcessControlCommandsSetMaxConcurrency(t *testing.T) {
+	projectDir := t.TempDir()
+	runtimeDir := filepath.Join(projectDir, ".noodle")
+	if err := os.MkdirAll(runtimeDir, 0o755); err != nil {
+		t.Fatalf("mkdir runtime: %v", err)
+	}
+	command, err := json.Marshal(ControlCommand{
+		ID:     "cmd-1",
+		Action: "set-max-concurrency",
+		Value:  "1",
+	})
+	if err != nil {
+		t.Fatalf("marshal control command: %v", err)
+	}
+	control := filepath.Join(runtimeDir, "control.ndjson")
+	if err := os.WriteFile(control, append(command, '\n'), 0o644); err != nil {
+		t.Fatalf("write control command: %v", err)
+	}
+
+	l := New(projectDir, "noodle", config.DefaultConfig(), Dependencies{
+		Runtimes: map[string]loopruntime.Runtime{"process": newMockRuntime()},
+		Worktree: &fakeWorktree{},
+		Adapter:  &fakeAdapterRunner{},
+		Mise:     &fakeMise{},
+		Monitor:  fakeMonitor{},
+		Registry: testLoopRegistry(),
+	})
+	if err := l.processControlCommands(); err != nil {
+		t.Fatalf("process control command: %v", err)
+	}
+	if got := l.buildLoopStateSnapshot().MaxConcurrency; got != 1 {
+		t.Fatalf("snapshot max concurrency = %d, want 1", got)
+	}
+
+	ackPath := filepath.Join(runtimeDir, "control-ack.ndjson")
+	data, err := os.ReadFile(ackPath)
+	if err != nil {
+		t.Fatalf("read control acknowledgement: %v", err)
+	}
+	var ack ControlAck
+	if err := json.Unmarshal(data[:len(data)-1], &ack); err != nil {
+		t.Fatalf("parse control acknowledgement: %v", err)
+	}
+	if ack.ID != "cmd-1" || ack.Status != "ok" || ack.Failure != nil {
+		t.Fatalf("control acknowledgement = %#v", ack)
+	}
+}
+
 func TestProcessControlCommandsInvalidJSONWritesTypedFailureAck(t *testing.T) {
 	ack := processSingleControlCommand(t, `{"id":"cmd-1","action":"pause"`)
 	if ack.Status != "error" {

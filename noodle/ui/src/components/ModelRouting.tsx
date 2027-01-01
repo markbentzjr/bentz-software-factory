@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { Cpu } from "lucide-react";
 import { useConfig, useSetModelAssignment } from "~/client/config";
+import { useSendControl, useSnapshot } from "~/client/hooks";
 import type { ModelAssignmentStatus, ModelOption, ModelRole } from "~/client/types";
+
+const maxConcurrencyOptions = [1, 2, 3, 4];
 
 function formatModelTime(value?: string): string {
   if (!value) {
@@ -101,6 +104,71 @@ function ModelAssignmentCard({
         </div>
       ) : null}
     </article>
+  );
+}
+
+function AgentConcurrencyControl() {
+  const snapshot = useSnapshot();
+  const concurrencyChange = useSendControl();
+
+  if (!snapshot.data) {
+    return (
+      <div className="model-concurrency-unavailable" role={snapshot.error ? "alert" : "status"}>
+        {snapshot.error
+          ? `Agent limit unavailable. ${snapshot.error.message}`
+          : "Loading current agent limit..."}
+      </div>
+    );
+  }
+
+  return (
+    <section className="model-concurrency-control" aria-label="Agent concurrency">
+      <div className="model-concurrency-copy">
+        <div className="model-routing-heading">Live agent limit</div>
+        <p className="model-routing-detail">
+          Limits concurrent Noodle sessions, including the Scheduler. Lowering the limit does not
+          stop sessions already running. A restart restores the value from .noodle.toml.
+        </p>
+      </div>
+      <div className="model-concurrency-field">
+        <label className="model-routing-label" htmlFor="agent-concurrency">
+          Maximum concurrent agents
+        </label>
+        <select
+          id="agent-concurrency"
+          className="model-routing-select"
+          value={String(snapshot.data.max_concurrency)}
+          disabled={concurrencyChange.isPending}
+          onChange={(event) =>
+            concurrencyChange.mutate({
+              action: "set-max-concurrency",
+              value: event.currentTarget.value,
+            })
+          }
+        >
+          {maxConcurrencyOptions.some((value) => value === snapshot.data.max_concurrency) ? null : (
+            <option value={String(snapshot.data.max_concurrency)}>
+              {snapshot.data.max_concurrency} (current)
+            </option>
+          )}
+          {maxConcurrencyOptions.map((value) => (
+            <option key={value} value={String(value)}>
+              {value} {value === 1 ? "agent" : "agents"}
+            </option>
+          ))}
+        </select>
+      </div>
+      {concurrencyChange.isPending ? (
+        <div className="model-concurrency-feedback" role="status">
+          Applying agent limit...
+        </div>
+      ) : null}
+      {concurrencyChange.error ? (
+        <div className="model-concurrency-feedback model-routing-error" role="alert">
+          {concurrencyChange.error.message}
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -243,6 +311,7 @@ export function ModelsPage() {
             others.
           </p>
         </section>
+        <AgentConcurrencyControl />
         <ModelRoutingControl />
       </div>
     </main>

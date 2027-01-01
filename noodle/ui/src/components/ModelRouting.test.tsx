@@ -5,7 +5,9 @@ import type { ConfigDefaults, ModelAssignmentStatus } from "~/client/types";
 import { ModelRoutingControl, ModelsPage } from "./ModelRouting";
 
 const mockSetModelAssignment = vi.fn();
+const mockSetMaxConcurrency = vi.fn();
 let mockConfig: ConfigDefaults;
+let mockMaxConcurrency = 4;
 
 function assignment(
   role: ModelAssignmentStatus["role"],
@@ -79,9 +81,24 @@ vi.mock("~/client/config", () => ({
   }),
 }));
 
+vi.mock("~/client/hooks", () => ({
+  useSnapshot: () => ({
+    data: { max_concurrency: mockMaxConcurrency },
+    error: null,
+    isLoading: false,
+  }),
+  useSendControl: () => ({
+    mutate: mockSetMaxConcurrency,
+    error: null,
+    isPending: false,
+  }),
+}));
+
 beforeEach(() => {
   mockConfig = buildConfig();
   mockSetModelAssignment.mockClear();
+  mockSetMaxConcurrency.mockClear();
+  mockMaxConcurrency = 4;
 });
 
 function roleCard(role: string): HTMLElement {
@@ -149,5 +166,20 @@ describe("ModelRouting", () => {
       { role: "ai-3", model: "gpt-6-luna-medium" },
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
+  });
+
+  it("sets the live concurrent-agent ceiling through Noodle's control path", async () => {
+    const user = userEvent.setup();
+    render(<ModelsPage />);
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Maximum concurrent agents" }),
+      "1",
+    );
+
+    expect(mockSetMaxConcurrency).toHaveBeenCalledWith({
+      action: "set-max-concurrency",
+      value: "1",
+    });
   });
 });
