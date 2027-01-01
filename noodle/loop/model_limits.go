@@ -233,16 +233,19 @@ func filterModelPoolCandidates(
 
 	selected := make([]dispatchCandidate, 0, len(candidates))
 	workerCount := 0
-	for _, candidate := range candidates {
-		isWorker := !isScheduleStage(candidate.Stage)
+	selectCandidate := func(candidate dispatchCandidate, isWorker bool) {
+		selected = append(selected, candidate)
 		if isWorker {
-			if workerCount == maxCount {
-				continue
-			}
 			workerCount++
 		}
+	}
+	for _, candidate := range candidates {
+		isWorker := !isScheduleStage(candidate.Stage)
+		if isWorker && workerCount == maxCount {
+			continue
+		}
 		if !strings.EqualFold(strings.TrimSpace(candidate.Stage.Provider), "devin") {
-			selected = append(selected, candidate)
+			selectCandidate(candidate, isWorker)
 			continue
 		}
 		if candidate.ModelInherited {
@@ -258,20 +261,20 @@ func filterModelPoolCandidates(
 			if poolKey := config.DevinModelPoolFor(model); limits[poolKey] > 0 {
 				used[poolKey]++
 			}
-			selected = append(selected, candidate)
+			selectCandidate(candidate, isWorker)
 			continue
 		}
 		poolKey := config.DevinModelPoolFor(candidate.Stage.Model)
 		limit, hasLimit := limits[poolKey]
 		if !hasLimit {
-			selected = append(selected, candidate)
+			selectCandidate(candidate, isWorker)
 			continue
 		}
 		if now.Before(cooldowns[poolKey]) || used[poolKey] >= limit {
 			continue
 		}
 		used[poolKey]++
-		selected = append(selected, candidate)
+		selectCandidate(candidate, isWorker)
 	}
 	return selected
 }
