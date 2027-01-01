@@ -184,10 +184,62 @@ function ModelAssignmentCard({
         <span>Fallback order</span>
         <ol>
           {assignment.fallbacks.map((model) => (
-            <li key={model}>{modelLabel(model, options)}</li>
+            <li key={model}>
+              {modelLabel(model, options)}
+              <button
+                type="button"
+                className="model-fallback-remove"
+                aria-label={`Remove ${modelLabel(model, options)} from ${assignment.label} fallbacks`}
+                disabled={modelSelectDisabled}
+                onClick={() =>
+                  onUpdate(
+                    assignment.role,
+                    buildUpdate(assignment, {
+                      fallbacks: assignment.fallbacks.filter(
+                        (fallback) => fallback !== model,
+                      ),
+                    }),
+                  )
+                }
+              >
+                ×
+              </button>
+            </li>
           ))}
-          {assignment.fallbacks.length === 0 ? <li>No fallback models configured</li> : null}
+          {assignment.fallbacks.length === 0 ? <li>No fallback</li> : null}
         </ol>
+        <select
+          className="model-routing-select model-fallback-add"
+          aria-label={`${assignment.label} add fallback`}
+          value=""
+          disabled={modelSelectDisabled}
+          onChange={(event) => {
+            const model = event.currentTarget.value;
+            if (!model) {
+              return;
+            }
+            onUpdate(
+              assignment.role,
+              buildUpdate(assignment, {
+                use_defaults: false,
+                fallbacks: [...assignment.fallbacks, model],
+              }),
+            );
+          }}
+        >
+          <option value="">Add fallback…</option>
+          {options
+            .filter(
+              (option) =>
+                option.model !== assignment.model &&
+                !assignment.fallbacks.includes(option.model),
+            )
+            .map((option) => (
+              <option key={option.model} value={option.model}>
+                {option.label}
+              </option>
+            ))}
+        </select>
       </div>
 
       {!isScheduler ? (
@@ -213,7 +265,7 @@ function ModelAssignmentCard({
             >
               {maxSubagentOptions.map((value) => (
                 <option key={value} value={String(value)}>
-                  {value === 0 ? "Unlimited" : value}
+                  {value === 0 ? "None" : value}
                 </option>
               ))}
             </select>

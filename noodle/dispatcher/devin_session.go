@@ -243,17 +243,16 @@ func (d *ProcessDispatcher) startDevinSession(
 	sessionDir string,
 	stderrPath string,
 ) (*devinStartup, error) {
-	if req.MaxSubagents > 0 {
-		bin := d.noodleBin
-		if strings.TrimSpace(bin) == "" {
-			if executable, err := os.Executable(); err == nil {
-				bin = executable
-			}
+	// The gate enforces the profile's subagent cap; 0 denies every spawn.
+	bin := d.noodleBin
+	if strings.TrimSpace(bin) == "" {
+		if executable, err := os.Executable(); err == nil {
+			bin = executable
 		}
-		command := SubagentGateCommand(bin, SubagentGateStatePath(sessionDir), req.MaxSubagents)
-		if err := InstallSubagentGateHook(req.WorktreePath, command); err != nil {
-			return nil, fmt.Errorf("install subagent gate hook: %w", err)
-		}
+	}
+	command := SubagentGateCommand(bin, SubagentGateStatePath(sessionDir), req.MaxSubagents)
+	if err := InstallSubagentGateHook(req.WorktreePath, command); err != nil {
+		return nil, fmt.Errorf("install subagent gate hook: %w", err)
 	}
 
 	cmd, err := d.buildCmd(req, "")

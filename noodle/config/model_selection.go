@@ -26,8 +26,11 @@ const MaxAgentCount = 10
 const DefaultAgentCount = 4
 
 // MaxSubagentsPerSession bounds the per-session spawned-subagent limit a
-// profile can request. A stored value of 0 means no limit is enforced.
+// profile can request. A stored value of 0 means no subagents may spawn.
 const MaxSubagentsPerSession = 10
+
+// DefaultMaxSubagents is the spawned-subagent cap new profiles start with.
+const DefaultMaxSubagents = 1
 
 // AgentModelRoles lists every stable agent role a profile may hold.
 var AgentModelRoles = []string{
@@ -57,7 +60,7 @@ type ModelAssignment struct {
 	// UseDefaults inherits routing.defaults.model and routing.defaults.fallbacks
 	// instead of the stored Model/FallbackModels.
 	UseDefaults bool `json:"use_defaults"`
-	// MaxSubagents caps spawned subagents per session. 0 = no enforced limit.
+	// MaxSubagents caps spawned subagents per session. 0 = no subagents.
 	MaxSubagents int `json:"max_subagents"`
 }
 
@@ -150,6 +153,7 @@ func DefaultModelAssignments(defaults ModelPolicy) ModelAssignments {
 			Role:           role,
 			Model:          defaults.Model,
 			FallbackModels: append([]string(nil), defaults.FallbackModels...),
+			MaxSubagents:   DefaultMaxSubagents,
 		}
 	}
 	agents := make([]ModelAssignment, 0, DefaultAgentCount)
@@ -209,7 +213,7 @@ func normalizeAgentAssignment(assignment ModelAssignment) ModelAssignment {
 		assignment.Model = devinModelChain[0].Model
 		assignment.FallbackModels = nil
 	}
-	if len(assignment.FallbackModels) == 0 {
+	if assignment.FallbackModels == nil {
 		if policy, err := DevinRoutingPolicy(assignment.Model); err == nil {
 			assignment.FallbackModels = policy.FallbackModels
 		}
@@ -335,8 +339,9 @@ func (assignments ModelAssignments) AddAgent() (ModelAssignments, string, error)
 	}
 	updated := cloneModelAssignments(assignments)
 	updated.Agents = append(updated.Agents, ModelAssignment{
-		Role:        role,
-		UseDefaults: true,
+		Role:         role,
+		UseDefaults:  true,
+		MaxSubagents: DefaultMaxSubagents,
 	})
 	return updated, role, nil
 }

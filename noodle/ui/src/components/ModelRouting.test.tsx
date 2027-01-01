@@ -147,6 +147,91 @@ describe("ModelRouting", () => {
     expect(ai2.getByText("SWE-2 Medium")).toBeInTheDocument();
   });
 
+  it("adds a chosen fallback model to the ordered chain", async () => {
+    const user = userEvent.setup();
+    mockConfig.model_assignments[1].fallbacks = [];
+    render(<ModelRoutingControl />);
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "AI 1 add fallback" }),
+      "swe-2-medium",
+    );
+
+    expect(mockUpdateAssignment).toHaveBeenCalledWith(
+      {
+        role: "ai-1",
+        update: {
+          disabled: false,
+          use_defaults: false,
+          max_subagents: 0,
+          model: "swe-2-1-medium",
+          fallbacks: ["swe-2-medium"],
+        },
+      },
+      expect.anything(),
+    );
+  });
+
+  it("never offers the selected primary as its own fallback", () => {
+    mockConfig.model_assignments[1].fallbacks = [];
+    render(<ModelRoutingControl />);
+
+    const select = screen.getByRole("combobox", { name: "AI 1 add fallback" });
+    const values = within(select)
+      .getAllByRole("option")
+      .map((option) => option.getAttribute("value"));
+    expect(values).not.toContain("swe-2-1-medium");
+    expect(values).toContain("swe-2-medium");
+  });
+
+  it("clears the fallback chain when the last fallback is removed", async () => {
+    const user = userEvent.setup();
+    mockConfig.model_assignments[1].fallbacks = ["swe-2-medium"];
+    render(<ModelRoutingControl />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Remove SWE-2 Medium from AI 1 fallbacks" }),
+    );
+
+    expect(mockUpdateAssignment).toHaveBeenCalledWith(
+      {
+        role: "ai-1",
+        update: {
+          disabled: false,
+          use_defaults: false,
+          max_subagents: 0,
+          model: "swe-2-1-medium",
+          fallbacks: [],
+        },
+      },
+      expect.anything(),
+    );
+  });
+
+  it("shows the inherited primary and fallback chain for use_defaults profiles", () => {
+    mockConfig.model_assignments[1].use_defaults = true;
+    render(<ModelRoutingControl />);
+
+    const card = roleCard("AI 1");
+    expect(within(card).getByRole("combobox", { name: "AI 1 model" })).toBeDisabled();
+    expect(
+      within(card).getByRole("combobox", { name: "AI 1 add fallback" }),
+    ).toBeDisabled();
+    const fallbacks = within(card).getByRole("group", { name: "AI 1 fallback order" });
+    expect(within(fallbacks).getByText("SWE-2 Medium")).toBeInTheDocument();
+    expect(within(fallbacks).getByText("GPT-6 Luna Medium Thinking")).toBeInTheDocument();
+    expect(within(card).getByText("Inheriting the configured routing defaults.")).toBeInTheDocument();
+  });
+
+  it("labels a zero subagent cap as None", () => {
+    mockConfig.model_assignments[1].max_subagents = 0;
+    render(<ModelRoutingControl />);
+    const select = screen.getByRole("combobox", { name: "AI 1 max subagents" });
+    const labels = within(select).getAllByRole("option").map((o) => o.textContent);
+    expect(labels[0]).toBe("None");
+    expect(labels).not.toContain("Unlimited");
+  });
+
   it("shows pool capacity and provider-reported rate-limit details", () => {
     mockConfig.model_pools[0].active = 2;
     mockConfig.model_pools[1].cooling_down = true;

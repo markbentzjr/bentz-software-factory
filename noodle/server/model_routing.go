@@ -13,8 +13,9 @@ import (
 )
 
 // setModelAssignmentRequest replaces the configurable fields of one profile.
-// Fallbacks may be omitted to derive the chain from the primary model. When
-// use_defaults is set the profile inherits routing.defaults instead.
+// An omitted fallbacks field derives the chain from the primary model; an
+// explicit empty list selects no fallback. When use_defaults is set the
+// profile inherits routing.defaults instead.
 type setModelAssignmentRequest struct {
 	Model        string   `json:"model"`
 	Fallbacks    []string `json:"fallbacks"`
@@ -67,7 +68,7 @@ func (s *Server) handleSetModelAssignment(w http.ResponseWriter, r *http.Request
 			if err != nil {
 				return config.ModelAssignments{}, err
 			}
-			if len(assignment.FallbackModels) == 0 {
+			if assignment.FallbackModels == nil {
 				assignment.FallbackModels = policy.FallbackModels
 			}
 		}
@@ -177,7 +178,7 @@ func modelAssignmentStatuses(
 			Role:           stored.Role,
 			Label:          modelRoleLabel(stored.Role),
 			Model:          resolved.Model,
-			FallbackModels: append([]string(nil), resolved.FallbackModels...),
+			FallbackModels: append([]string{}, resolved.FallbackModels...),
 			Disabled:       stored.Disabled,
 			UseDefaults:    stored.UseDefaults,
 			MaxSubagents:   stored.MaxSubagents,

@@ -152,7 +152,8 @@ export interface ModelAssignmentStatus {
 }
 
 // Full replacement body for PUT /api/config/models/{role}. The server derives
-// the fallback chain when fallbacks is omitted on a custom-model update.
+// the fallback chain when fallbacks is omitted on a custom-model update; an
+// explicit empty list selects no fallback.
 export interface ModelAssignmentUpdate {
   model?: string;
   fallbacks?: string[];

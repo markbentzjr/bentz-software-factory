@@ -42,7 +42,7 @@ type DispatchRequest struct {
 	DisplayName          string // stable short name preserved across retries
 	Title                string // queue item title for display
 	RetryCount           int    // attempt number (0 = first try)
-	MaxSubagents         int    // per-session spawned-subagent cap; 0 = no enforced limit
+	MaxSubagents         int    // per-session spawned-subagent cap; 0 = no subagents
 }
 
 // Validate ensures required request fields are set at the boundary.

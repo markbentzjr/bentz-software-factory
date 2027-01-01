@@ -132,9 +132,10 @@ func InstallSubagentGateHook(worktreePath, command string) error {
 // CheckSubagentAllowance atomically claims one subagent spawn against the
 // counter file at statePath. It reports whether the spawn is allowed and how
 // many spawns have been claimed. The claim is only recorded when allowed.
+// A cap of 0 means no subagents may spawn.
 func CheckSubagentAllowance(statePath string, maxSubagents int) (bool, int, error) {
 	if maxSubagents <= 0 {
-		return true, 0, nil
+		return false, 0, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
 		return false, 0, fmt.Errorf("create counter directory: %w", err)

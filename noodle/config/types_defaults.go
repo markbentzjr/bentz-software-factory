@@ -212,10 +212,10 @@ func DefaultConfig() Config {
 		Agents: AgentsConfig{},
 		Runtime: RuntimeConfig{
 			Default: "process",
-			Process: ProcessConfig{MaxConcurrent: 4},
+			Process: ProcessConfig{MaxConcurrent: 10},
 			Sprites: SpritesConfig{MaxConcurrent: 50},
 			Cursor:  CursorConfig{MaxConcurrent: 10},
-			Devin:   DevinConfig{MaxConcurrent: 4},
+			Devin:   DevinConfig{MaxConcurrent: 10},
 		},
 		Server: ServerConfig{
 			Host: "127.0.0.1",

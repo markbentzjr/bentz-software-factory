@@ -101,6 +101,10 @@ func (d *DevinCloudDispatcher) Dispatch(ctx context.Context, req DispatchRequest
 	if stringx.Normalize(req.Provider) != "devin" {
 		return nil, fmt.Errorf("provider %q not supported by devin runtime", req.Provider)
 	}
+	devinMode, err := devinCloudModeForModel(req.Model)
+	if err != nil {
+		return nil, err
+	}
 	if d.api == nil {
 		return nil, fmt.Errorf("devin api client not configured")
 	}
@@ -148,7 +152,7 @@ func (d *DevinCloudDispatcher) Dispatch(ctx context.Context, req DispatchRequest
 		return nil, fmt.Errorf("write cloud input file: %w", err)
 	}
 
-	createReq := d.createSessionRequest(req, sessionID, cloudPrompt)
+	createReq := d.createSessionRequest(req, sessionID, cloudPrompt, devinMode)
 	remote, err := d.api.CreateSession(ctx, createReq)
 	if err != nil {
 		return nil, fmt.Errorf("create devin cloud session: %w", err)
@@ -179,9 +183,6 @@ func (d *DevinCloudDispatcher) Dispatch(ctx context.Context, req DispatchRequest
 	warnings := append([]string(nil), skillBundle.Warnings...)
 	if d.devinVersion != "" {
 		warnings = append(warnings, "devin_version is not supported by the Devin Cloud REST API and was not applied")
-	}
-	if req.Model != "" {
-		warnings = append(warnings, "model selection is not supported by the Devin Cloud REST API and was not applied")
 	}
 	if req.ReasoningLevel != "" {
 		warnings = append(warnings, "reasoning level is not supported by the Devin Cloud REST API and was not applied")
@@ -324,7 +325,7 @@ func (d *DevinCloudDispatcher) prepareCloudSessionDir(
 	return eventWriter, skillBundle, composedPrompt, nil
 }
 
-func (d *DevinCloudDispatcher) createSessionRequest(req DispatchRequest, sessionID, prompt string) devinapi.CreateSessionRequest {
+func (d *DevinCloudDispatcher) createSessionRequest(req DispatchRequest, sessionID, prompt string, devinMode devinapi.DevinMode) devinapi.CreateSessionRequest {
 	trueValue := true
 	title := stringx.FirstNonEmpty(req.Title, req.DisplayName, req.Name)
 	createReq := devinapi.CreateSessionRequest{
@@ -333,6 +334,7 @@ func (d *DevinCloudDispatcher) createSessionRequest(req DispatchRequest, session
 		Repos:          []string{d.repository},
 		Tags:           []string{"noodle", sessionID},
 		Platform:       d.platform,
+		DevinMode:      &devinMode,
 		BypassApproval: &trueValue,
 		Resumable:      &trueValue,
 	}
@@ -341,6 +343,29 @@ func (d *DevinCloudDispatcher) createSessionRequest(req DispatchRequest, session
 		createReq.MaxACULimit = &limit
 	}
 	return createReq
+}
+
+// devinCloudModeForModel maps a selected model to the devin_mode value the
+// v3 Create Session endpoint accepts. Models the API cannot express are
+// rejected so dispatch fails before a cloud session is created rather than
+// silently running a different model.
+func devinCloudModeForModel(model string) (devinapi.DevinMode, error) {
+	switch mode := devinapi.DevinMode(strings.TrimSpace(model)); mode {
+	case devinapi.DevinModeNormal,
+		devinapi.DevinModeFast,
+		devinapi.DevinModeFusion,
+		devinapi.DevinModeLite,
+		devinapi.DevinModeUltra,
+		devinapi.DevinModeFastUltra,
+		devinapi.DevinModeSWE2Medium,
+		devinapi.DevinModeSWE2High,
+		devinapi.DevinModeSWE2Max:
+		return mode, nil
+	}
+	return "", fmt.Errorf(
+		"devin cloud cannot honor selected model %q: supported devin_mode values are normal, fast, fusion, lite, ultra, fast-ultra, swe-2-medium, swe-2-high, swe-2-max",
+		model,
+	)
 }
 
 func (d *DevinCloudDispatcher) terminateRemoteBestEffort(remoteID string) {

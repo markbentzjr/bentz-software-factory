@@ -31,8 +31,8 @@ func TestDefaultConfigValues(t *testing.T) {
 	if config.Runtime.Default != "process" {
 		t.Fatalf("runtime.default = %q, want process", config.Runtime.Default)
 	}
-	if config.Runtime.Process.MaxConcurrent != 4 {
-		t.Fatalf("runtime.process.max_concurrent default = %d, want 4", config.Runtime.Process.MaxConcurrent)
+	if config.Runtime.Process.MaxConcurrent != 10 {
+		t.Fatalf("runtime.process.max_concurrent default = %d, want 10", config.Runtime.Process.MaxConcurrent)
 	}
 	if config.Runtime.Sprites.MaxConcurrent != 50 {
 		t.Fatalf("runtime.sprites.max_concurrent default = %d, want 50", config.Runtime.Sprites.MaxConcurrent)
@@ -40,8 +40,8 @@ func TestDefaultConfigValues(t *testing.T) {
 	if config.Runtime.Cursor.MaxConcurrent != 10 {
 		t.Fatalf("runtime.cursor.max_concurrent default = %d, want 10", config.Runtime.Cursor.MaxConcurrent)
 	}
-	if config.Runtime.Devin.MaxConcurrent != 4 {
-		t.Fatalf("runtime.devin.max_concurrent default = %d, want 4", config.Runtime.Devin.MaxConcurrent)
+	if config.Runtime.Devin.MaxConcurrent != 10 {
+		t.Fatalf("runtime.devin.max_concurrent default = %d, want 10", config.Runtime.Devin.MaxConcurrent)
 	}
 
 	backlog, ok := config.Adapters["backlog"]
@@ -761,8 +761,8 @@ repository = "example/repo"
 	if err != nil {
 		t.Fatalf("parse config: %v", err)
 	}
-	if cfg.Runtime.Devin.MaxConcurrent != 4 {
-		t.Fatalf("runtime.devin.max_concurrent = %d, want default 4", cfg.Runtime.Devin.MaxConcurrent)
+	if cfg.Runtime.Devin.MaxConcurrent != 10 {
+		t.Fatalf("runtime.devin.max_concurrent = %d, want default 10", cfg.Runtime.Devin.MaxConcurrent)
 	}
 
 	got := strings.Join(cfg.AvailableRuntimes(), ",")
@@ -1169,8 +1169,8 @@ max_concurrent = -1
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Runtime.Devin.MaxConcurrent != 4 {
-		t.Fatalf("runtime.devin.max_concurrent = %d, want 4", cfg.Runtime.Devin.MaxConcurrent)
+	if cfg.Runtime.Devin.MaxConcurrent != 10 {
+		t.Fatalf("runtime.devin.max_concurrent = %d, want 10", cfg.Runtime.Devin.MaxConcurrent)
 	}
 	found := false
 	for _, diagnostic := range validation.Warnings() {

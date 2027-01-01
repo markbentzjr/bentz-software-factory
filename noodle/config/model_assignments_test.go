@@ -26,6 +26,78 @@ func TestDefaultModelAssignmentsUseDefaultPolicyForFiveRoles(t *testing.T) {
 			t.Fatalf("agent assignment %d = %+v, want role %q with the default model", i, assignments.Agents[i], role)
 		}
 	}
+	if assignments.Scheduler.MaxSubagents != DefaultMaxSubagents {
+		t.Fatalf("scheduler max_subagents = %d, want %d", assignments.Scheduler.MaxSubagents, DefaultMaxSubagents)
+	}
+	for i, assignment := range assignments.Agents {
+		if assignment.MaxSubagents != DefaultMaxSubagents {
+			t.Fatalf("agent assignment %d max_subagents = %d, want %d", i, assignment.MaxSubagents, DefaultMaxSubagents)
+		}
+	}
+}
+
+func TestAddAgentDefaultsMaxSubagentsToOne(t *testing.T) {
+	assignments := DefaultModelAssignments(ModelPolicy{Provider: "devin", Model: "swe-2-1-medium"})
+	updated, role, err := assignments.AddAgent()
+	if err != nil {
+		t.Fatalf("AddAgent: %v", err)
+	}
+	added := updated.Agents[len(updated.Agents)-1]
+	if added.Role != role {
+		t.Fatalf("AddAgent claimed %q, want %q", added.Role, role)
+	}
+	if added.MaxSubagents != DefaultMaxSubagents {
+		t.Fatalf("new profile max_subagents = %d, want %d", added.MaxSubagents, DefaultMaxSubagents)
+	}
+}
+
+func TestExplicitEmptyFallbackChainSurvivesRoundTrip(t *testing.T) {
+	runtimeDir := t.TempDir()
+	assignments := DefaultModelAssignments(ModelPolicy{Provider: "devin", Model: "swe-2-1-medium"})
+	updated, err := assignments.WithAssignment(ModelAssignment{
+		Role:           ModelRoleAI1,
+		Model:          "swe-2-1-medium",
+		FallbackModels: []string{},
+	})
+	if err != nil {
+		t.Fatalf("WithAssignment: %v", err)
+	}
+	if err := WriteModelAssignments(runtimeDir, updated); err != nil {
+		t.Fatalf("WriteModelAssignments: %v", err)
+	}
+	loaded, err := LoadModelAssignments(runtimeDir, ModelPolicy{Provider: "devin", Model: "swe-2-1-medium"})
+	if err != nil {
+		t.Fatalf("LoadModelAssignments: %v", err)
+	}
+	if len(loaded.Agents) == 0 || loaded.Agents[0].Role != ModelRoleAI1 {
+		t.Fatalf("agents after round trip = %+v", loaded.Agents)
+	}
+	if loaded.Agents[0].FallbackModels == nil || len(loaded.Agents[0].FallbackModels) != 0 {
+		t.Fatalf("ai-1 fallbacks = %#v, want an explicit empty chain", loaded.Agents[0].FallbackModels)
+	}
+}
+
+func TestOmittedFallbackChainDerivesFromPrimary(t *testing.T) {
+	runtimeDir := t.TempDir()
+	assignments := DefaultModelAssignments(ModelPolicy{Provider: "devin", Model: "swe-2-1-medium"})
+	updated, err := assignments.WithAssignment(ModelAssignment{
+		Role:  ModelRoleAI2,
+		Model: "gpt-6-luna-medium",
+	})
+	if err != nil {
+		t.Fatalf("WithAssignment: %v", err)
+	}
+	if err := WriteModelAssignments(runtimeDir, updated); err != nil {
+		t.Fatalf("WriteModelAssignments: %v", err)
+	}
+	loaded, err := LoadModelAssignments(runtimeDir, ModelPolicy{Provider: "devin", Model: "swe-2-1-medium"})
+	if err != nil {
+		t.Fatalf("LoadModelAssignments: %v", err)
+	}
+	ai2, _ := loaded.ForRole(ModelRoleAI2)
+	if got, want := strings.Join(ai2.FallbackModels, ","), "swe-2-1-medium,swe-2-medium"; got != want {
+		t.Fatalf("ai-2 fallbacks = %q, want the derived chain %q", got, want)
+	}
 }
 
 func TestWithModelChangesOnlySelectedRoleAndBuildsCompleteFallbacks(t *testing.T) {

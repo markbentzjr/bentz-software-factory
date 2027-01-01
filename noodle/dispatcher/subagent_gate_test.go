@@ -31,16 +31,29 @@ func TestCheckSubagentAllowanceDeniesAfterMax(t *testing.T) {
 	}
 }
 
-func TestCheckSubagentAllowanceUnlimitedWhenZero(t *testing.T) {
+func TestCheckSubagentAllowanceDeniesWhenZero(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "subagent-count.json")
-	for i := 0; i < 15; i++ {
-		allowed, _, err := CheckSubagentAllowance(statePath, 0)
-		if err != nil || !allowed {
-			t.Fatalf("unlimited spawn %d = allowed %v, err %v", i, allowed, err)
-		}
+	allowed, count, err := CheckSubagentAllowance(statePath, 0)
+	if err != nil {
+		t.Fatalf("allowance at zero cap: %v", err)
+	}
+	if allowed || count != 0 {
+		t.Fatalf("spawn at zero cap = allowed %v count %d, want denied", allowed, count)
 	}
 	if _, err := os.Stat(statePath); !os.IsNotExist(err) {
-		t.Fatal("unlimited mode should not create a counter file")
+		t.Fatal("denied spawn should not create a counter file")
+	}
+}
+
+func TestCheckSubagentAllowanceAllowsExactlyOnceAtCapOne(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "subagent-count.json")
+	allowed, count, err := CheckSubagentAllowance(statePath, 1)
+	if err != nil || !allowed || count != 1 {
+		t.Fatalf("first spawn = allowed %v count %d err %v, want allowed at 1", allowed, count, err)
+	}
+	allowed, count, err = CheckSubagentAllowance(statePath, 1)
+	if err != nil || allowed || count != 1 {
+		t.Fatalf("second spawn = allowed %v count %d err %v, want denied at 1", allowed, count, err)
 	}
 }
 
