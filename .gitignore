@@ -25,7 +25,6 @@ factory/
 
 # Factory scratch clones
 factory-repos/
-.factory/
 
 # Obsidian
 brain/.obsidian/
