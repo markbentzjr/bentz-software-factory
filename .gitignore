@@ -21,7 +21,7 @@ Thumbs.db
 
 # Factory runtime state and artifacts (not tracked)
 .factory/
-factory/
+factory/deliveries/
 
 # Factory scratch clones
 factory-repos/
