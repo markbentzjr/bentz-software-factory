@@ -132,6 +132,45 @@ func TestSetModelAssignmentPersistsAndQueuesControl(t *testing.T) {
 	}
 }
 
+func TestSetModelAssignmentPersistsExplicitEmptyFallbacks(t *testing.T) {
+	runtimeDir := t.TempDir()
+	cfg := config.DefaultConfig()
+	cfg.Routing.Defaults.Provider = "devin"
+	cfg.Routing.Defaults.Model = "swe-2-1-medium"
+	cfg.Routing.Defaults.FallbackModels = []string{"swe-2-medium", "gpt-6-luna-medium"}
+	s := New(Options{
+		RuntimeDir: runtimeDir,
+		Addr:       "127.0.0.1:0",
+		Config:     &cfg,
+	})
+
+	req := httptest.NewRequest("PUT", "/api/config/models/ai-1", strings.NewReader(`{"model":"swe-2-1-medium","fallbacks":[]}`))
+	w := httptest.NewRecorder()
+	s.httpServer.Handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", w.Code, w.Body.String())
+	}
+
+	var response []modelAssignmentStatus
+	if err := json.NewDecoder(w.Body).Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(response) < 2 || response[1].Role != config.ModelRoleAI1 {
+		t.Fatalf("model assignments = %+v, want AI 1 after scheduler", response)
+	}
+	if response[1].FallbackModels == nil || len(response[1].FallbackModels) != 0 {
+		t.Fatalf("AI 1 fallbacks = %#v, want explicit empty chain", response[1].FallbackModels)
+	}
+
+	persisted, err := config.LoadModelAssignments(runtimeDir, cfg.Routing.Defaults)
+	if err != nil {
+		t.Fatalf("load persisted assignments: %v", err)
+	}
+	if persisted.Agents[0].FallbackModels == nil || len(persisted.Agents[0].FallbackModels) != 0 {
+		t.Fatalf("persisted AI 1 fallbacks = %#v, want explicit empty chain", persisted.Agents[0].FallbackModels)
+	}
+}
+
 func TestSetModelAssignmentRejectsUnsupportedModels(t *testing.T) {
 	runtimeDir := t.TempDir()
 	cfg := config.DefaultConfig()

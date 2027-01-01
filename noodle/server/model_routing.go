@@ -17,11 +17,11 @@ import (
 // explicit empty list selects no fallback. When use_defaults is set the
 // profile inherits routing.defaults instead.
 type setModelAssignmentRequest struct {
-	Model        string   `json:"model"`
-	Fallbacks    []string `json:"fallbacks"`
-	Disabled     bool     `json:"disabled"`
-	UseDefaults  bool     `json:"use_defaults"`
-	MaxSubagents int      `json:"max_subagents"`
+	Model        string    `json:"model"`
+	Fallbacks    *[]string `json:"fallbacks"`
+	Disabled     bool      `json:"disabled"`
+	UseDefaults  bool      `json:"use_defaults"`
+	MaxSubagents int       `json:"max_subagents"`
 }
 
 type modelAssignmentStatus struct {
@@ -53,12 +53,14 @@ func (s *Server) handleSetModelAssignment(w http.ResponseWriter, r *http.Request
 			}
 		}
 		assignment := config.ModelAssignment{
-			Role:           role,
-			Model:          strings.TrimSpace(req.Model),
-			FallbackModels: append([]string{}, req.Fallbacks...),
-			Disabled:       req.Disabled,
-			UseDefaults:    req.UseDefaults,
-			MaxSubagents:   req.MaxSubagents,
+			Role:         role,
+			Model:        strings.TrimSpace(req.Model),
+			Disabled:     req.Disabled,
+			UseDefaults:  req.UseDefaults,
+			MaxSubagents: req.MaxSubagents,
+		}
+		if req.Fallbacks != nil {
+			assignment.FallbackModels = append([]string{}, (*req.Fallbacks)...)
 		}
 		if assignment.UseDefaults {
 			assignment.Model = ""
