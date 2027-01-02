@@ -38,6 +38,7 @@ type dispatchCandidate struct {
 	PersistRouting bool
 	ModelRole      string
 	ModelPriority  []string
+	MaxSubagents   int
 }
 
 // activeOrderIDs returns active order IDs that still have pending work.

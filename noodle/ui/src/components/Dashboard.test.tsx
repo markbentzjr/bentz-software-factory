@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { buildSnapshot, buildOrder, buildSession, buildStage } from "~/test-utils";
 import { Dashboard } from "./Dashboard";
@@ -136,6 +136,41 @@ describe("Dashboard", () => {
     expect(screen.getByText("sonnet")).toBeInTheDocument();
     expect(screen.getByText("5m")).toBeInTheDocument();
     expect(screen.getByText("$3.00")).toBeInTheDocument();
+  });
+
+  it("advances active session duration without another snapshot", () => {
+    vi.useFakeTimers();
+    let unmount: (() => void) | undefined;
+    try {
+      const snapshotTime = new Date("2026-02-25T12:00:00.000Z");
+      vi.setSystemTime(snapshotTime);
+      setSnapshot({
+        updated_at: snapshotTime.toISOString(),
+        active: [
+          buildSession({
+            id: "running-session",
+            status: "running",
+            duration_seconds: 90,
+          }),
+        ],
+        recent: [],
+      });
+
+      const { unmount: cleanup } = render(<Dashboard />);
+      unmount = cleanup;
+
+      const row = screen.getByRole("row", { name: /running-session/ });
+      expect(within(row).getByText("1m 30s")).toBeInTheDocument();
+
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+
+      expect(within(row).getByText("1m 32s")).toBeInTheDocument();
+    } finally {
+      unmount?.();
+      vi.useRealTimers();
+    }
   });
 
   it("uses the assigned stage model when session metadata omits it", () => {

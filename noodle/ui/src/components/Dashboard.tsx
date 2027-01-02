@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUp, ArrowDown } from "lucide-react";
 import { useSuspenseSnapshot, formatCost, formatDuration } from "~/client";
@@ -17,7 +17,7 @@ interface SessionRow {
   cost: number;
 }
 
-function deriveSessionRows(snapshot: Snapshot): SessionRow[] {
+function deriveSessionRows(snapshot: Snapshot, now: number): SessionRow[] {
   const stageModelsBySession = new Map<string, string>();
   for (const order of snapshot.orders) {
     for (const stage of order.stages) {
@@ -27,15 +27,21 @@ function deriveSessionRows(snapshot: Snapshot): SessionRow[] {
     }
   }
 
+  const activeSessionIDs = new Set(snapshot.active.map((session) => session.id));
+  const snapshotTime = Date.parse(snapshot.updated_at);
+  const elapsedSinceSnapshot = Number.isFinite(snapshotTime)
+    ? Math.max(0, Math.floor((now - snapshotTime) / 1000))
+    : 0;
   const rows: SessionRow[] = [];
   for (const s of [...snapshot.active, ...snapshot.recent]) {
+    const isActive = activeSessionIDs.has(s.id);
     rows.push({
       id: s.id,
       title: s.title || s.display_name,
       status: s.status,
       host: s.remote_host || "local",
       model: s.model || stageModelsBySession.get(s.id) || "",
-      duration: s.duration_seconds,
+      duration: s.duration_seconds + (isActive ? elapsedSinceSnapshot : 0),
       cost: s.total_cost_usd,
     });
   }
@@ -93,10 +99,19 @@ const COLUMNS: { key: SortKey; label: string }[] = [
 export function Dashboard() {
   const { data: snapshot } = useSuspenseSnapshot();
   const navigate = useNavigate();
+  const [now, setNow] = useState(() => Date.now());
   const [sortKey, setSortKey] = useState<SortKey>("id");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
 
-  const rows = sortRows(deriveSessionRows(snapshot), sortKey, sortDir);
+  useEffect(() => {
+    if (snapshot.active.length === 0) {
+      return;
+    }
+    const interval = globalThis.setInterval(() => setNow(Date.now()), 1000);
+    return () => globalThis.clearInterval(interval);
+  }, [snapshot.active.length]);
+
+  const rows = sortRows(deriveSessionRows(snapshot, now), sortKey, sortDir);
 
   const activeCount = snapshot.active.length;
   const recentCount = snapshot.recent.length;

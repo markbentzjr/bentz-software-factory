@@ -30,7 +30,7 @@ Review the conversation and persist learnings — to `brain/`, to skill files, o
 
 ### Factory pipeline evidence
 
-When running as a follow-up stage, prior cook conversations may be unavailable. Reconstruct the episode from durable artifacts — delivery records, quality-review sections, commits/diffs, PR bodies/checks, and the stage prompt — and reflect on evidence gaps as orchestration findings. Do not invent missing conversation details.
+When running as a follow-up stage, prior cook conversations may be unavailable. Reconstruct the episode from durable artifacts — PR descriptions and checks, quality verdicts, commits/diffs, issue state, stage messages, and the stage prompt — and reflect on evidence gaps as orchestration findings. Do not invent missing conversation details.
 
 ## Routing
 

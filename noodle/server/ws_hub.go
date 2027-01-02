@@ -284,6 +284,8 @@ func (h *wsHub) loadAndBroadcast(runtimeDir string, now func() time.Time, provid
 
 func snapshotForHash(snap snapshot.Snapshot) snapshot.Snapshot {
 	hashSnap := snap
+	hashSnap.Sessions = append([]snapshot.Session(nil), snap.Sessions...)
+	hashSnap.Active = append([]snapshot.Session(nil), snap.Active...)
 	hashSnap.UpdatedAt = time.Time{}
 	// Active sessions are rebuilt with now() for these fields, which would
 	// otherwise cause spurious "changed" snapshots while idle.

@@ -17,11 +17,13 @@ import (
 )
 
 type githubRepositoryIssue struct {
-	Number int                          `json:"number"`
-	Title  string                       `json:"title"`
-	Body   string                       `json:"body"`
-	URL    string                       `json:"url"`
-	Labels []githubRepositoryIssueLabel `json:"labels"`
+	Number      int                          `json:"number"`
+	Title       string                       `json:"title"`
+	Body        string                       `json:"body"`
+	URL         string                       `json:"html_url"`
+	APIURL      string                       `json:"url"`
+	Labels      []githubRepositoryIssueLabel `json:"labels"`
+	PullRequest json.RawMessage              `json:"pull_request"`
 }
 
 type githubRepositoryIssueLabel struct {
@@ -82,6 +84,9 @@ func syncGitHubProjectBacklogWithSettings(
 		}
 		if cacheAllowed {
 			if cached, ok := readGitHubProjectSyncCache(cache); ok && withinGitHubProjectCacheFallbackAge(cache, cached) {
+				if cached.ProjectRepositories != nil {
+					writeGitHubProjectRepositoryCatalog(cache, cached.ProjectRepositories)
+				}
 				output, warnings, cacheErr := reconcileCachedGitHubProjectOutput(ctx, cli, cached.Output)
 				reportGitHubSyncWarnings(warnings)
 				if cacheErr != nil {
@@ -93,6 +98,9 @@ func syncGitHubProjectBacklogWithSettings(
 		}
 		return err
 	}
+
+	projectRepositories := projectRepositoriesFromItems(items)
+	writeGitHubProjectRepositoryCatalog(cache, projectRepositories)
 
 	backlogItems, issueWarnings, verificationErr := githubRepositoryBacklogItems(ctx, cli, items, verifiedSettings, state)
 	reportGitHubSyncWarnings(issueWarnings)
@@ -108,10 +116,19 @@ func syncGitHubProjectBacklogWithSettings(
 		}
 	}
 	if cacheAllowed && githubProjectSyncWarningsAllowCache(issueWarnings) {
-		writeGitHubProjectSyncCache(cache, encoded.String())
+		writeGitHubProjectSyncCache(cache, encoded.String(), projectRepositories)
 	}
 	_, err = out.Write(encoded.Bytes())
 	return err
+}
+
+func writeGitHubProjectRepositoryCatalog(cache githubProjectSyncCache, repositories []string) {
+	if strings.TrimSpace(cache.ProjectRepositoriesPath) == "" {
+		return
+	}
+	if err := githubrepo.WriteProjectRepositoryCatalog(cache.ProjectRepositoriesPath, repositories); err != nil {
+		reportGitHubSyncWarnings([]error{err})
+	}
 }
 
 func githubRepositorySyncFingerprint(
@@ -263,10 +280,26 @@ func githubRepositoryBacklogItems(
 			if upstreamState != "OPEN" {
 				continue
 			}
+			backlogItem := githubProjectBacklogItem(item)
+			backlogItem["issue_state"] = upstreamState
+			// A Done board row with an open upstream issue is a legacy orphan.
+			if backlogItem["status"] == "done" {
+				backlogItem["status"] = "open"
+				backlogItem["project_status"] = strings.TrimSpace(item.Status)
+				backlogItem["needs_reconciliation"] = true
+			}
 			if _, duplicate := seenIDs[issueID]; duplicate {
 				continue
 			}
 			seenIDs[issueID] = struct{}{}
+			backlogItems = append(backlogItems, backlogItem)
+			if id, ok := backlogItem["id"].(string); ok {
+				seenIDs[id] = struct{}{}
+			}
+			if issueURL, ok := backlogItem["issue_url"].(string); ok {
+				seenIssueURLs[normalizeIssueURL(issueURL)] = struct{}{}
+			}
+			continue
 		}
 		backlogItem := githubProjectBacklogItem(item)
 		backlogItems = append(backlogItems, backlogItem)
@@ -320,6 +353,9 @@ func githubRepositoryBacklogItems(
 func preferredGitHubProjectIssueRows(projectItems []githubProjectItem) map[string]int {
 	preferred := make(map[string]int)
 	for itemIndex, item := range projectItems {
+		if strings.TrimSpace(item.ID) == "" {
+			continue
+		}
 		if !projectItemIsIssueBacked(item) {
 			continue
 		}
@@ -709,11 +745,11 @@ func projectItemIsIssueBacked(item githubProjectItem) bool {
 	if strings.EqualFold(contentType, "Issue") {
 		return true
 	}
-	if item.Content.Number <= 0 {
-		return false
-	}
 	if strings.Contains(strings.ToLower(strings.TrimSpace(item.Content.URL)), "/issues/") {
 		return true
+	}
+	if item.Content.Number <= 0 {
+		return false
 	}
 	return contentType == "" && (strings.TrimSpace(item.Repository) != "" || strings.TrimSpace(item.Content.Repository) != "")
 }
@@ -779,20 +815,33 @@ func validateProjectItemIssueURL(rawURL, repository string, number int) error {
 	return nil
 }
 
+// listGitHubRepositoryIssues reads every open issue for a linked repository.
+// It goes through `gh api --paginate` so results are not truncated at 100
+// entries. Pull requests are dropped because the REST issues endpoint returns
+// them alongside real issues.
 func listGitHubRepositoryIssues(ctx context.Context, cli githubCLI, repository string) ([]githubRepositoryIssue, error) {
 	output, err := cli.Run(ctx,
-		"issue", "list",
-		"--repo", repository,
-		"--state", "open",
-		"--limit", "100",
-		"--json", "number,title,body,url,labels",
+		"api", "--paginate",
+		"repos/"+repository+"/issues?state=open&per_page=100",
 	)
 	if err != nil {
 		return nil, err
 	}
+	// --paginate emits one JSON array per page (or a single merged array on
+	// newer gh); decode every array in order.
+	decoder := json.NewDecoder(bytes.NewReader(output))
 	var issues []githubRepositoryIssue
-	if err := json.Unmarshal(output, &issues); err != nil {
-		return nil, fmt.Errorf("parse open issues for %s: %w", repository, err)
+	for decoder.More() {
+		var page []githubRepositoryIssue
+		if err := decoder.Decode(&page); err != nil {
+			return nil, fmt.Errorf("parse open issues for %s: %w", repository, err)
+		}
+		for _, issue := range page {
+			if len(issue.PullRequest) > 0 {
+				continue
+			}
+			issues = append(issues, issue)
+		}
 	}
 	return issues, nil
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/poteto/noodle/acp"
 	"github.com/poteto/noodle/event"
 	"github.com/poteto/noodle/internal/stringx"
+	"github.com/poteto/noodle/internal/subagentgate"
 	"github.com/poteto/noodle/parse"
 )
 
@@ -22,12 +23,14 @@ const devinSetupTimeout = 90 * time.Second
 
 type devinSession struct {
 	sessionBase
-	process    *ProcessHandle
-	conn       *acp.Conn
-	controller *devinController
-	stream     *acpStreamMirror
-	warnings   []string
-	terminal   <-chan string
+	process       *ProcessHandle
+	worktreePath  string
+	gateStatePath string
+	conn          *acp.Conn
+	controller    *devinController
+	stream        *acpStreamMirror
+	warnings      []string
+	terminal      <-chan string
 
 	shutdownOnce sync.Once
 }
@@ -45,6 +48,8 @@ type devinSessionConfig struct {
 	warnings      []string
 	terminal      <-chan string
 	sink          SessionEventSink
+	worktreePath  string
+	gateStatePath string
 }
 
 func newDevinSession(cfg devinSessionConfig) *devinSession {
@@ -57,12 +62,14 @@ func newDevinSession(cfg devinSessionConfig) *devinSession {
 			prompt:        cfg.prompt,
 			sink:          cfg.sink,
 		}),
-		process:    cfg.process,
-		conn:       cfg.conn,
-		controller: cfg.controller,
-		stream:     cfg.stream,
-		warnings:   append([]string(nil), cfg.warnings...),
-		terminal:   cfg.terminal,
+		process:       cfg.process,
+		conn:          cfg.conn,
+		controller:    cfg.controller,
+		stream:        cfg.stream,
+		warnings:      append([]string(nil), cfg.warnings...),
+		terminal:      cfg.terminal,
+		worktreePath:  cfg.worktreePath,
+		gateStatePath: cfg.gateStatePath,
 	}
 }
 
@@ -116,6 +123,12 @@ func (s *devinSession) waitForExit(ctx context.Context) {
 		go s.finishAgent()
 		_ = s.process.ForceKill()
 		<-s.process.Done()
+	}
+
+	if strings.TrimSpace(s.worktreePath) != "" && strings.TrimSpace(s.gateStatePath) != "" {
+		if err := subagentgate.Remove(s.worktreePath, s.gateStatePath); err != nil {
+			s.publish(SessionEvent{Type: "warning", Message: "remove subagent gate hook: " + err.Error(), Timestamp: nowUTC()})
+		}
 	}
 
 	exitCode, _ := s.process.ExitCode()
@@ -243,18 +256,43 @@ func (d *ProcessDispatcher) startDevinSession(
 	sessionDir string,
 	stderrPath string,
 ) (*devinStartup, error) {
+	// The gate enforces the profile's subagent cap; 0 denies every spawn.
+	bin := d.noodleBin
+	if strings.TrimSpace(bin) == "" {
+		if executable, err := os.Executable(); err == nil {
+			bin = executable
+		}
+	}
+	gateStatePath := SubagentGateStatePath(sessionDir)
+	command := SubagentGateCommand(gateStatePath, req.MaxSubagents)
+
 	cmd, err := d.buildCmd(req, "")
 	if err != nil {
 		return nil, fmt.Errorf("build command: %w", err)
 	}
 	cmd.Dir = req.WorktreePath
-	cmd.Env = append(buildDispatchEnv(req, d.noodleBin), "NOODLE_SESSION_ID="+sessionID)
+	cmd.Env = append(buildDispatchEnv(req, bin), "NOODLE_SESSION_ID="+sessionID)
 
 	process, err := StartProcess(cmd)
 	if err != nil {
 		return nil, fmt.Errorf("start process: %w", err)
 	}
 	go drainToFile(process.Stderr(), stderrPath)
+	startedAt := nowUTC()
+	if err := WriteProcessMetadata(sessionDir, sessionID, process.PID(), startedAt); err != nil {
+		_ = process.ForceKill()
+		return nil, fmt.Errorf("write process metadata: %w", err)
+	}
+	if err := InstallSubagentGateHook(req.WorktreePath, command, gateStatePath); err != nil {
+		_ = process.ForceKill()
+		return nil, fmt.Errorf("install subagent gate hook: %w", err)
+	}
+	startupComplete := false
+	defer func() {
+		if !startupComplete {
+			_ = subagentgate.Remove(req.WorktreePath, gateStatePath)
+		}
+	}()
 
 	tap, stream := newACPStdoutTap(process.Stdout())
 	auditor := &devinPermissionAuditor{}
@@ -325,11 +363,6 @@ func (d *ProcessDispatcher) startDevinSession(
 		return nil, err
 	}
 
-	startedAt := nowUTC()
-	if err := WriteProcessMetadata(sessionDir, sessionID, process.PID(), startedAt); err != nil {
-		cleanup()
-		return nil, fmt.Errorf("write process metadata: %w", err)
-	}
 	if err := writeDispatchMetadata(d.runtimeDir, sessionID, req, startedAt); err != nil {
 		cleanup()
 		return nil, fmt.Errorf("write spawn metadata: %w", err)
@@ -352,6 +385,7 @@ func (d *ProcessDispatcher) startDevinSession(
 		terminal:   terminal,
 		auditor:    auditor,
 	}
+	startupComplete = true
 	return startup, nil
 }
 

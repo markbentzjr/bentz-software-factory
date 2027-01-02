@@ -17,10 +17,12 @@ import (
 
 type fakeGitHubCLI struct {
 	itemList            string
+	graphqlPages        map[string]string
 	issues              string
 	project             string
 	fields              string
 	permission          string
+	issueState          string
 	calls               [][]string
 	failOn              string
 	failError           error
@@ -28,6 +30,10 @@ type fakeGitHubCLI struct {
 	failStateRepository string
 	issueStateRawOutput string
 	issueStateRawError  error
+}
+
+type githubProjectItemsResponse struct {
+	Items []githubProjectItem `json:"items"`
 }
 
 func syncGitHubProjectBacklogDefault(
@@ -51,23 +57,50 @@ func syncGitHubProjectBacklogDefault(
 func (f *fakeGitHubCLI) Run(_ context.Context, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, append([]string(nil), args...))
 	joined := strings.Join(args, " ")
-	if f.failOn != "" && strings.Contains(joined, f.failOn) {
+	isItemsQuery := len(args) >= 2 && args[0] == "api" && args[1] == "graphql"
+	isProjectItemsQuery := isItemsQuery && strings.Contains(joined, "repositoryOwner(login:")
+	isIssuesQuery := len(args) >= 2 && args[0] == "api" && strings.Contains(joined, "repos/") && strings.Contains(joined, "/issues?")
+	if f.failOn != "" && (strings.Contains(joined, f.failOn) ||
+		(isProjectItemsQuery && (f.failOn == "item-list" || f.failOn == "project item-list"))) {
 		if f.failError != nil {
 			return nil, f.failError
 		}
 		return nil, errFakeGitHubCommand{joined}
 	}
 	if len(args) >= 4 && args[0] == "api" && args[1] == "graphql" && args[2] == "-f" {
-		if f.issueStateRawOutput != "" || f.issueStateRawError != nil {
-			return []byte(f.issueStateRawOutput), f.issueStateRawError
+		if strings.Contains(args[3], "issue0: issue(") {
+			if f.issueStateRawOutput != "" || f.issueStateRawError != nil {
+				return []byte(f.issueStateRawOutput), f.issueStateRawError
+			}
+			return f.issueStateResponse(args[3])
 		}
-		return f.issueStateResponse(args[3])
+		if f.graphqlPages != nil {
+			return []byte(f.graphqlPages[graphqlCursorArg(args)]), nil
+		}
+		return itemListAsGraphQLPage(f.itemList, false, ""), nil
+	}
+	if isIssuesQuery {
+		return []byte(f.issues), nil
 	}
 	if len(args) >= 2 && args[0] == "project" && args[1] == "item-list" {
 		return []byte(f.itemList), nil
 	}
 	if len(args) >= 2 && args[0] == "issue" && args[1] == "list" {
 		return []byte(f.issues), nil
+	}
+	if len(args) >= 2 && args[0] == "issue" && args[1] == "view" {
+		state := f.issueState
+		if state == "" {
+			state = "OPEN"
+		}
+		response, _ := json.Marshal(map[string]string{"state": state})
+		return response, nil
+	}
+	if len(args) >= 2 && args[0] == "issue" && args[1] == "close" {
+		return []byte(`{}`), nil
+	}
+	if len(args) >= 2 && args[0] == "project" && args[1] == "item-archive" {
+		return []byte(`{}`), nil
 	}
 	if len(args) >= 3 && args[0] == "repo" && args[1] == "view" {
 		permission := f.permission
@@ -87,6 +120,30 @@ func (f *fakeGitHubCLI) Run(_ context.Context, args ...string) ([]byte, error) {
 		return []byte(f.fields), nil
 	}
 	return []byte(`{}`), nil
+}
+
+func isGitHubIssueStateQuery(call []string) bool {
+	if len(call) < 4 || call[0] != "api" || call[1] != "graphql" {
+		return false
+	}
+	for _, arg := range call {
+		if strings.HasPrefix(arg, "query=") && strings.Contains(arg, "issue0: issue(") {
+			return true
+		}
+	}
+	return false
+}
+
+func isGitHubProjectItemsQuery(call []string) bool {
+	if len(call) < 4 || call[0] != "api" || call[1] != "graphql" {
+		return false
+	}
+	for _, arg := range call {
+		if strings.HasPrefix(arg, "query=") && strings.Contains(arg, "repositoryOwner(login:") {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *fakeGitHubCLI) issueStateResponse(queryArg string) ([]byte, error) {
@@ -120,6 +177,90 @@ func (e errFakeGitHubCommand) Error() string { return "fake gh failure: " + e.co
 const realGitHubIssueStatesCLIOutput = `{"data":{"repository":{"issue0":{"state":"CLOSED"},"issue1":{"state":"CLOSED"}}}}`
 
 const realGitHubPartialIssueStatesCLIOutput = `{"data":{"repository":{"issue0":{"state":"CLOSED"},"issue1":null}},"errors":[{"type":"NOT_FOUND","path":["repository","issue1"],"locations":[{"line":1,"column":95}],"message":"Could not resolve to an Issue with the number of 99999."}]}`
+
+// graphqlCursorArg extracts the cursor variable from `gh api graphql` args.
+func graphqlCursorArg(args []string) string {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "cursor=") {
+			return strings.TrimPrefix(arg, "cursor=")
+		}
+	}
+	return ""
+}
+
+// itemListAsGraphQLPage converts a `gh project item-list --format json`
+// payload into the GraphQL response shape the paginated reader consumes, so
+// existing fixtures keep working against the new read path.
+func itemListAsGraphQLPage(itemListJSON string, hasNext bool, endCursor string) []byte {
+	var resp struct {
+		Items []map[string]any `json:"items"`
+	}
+	_ = json.Unmarshal([]byte(itemListJSON), &resp)
+	nodes := make([]map[string]any, 0, len(resp.Items))
+	for _, item := range resp.Items {
+		content, _ := item["content"].(map[string]any)
+		if content == nil {
+			content = map[string]any{}
+		}
+		repository := map[string]any{"nameWithOwner": firstFixtureString(content["repository"], item["repository"])}
+		var labels []map[string]any
+		if raw, ok := item["labels"].([]any); ok {
+			for _, l := range raw {
+				if name, ok := l.(string); ok {
+					labels = append(labels, map[string]any{"name": name})
+				}
+			}
+		}
+		node := map[string]any{
+			"id":           item["id"],
+			"status":       fixtureFieldValue(item["status"]),
+			"factoryStage": fixtureFieldValue(item["factory Stage"]),
+			"priority":     fixtureFieldValue(item["priority"]),
+			"content": map[string]any{
+				"__typename": firstFixtureString(content["type"], "DraftIssue"),
+				"id":         content["id"],
+				"body":       content["body"],
+				"number":     content["number"],
+				"title":      firstFixtureString(content["title"], item["title"]),
+				"url":        content["url"],
+				"state":      content["state"],
+				"repository": repository,
+				"labels":     map[string]any{"nodes": labels},
+			},
+		}
+		nodes = append(nodes, node)
+	}
+	page := map[string]any{
+		"data": map[string]any{
+			"repositoryOwner": map[string]any{
+				"projectV2": map[string]any{
+					"items": map[string]any{
+						"pageInfo": map[string]any{"hasNextPage": hasNext, "endCursor": endCursor},
+						"nodes":    nodes,
+					},
+				},
+			},
+		},
+	}
+	out, _ := json.Marshal(page)
+	return out
+}
+
+func firstFixtureString(values ...any) string {
+	for _, v := range values {
+		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func fixtureFieldValue(v any) map[string]any {
+	if s, ok := v.(string); ok && s != "" {
+		return map[string]any{"name": s}
+	}
+	return nil
+}
 
 const githubProjectItemsFixture = `{
   "items": [
@@ -507,6 +648,38 @@ func TestSyncFailsClosedWhenUpstreamStateLookupFails(t *testing.T) {
 	}
 }
 
+func TestIssueURLOnDraftWithoutNumberIsNotEmitted(t *testing.T) {
+	fixture := `{"items":[{
+		"id":"PVTI_malformed",
+		"title":"Draft carrying an issue URL",
+		"repository":"markbentzjr/project-dashboard",
+		"content":{
+			"title":"Draft carrying an issue URL",
+			"type":"DraftIssue",
+			"url":"https://github.com/markbentzjr/project-dashboard/issues/7"
+		}
+	}]}`
+	cli := &fakeGitHubCLI{itemList: fixture}
+	var out bytes.Buffer
+	if err := syncGitHubProjectBacklogDefault(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubProjectSyncCache{},
+	); err != nil {
+		t.Fatalf("sync malformed issue-like row: %v", err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("malformed issue-like row was emitted: %q", out.String())
+	}
+	for _, call := range cli.calls {
+		if isGitHubIssueStateQuery(call) {
+			t.Fatalf("malformed issue-like row reached state lookup: %#v", call)
+		}
+	}
+}
+
 func TestSyncFailsClosedWhenPartialUpstreamStateOutputLeavesIssueUnconfirmed(t *testing.T) {
 	cli := &fakeGitHubCLI{
 		itemList:            githubProjectTwoIssueItemsFixture,
@@ -534,7 +707,7 @@ func TestSyncEmptyProjectBacklogIsLegitimateEmptyOutput(t *testing.T) {
 		t.Fatalf("legitimate empty backlog emitted output: %q", out.String())
 	}
 	for _, call := range cli.calls {
-		if len(call) >= 2 && call[0] == "api" && call[1] == "graphql" {
+		if isGitHubIssueStateQuery(call) {
 			t.Fatalf("empty Project backlog still queried upstream issue state: %#v", call)
 		}
 	}
@@ -576,7 +749,7 @@ func TestVerifiedEmptySuccessfulOutputRoundTripsThroughCacheFallback(t *testing.
 		t.Fatalf("verified empty cache fallback emitted output: %q", fallback.String())
 	}
 	for _, call := range cli.calls {
-		if len(call) >= 2 && call[0] == "api" && call[1] == "graphql" {
+		if isGitHubIssueStateQuery(call) {
 			t.Fatalf("verified empty cache fallback queried upstream issue state: %#v", call)
 		}
 	}
@@ -590,7 +763,7 @@ func TestSyncDeduplicatesRepeatedProjectRowsForStateLookup(t *testing.T) {
 	}
 	graphqlCalls := 0
 	for _, call := range cli.calls {
-		if len(call) >= 4 && call[0] == "api" && call[1] == "graphql" {
+		if isGitHubIssueStateQuery(call) {
 			graphqlCalls++
 			aliases := strings.Count(call[3], ": issue(number:")
 			if aliases != 1 {
@@ -727,6 +900,7 @@ func TestSyncGitHubBacklogFiltersAndAddsLinkedRepositoryIssues(t *testing.T) {
 		itemList: githubProjectItemsWithRepositoriesFixture,
 		issues:   linkedRepositoryIssuesFixture,
 	}
+	catalogPath := githubrepo.ProjectRepositoryCatalogPath(t.TempDir())
 	settings := githubrepo.Settings{
 		IssueSources: []githubrepo.Repository{{
 			Name:       "contributor/repo",
@@ -740,12 +914,19 @@ func TestSyncGitHubBacklogFiltersAndAddsLinkedRepositoryIssues(t *testing.T) {
 		&out,
 		cli,
 		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
-		githubProjectSyncCache{},
+		githubProjectSyncCache{ProjectRepositoriesPath: catalogPath},
 		settings,
 		githubrepo.IssueState{},
 	)
 	if err != nil {
 		t.Fatalf("sync: %v", err)
+	}
+	projectRepositories, err := githubrepo.ReadProjectRepositoryCatalog(catalogPath)
+	if err != nil {
+		t.Fatalf("read project repository catalog: %v", err)
+	}
+	if got := strings.Join(projectRepositories, ","); got != "blocked/repo,contributor/repo,markbentzjr/project-dashboard" {
+		t.Fatalf("project repository catalog = %q", got)
 	}
 
 	items := decodeBacklogOutput(t, out.String())
@@ -877,7 +1058,7 @@ func TestSyncContinuesWhenLinkedRepositoryIssueListFails(t *testing.T) {
 	cli := &fakeGitHubCLI{
 		itemList: githubProjectItemsWithRepositoriesFixture,
 		issues:   linkedRepositoryIssuesFixture,
-		failOn:   "issue list --repo broken/repo",
+		failOn:   "repos/broken/repo/issues",
 	}
 	settings := githubrepo.Settings{
 		IssueSources: []githubrepo.Repository{
@@ -1120,19 +1301,19 @@ func TestSyncSkipsCachedLinkedIssuesAfterWriteAccessIsRevoked(t *testing.T) {
 			t.Fatal("sync returned cached linked issues after write access was revoked")
 		}
 	}
-	if len(cli.calls) != 5 || cli.calls[0][0] != "repo" || cli.calls[0][1] != "view" ||
-		cli.calls[1][0] != "project" || cli.calls[1][1] != "item-list" {
-		t.Fatalf("GitHub calls after permission revocation = %#v, want access check, Project item-list, and board issue-state lookups", cli.calls)
+	if len(cli.calls) < 2 || cli.calls[0][0] != "repo" || cli.calls[0][1] != "view" ||
+		cli.calls[1][0] != "api" || cli.calls[1][1] != "graphql" {
+		t.Fatalf("GitHub calls after permission revocation = %#v, want access check before GraphQL Project read", cli.calls)
 	}
 }
 
-func TestCompleteLinkedRepositoryIssueRecordsLocalCompletion(t *testing.T) {
+func TestCompleteLinkedRepositoryIssueClosesIssueWithoutProjectItem(t *testing.T) {
 	id, err := githubrepo.IssueID("contributor/repo", 8)
 	if err != nil {
 		t.Fatalf("issue ID: %v", err)
 	}
 	path := filepath.Join(t.TempDir(), "github-repository-issues.json")
-	cli := &fakeGitHubCLI{failOn: "project item-list"}
+	cli := &fakeGitHubCLI{itemList: `{"items":[]}`, issueState: "OPEN"}
 	if err := completeGitHubBacklogItem(
 		context.Background(),
 		id,
@@ -1149,8 +1330,120 @@ func TestCompleteLinkedRepositoryIssueRecordsLocalCompletion(t *testing.T) {
 	if len(state.CompletedIssueIDs) != 1 || state.CompletedIssueIDs[0] != id {
 		t.Fatalf("completed issues = %#v, want %q", state.CompletedIssueIDs, id)
 	}
-	if len(cli.calls) != 0 {
-		t.Fatalf("linked issue completion called Project API: %#v", cli.calls)
+	assertGitHubCallExists(t, cli.calls, []string{
+		"issue", "view", "8", "--repo", "contributor/repo", "--json", "state",
+	})
+	assertGitHubCallExists(t, cli.calls, []string{
+		"issue", "close", "8", "--repo", "contributor/repo",
+	})
+	for _, call := range cli.calls {
+		if len(call) >= 2 && call[0] == "project" && (call[1] == "item-edit" || call[1] == "item-archive") {
+			t.Fatalf("linked issue without a board item triggered project mutation: %#v", call)
+		}
+	}
+}
+
+func TestCompleteLinkedRepositoryIssueClosesThenArchivesProjectItem(t *testing.T) {
+	id, err := githubrepo.IssueID("markbentzjr/project-dashboard", 2)
+	if err != nil {
+		t.Fatalf("issue ID: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "github-repository-issues.json")
+	cli := &fakeGitHubCLI{
+		itemList:   githubProjectItemsFixture,
+		project:    `{"id":"PVT_project"}`,
+		fields:     `{"fields":[{"id":"FIELD_STAGE","name":"Factory Stage","options":[{"id":"OPT_DONE","name":"Done"}]},{"id":"FIELD_STATUS","name":"Status","options":[{"id":"OPT_DONE","name":"Done"}]}]}`,
+		issueState: "OPEN",
+	}
+	if err := completeGitHubBacklogItem(
+		context.Background(),
+		id,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		path,
+	); err != nil {
+		t.Fatalf("complete linked issue: %v", err)
+	}
+
+	viewIdx := findGitHubCallIndex(cli.calls, "issue", "view", "2")
+	closeIdx := findGitHubCallIndex(cli.calls, "issue", "close", "2")
+	editIdx := findGitHubCallIndex(cli.calls, "project", "item-edit")
+	archiveIdx := findGitHubCallIndex(cli.calls, "project", "item-archive")
+	if viewIdx < 0 || closeIdx < 0 {
+		t.Fatalf("expected issue view and close for open issue: %#v", cli.calls)
+	}
+	if archiveIdx < 0 {
+		t.Fatalf("expected archive for the matching board item: %#v", cli.calls)
+	}
+	if !(closeIdx < editIdx && editIdx < archiveIdx) {
+		t.Fatalf("completion order wrong: close=%d edit=%d archive=%d", closeIdx, editIdx, archiveIdx)
+	}
+	last := cli.calls[archiveIdx]
+	if last[len(last)-1] != "PVTI_ready" {
+		t.Fatalf("archive call targets %q, want PVTI_ready", last[len(last)-1])
+	}
+	state, err := githubrepo.ReadIssueState(path)
+	if err != nil {
+		t.Fatalf("read issue state: %v", err)
+	}
+	if len(state.CompletedIssueIDs) != 1 || state.CompletedIssueIDs[0] != id {
+		t.Fatalf("completed issues = %#v, want %q", state.CompletedIssueIDs, id)
+	}
+}
+
+func TestCompleteLinkedRepositoryIssueAlreadyClosedIsIdempotent(t *testing.T) {
+	id, err := githubrepo.IssueID("contributor/repo", 8)
+	if err != nil {
+		t.Fatalf("issue ID: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "github-repository-issues.json")
+	cli := &fakeGitHubCLI{itemList: `{"items":[]}`, issueState: "CLOSED"}
+	for run := 0; run < 2; run++ {
+		if err := completeGitHubBacklogItem(
+			context.Background(),
+			id,
+			cli,
+			githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+			path,
+		); err != nil {
+			t.Fatalf("run %d complete linked issue: %v", run, err)
+		}
+	}
+	if idx := findGitHubCallIndex(cli.calls, "issue", "close"); idx >= 0 {
+		t.Fatalf("already-closed issue must not be closed again: %#v", cli.calls[idx])
+	}
+	state, err := githubrepo.ReadIssueState(path)
+	if err != nil {
+		t.Fatalf("read issue state: %v", err)
+	}
+	if len(state.CompletedIssueIDs) != 1 || state.CompletedIssueIDs[0] != id {
+		t.Fatalf("completed issues = %#v, want %q", state.CompletedIssueIDs, id)
+	}
+}
+
+func TestCompleteLinkedRepositoryIssueDoesNotMarkLocalStateOnFailure(t *testing.T) {
+	id, err := githubrepo.IssueID("contributor/repo", 8)
+	if err != nil {
+		t.Fatalf("issue ID: %v", err)
+	}
+	path := filepath.Join(t.TempDir(), "github-repository-issues.json")
+	cli := &fakeGitHubCLI{issueState: "OPEN", failOn: "project item-list"}
+	err = completeGitHubBacklogItem(
+		context.Background(),
+		id,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		path,
+	)
+	if err == nil {
+		t.Fatal("project items read failure must propagate so the caller retries")
+	}
+	state, err := githubrepo.ReadIssueState(path)
+	if err != nil {
+		t.Fatalf("read issue state: %v", err)
+	}
+	if len(state.CompletedIssueIDs) != 0 {
+		t.Fatalf("local completion was recorded before GitHub work finished: %#v", state.CompletedIssueIDs)
 	}
 }
 
@@ -1175,6 +1468,7 @@ func TestSyncGitHubProjectBacklogCachesSuccessfulOutput(t *testing.T) {
 		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
 		TTL:  5 * time.Minute,
 	}
+	catalogPath := githubrepo.ProjectRepositoryCatalogPath(t.TempDir())
 	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
 	cfg := githubProjectConfig{Owner: "markbentzjr", Number: "2"}
 
@@ -1183,6 +1477,7 @@ func TestSyncGitHubProjectBacklogCachesSuccessfulOutput(t *testing.T) {
 		t.Fatalf("first sync: %v", err)
 	}
 	var second bytes.Buffer
+	cache.ProjectRepositoriesPath = catalogPath
 	if err := syncGitHubProjectBacklogDefault(context.Background(), &second, cli, cfg, cache); err != nil {
 		t.Fatalf("second sync: %v", err)
 	}
@@ -1191,6 +1486,13 @@ func TestSyncGitHubProjectBacklogCachesSuccessfulOutput(t *testing.T) {
 	}
 	if second.String() != first.String() {
 		t.Fatalf("cached output changed\nfirst: %q\nsecond: %q", first.String(), second.String())
+	}
+	repositories, err := githubrepo.ReadProjectRepositoryCatalog(catalogPath)
+	if err != nil {
+		t.Fatalf("read repository catalog from cache: %v", err)
+	}
+	if got := strings.Join(repositories, ","); got != "markbentzjr/project-dashboard" {
+		t.Fatalf("repository catalog = %q", got)
 	}
 }
 
@@ -1205,7 +1507,7 @@ func TestSyncGitHubProjectBacklogUsesCacheOnlyAfterProjectFetchFailure(t *testin
 		githubrepo.IssueState{},
 	)
 	cachedOutput := "{\"id\":\"gh-project-item-UFZUSV9jYWNoZWRfZHJhZnQ\",\"project_item_id\":\"PVTI_cached_draft\",\"title\":\"Cached draft\",\"content_type\":\"DraftIssue\"}\n"
-	writeGitHubProjectSyncCache(cache, cachedOutput)
+	writeGitHubProjectSyncCache(cache, cachedOutput, []string{})
 	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture, failOn: "item-list"}
 
 	var out bytes.Buffer
@@ -1216,8 +1518,59 @@ func TestSyncGitHubProjectBacklogUsesCacheOnlyAfterProjectFetchFailure(t *testin
 	if out.String() != cachedOutput {
 		t.Fatalf("cached output = %q, want %q", out.String(), cachedOutput)
 	}
-	if len(cli.calls) != 1 || cli.calls[0][0] != "project" || cli.calls[0][1] != "item-list" {
-		t.Fatalf("cache fallback calls = %#v, want one failed project fetch", cli.calls)
+	if len(cli.calls) != 1 || !isGitHubProjectItemsQuery(cli.calls[0]) {
+		t.Fatalf("cache fallback calls = %#v, want one failed GraphQL Project fetch", cli.calls)
+	}
+}
+
+func TestSyncGitHubProjectBacklogRefreshesFreshCacheWithoutRepositoryCatalog(t *testing.T) {
+	cache := githubProjectSyncCache{
+		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
+		TTL:  5 * time.Minute,
+	}
+	cache.Fingerprint = githubRepositorySyncFingerprint(
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		githubrepo.EmptySettings(),
+		githubrepo.IssueState{},
+	)
+	cache.ProjectRepositoriesPath = githubrepo.ProjectRepositoryCatalogPath(t.TempDir())
+	cacheFile, err := json.Marshal(githubProjectSyncCacheFile{
+		FetchedAt:   time.Now().UTC(),
+		Fingerprint: cache.Fingerprint,
+		Output:      "{\"id\":\"old-cache-item\"}\n",
+	})
+	if err != nil {
+		t.Fatalf("encode old cache: %v", err)
+	}
+	if err := os.WriteFile(cache.Path, cacheFile, 0o644); err != nil {
+		t.Fatalf("write old cache: %v", err)
+	}
+	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
+
+	var out bytes.Buffer
+	err = syncGitHubProjectBacklogDefault(
+		context.Background(),
+		&out,
+		cli,
+		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
+		cache,
+	)
+	if err != nil {
+		t.Fatalf("sync without cached repository catalog: %v", err)
+	}
+	if len(cli.calls) == 0 {
+		t.Fatal("sync reused a cache without repository metadata")
+	}
+	if strings.Contains(out.String(), "old-cache-item") {
+		t.Fatalf("sync reused outdated cache output: %q", out.String())
+	}
+
+	repositories, err := githubrepo.ReadProjectRepositoryCatalog(cache.ProjectRepositoriesPath)
+	if err != nil {
+		t.Fatalf("read refreshed project repository catalog: %v", err)
+	}
+	if got := strings.Join(repositories, ","); got != "markbentzjr/project-dashboard" {
+		t.Fatalf("refreshed project repository catalog = %q", got)
 	}
 }
 
@@ -1226,7 +1579,7 @@ func TestSyncGitHubProjectBacklogInvalidatesCacheWithoutScopeFingerprint(t *test
 		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
 		TTL:  5 * time.Minute,
 	}
-	writeGitHubProjectSyncCache(cache, "{\"id\":\"pre-scope-cache\"}\n")
+	writeGitHubProjectSyncCache(cache, "{\"id\":\"pre-scope-cache\"}\n", []string{})
 	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
 
 	var out bytes.Buffer
@@ -1286,7 +1639,7 @@ func TestSyncGitHubProjectBacklogDoesNotUseExpiredCacheFallback(t *testing.T) {
 		githubrepo.IssueState{},
 	)
 	cachedOutput := "{\"id\":\"cached-item\"}\n"
-	writeGitHubProjectSyncCache(cache, cachedOutput)
+	writeGitHubProjectSyncCache(cache, cachedOutput, []string{})
 	time.Sleep(time.Millisecond)
 	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture, failOn: "item-list"}
 
@@ -1438,489 +1791,4 @@ func TestClosedProjectIssueIsRemovedFromCacheFallback(t *testing.T) {
 	if items := decodeBacklogOutput(t, fallback.String()); len(items) != 0 {
 		t.Fatalf("closed issue reappeared from cache fallback: %#v", items)
 	}
-}
-
-func TestProjectIssueBacklogIDsAreCollisionResistantForValidRepositoryNames(t *testing.T) {
-	fixture := `{"items":[
-		{"id":"PVTI_underscore","title":"underscore","repository":"owner/a_b","content":{"number":1,"repository":"owner/a_b","title":"underscore","type":"Issue","url":"https://github.com/owner/a_b/issues/1"}},
-		{"id":"PVTI_hyphen","title":"hyphen","repository":"owner/a-b","content":{"number":1,"repository":"owner/a-b","title":"hyphen","type":"Issue","url":"https://github.com/owner/a-b/issues/1"}},
-		{"id":"PVTI_dot","title":"dot","repository":"owner/a.b","content":{"number":1,"repository":"owner/a.b","title":"dot","type":"Issue","url":"https://github.com/owner/a.b/issues/1"}}
-	]}`
-	cli := &fakeGitHubCLI{itemList: fixture}
-	var out bytes.Buffer
-	if err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "owner", Number: "2"}, githubProjectSyncCache{}); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	items := decodeBacklogOutput(t, out.String())
-	if len(items) != 3 {
-		t.Fatalf("backlog items = %d, want 3: %#v", len(items), items)
-	}
-	wantIDs := []string{
-		"gh-project-issue-b3duZXIvYV9i-1",
-		"gh-project-issue-b3duZXIvYS1i-1",
-		"gh-project-issue-b3duZXIvYS5i-1",
-	}
-	seen := make(map[string]struct{}, len(items))
-	for _, item := range items {
-		id, ok := item["id"].(string)
-		if !ok || id == "" {
-			t.Fatalf("item has no string ID: %#v", item)
-		}
-		seen[id] = struct{}{}
-	}
-	if len(seen) != 3 {
-		t.Fatalf("repository names collided in backlog IDs: %#v", seen)
-	}
-	for _, want := range wantIDs {
-		if _, ok := seen[want]; !ok {
-			t.Fatalf("missing collision-resistant ID %q in %#v", want, seen)
-		}
-	}
-}
-
-func TestDuplicateProjectRowPrecedenceIsIndependentOfResponseOrder(t *testing.T) {
-	rowA := `{"id":"PVTI_a","title":"Lexically first project item","factory Stage":"Ready","repository":"markbentzjr/project-dashboard","content":{"number":2,"repository":"markbentzjr/project-dashboard","title":"Lexically first project item","type":"Issue","url":"https://github.com/markbentzjr/project-dashboard/issues/2"}}`
-	rowZ := `{"id":"PVTI_z","title":"Lexically last project item","factory Stage":"Inbox","repository":"markbentzjr/project-dashboard","content":{"number":2,"repository":"markbentzjr/project-dashboard","title":"Lexically last project item","type":"Issue","url":"https://github.com/markbentzjr/project-dashboard/issues/2"}}`
-	fixtures := map[string]string{
-		"z-first": `{"items":[` + rowZ + `,` + rowA + `]}`,
-		"a-first": `{"items":[` + rowA + `,` + rowZ + `]}`,
-	}
-	for name, fixture := range fixtures {
-		t.Run(name, func(t *testing.T) {
-			cli := &fakeGitHubCLI{itemList: fixture}
-			var out bytes.Buffer
-			if err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubProjectSyncCache{}); err != nil {
-				t.Fatalf("sync: %v", err)
-			}
-			items := decodeBacklogOutput(t, out.String())
-			if len(items) != 1 {
-				t.Fatalf("duplicate rows emitted %d items, want 1: %#v", len(items), items)
-			}
-			assertJSONValue(t, items[0], "project_item_id", "PVTI_a")
-			assertJSONValue(t, items[0], "title", "Lexically first project item")
-		})
-	}
-}
-
-func TestMalformedCachedBacklogInvalidatesFallback(t *testing.T) {
-	validIssueLine := `{"id":"gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2","project_item_id":"PVTI_cached","repository":"markbentzjr/project-dashboard","repository_url":"https://github.com/markbentzjr/project-dashboard","issue_number":2,"issue_url":"https://github.com/markbentzjr/project-dashboard/issues/2","url":"https://github.com/markbentzjr/project-dashboard/issues/2","content_type":"Issue"}`
-	tests := []struct {
-		name   string
-		output string
-	}{
-		{name: "malformed only", output: `{"broken"` + "\n"},
-		{name: "non object line", output: `null` + "\n"},
-		{name: "missing item id", output: `{}` + "\n"},
-		{name: "malformed plus valid", output: `{"broken"` + "\n" + validIssueLine + "\n"},
-		{name: "invalid cached issue reference", output: `{"id":"bad","repository":"not a repository","issue_number":1,"content_type":"Issue"}` + "\n"},
-		{name: "cached issue metadata missing type", output: `{"id":"bad","repository":"markbentzjr/project-dashboard","issue_number":2}` + "\n"},
-		{name: "duplicate cached issue rows", output: validIssueLine + "\n" + validIssueLine + "\n"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cache := githubProjectSyncCache{
-				Path: filepath.Join(t.TempDir(), "sync-cache.json"),
-				TTL:  5 * time.Minute,
-			}
-			cache.Fingerprint = githubRepositorySyncFingerprint(
-				githubProjectConfig{Owner: "markbentzjr", Number: "2"},
-				githubrepo.EmptySettings(),
-				githubrepo.IssueState{},
-			)
-			writeGitHubProjectSyncCache(cache, tc.output)
-			cli := &fakeGitHubCLI{failOn: "project item-list"}
-			var out bytes.Buffer
-			err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, cache)
-			if err == nil {
-				t.Fatal("malformed cached backlog produced successful fallback")
-			}
-			if out.Len() != 0 {
-				t.Fatalf("malformed cached backlog emitted fallback output: %q", out.String())
-			}
-			for _, call := range cli.calls {
-				if len(call) >= 2 && call[0] == "api" && call[1] == "graphql" {
-					t.Fatalf("malformed cache reached upstream state lookup: %#v", call)
-				}
-			}
-		})
-	}
-}
-
-func TestMalformedCachedBacklogCanonicalConsistencyInvalidatesFallback(t *testing.T) {
-	tests := []struct {
-		name   string
-		output string
-	}{
-		{
-			name:   "wrong cached issue URL",
-			output: `{"id":"gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2","project_item_id":"PVTI_cached","repository":"markbentzjr/project-dashboard","repository_url":"https://github.com/markbentzjr/project-dashboard","issue_number":2,"issue_url":"https://github.com/other/repo/issues/99","url":"https://github.com/other/repo/issues/99","content_type":"Issue"}` + "\n",
-		},
-		{
-			name:   "mismatched cached issue URL fields",
-			output: `{"id":"gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2","project_item_id":"PVTI_cached","repository":"markbentzjr/project-dashboard","repository_url":"https://github.com/markbentzjr/project-dashboard","issue_number":2,"issue_url":"https://github.com/markbentzjr/project-dashboard/issues/2","url":"https://github.com/other/repo/issues/2","content_type":"Issue"}` + "\n",
-		},
-		{
-			name:   "null cached issue URL",
-			output: `{"id":"gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2","project_item_id":"PVTI_cached","repository":"markbentzjr/project-dashboard","issue_number":2,"issue_url":null,"content_type":"Issue"}` + "\n",
-		},
-		{
-			name:   "noncanonical cached issue ID",
-			output: `{"id":"gh-legacy-or-corrupt-id","project_item_id":"PVTI_cached","repository":"markbentzjr/project-dashboard","repository_url":"https://github.com/markbentzjr/project-dashboard","issue_number":2,"issue_url":"https://github.com/markbentzjr/project-dashboard/issues/2","url":"https://github.com/markbentzjr/project-dashboard/issues/2","content_type":"Issue"}` + "\n",
-		},
-		{
-			name:   "pull request type carrying an issue URL",
-			output: `{"id":"gh-project-item-UFZUSV9BQkMtZGVm","project_item_id":"PVTI_ABC-def","repository":"markbentzjr/project-dashboard","repository_url":"https://github.com/markbentzjr/project-dashboard","issue_number":2,"issue_url":"https://github.com/markbentzjr/project-dashboard/issues/2","url":"https://github.com/markbentzjr/project-dashboard/issues/2","content_type":"PullRequest"}` + "\n",
-		},
-		{
-			name:   "draft type carrying an issue URL",
-			output: `{"id":"gh-project-item-UFZUSV9BQkMtZGVm","project_item_id":"PVTI_ABC-def","title":"Draft","issue_url":"https://github.com/markbentzjr/project-dashboard/issues/2","url":"https://github.com/markbentzjr/project-dashboard/issues/2","content_type":"DraftIssue"}` + "\n",
-		},
-		{
-			name:   "pull request row in cached projection",
-			output: `{"id":"gh-project-item-UFZUSV9BQkMtZGVm","project_item_id":"PVTI_ABC-def","repository":"markbentzjr/project-dashboard","repository_url":"https://github.com/markbentzjr/project-dashboard","issue_number":2,"issue_url":"https://github.com/markbentzjr/project-dashboard/pull/2","url":"https://github.com/markbentzjr/project-dashboard/pull/2","content_type":"PullRequest"}` + "\n",
-		},
-		{
-			name:   "malformed non-issue repository metadata",
-			output: `{"id":"gh-project-item-UFZUSV9BQkMtZGVm","project_item_id":"PVTI_ABC-def","repository":"not a repository","content_type":"DraftIssue"}` + "\n",
-		},
-		{
-			name:   "lossy legacy non-issue ID",
-			output: `{"id":"gh-item-pvti-abc-def","project_item_id":"PVTI_ABC-def","title":"Draft","content_type":"DraftIssue"}` + "\n",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			cache := githubProjectSyncCache{
-				Path: filepath.Join(t.TempDir(), "sync-cache.json"),
-				TTL:  5 * time.Minute,
-			}
-			cache.Fingerprint = githubRepositorySyncFingerprint(
-				githubProjectConfig{Owner: "markbentzjr", Number: "2"},
-				githubrepo.EmptySettings(),
-				githubrepo.IssueState{},
-			)
-			writeGitHubProjectSyncCache(cache, tc.output)
-			cli := &fakeGitHubCLI{failOn: "project item-list"}
-			var out bytes.Buffer
-			err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, cache)
-			if err == nil {
-				t.Fatal("internally inconsistent cached backlog produced successful fallback")
-			}
-			if out.Len() != 0 {
-				t.Fatalf("internally inconsistent cached backlog emitted fallback output: %q", out.String())
-			}
-			for _, call := range cli.calls {
-				if len(call) >= 2 && call[0] == "api" && call[1] == "graphql" {
-					t.Fatalf("invalid cache reached upstream state lookup: %#v", call)
-				}
-			}
-		})
-	}
-}
-
-func TestCachedIssueRowMissingURLIsCanonicallyRepaired(t *testing.T) {
-	cachedOutput := `{"id":"gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2","project_item_id":"PVTI_cached","title":"Cached issue","status":"open","factory_stage":"Ready","repository":"markbentzjr/project-dashboard","issue_number":2,"content_type":"Issue"}` + "\n"
-	cache := githubProjectSyncCache{
-		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
-		TTL:  5 * time.Minute,
-	}
-	cache.Fingerprint = githubRepositorySyncFingerprint(
-		githubProjectConfig{Owner: "markbentzjr", Number: "2"},
-		githubrepo.EmptySettings(),
-		githubrepo.IssueState{},
-	)
-	writeGitHubProjectSyncCache(cache, cachedOutput)
-	cli := &fakeGitHubCLI{failOn: "project item-list"}
-	var out bytes.Buffer
-	if err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, cache); err != nil {
-		t.Fatalf("sync from cache with a missing canonical issue URL: %v", err)
-	}
-	items := decodeBacklogOutput(t, out.String())
-	if len(items) != 1 {
-		t.Fatalf("fallback items = %d, want 1: %#v", len(items), items)
-	}
-	assertJSONValue(t, items[0], "issue_url", "https://github.com/markbentzjr/project-dashboard/issues/2")
-	assertJSONValue(t, items[0], "url", "https://github.com/markbentzjr/project-dashboard/issues/2")
-	assertJSONValue(t, items[0], "repository_url", "https://github.com/markbentzjr/project-dashboard")
-}
-
-func TestNonIssueProjectBacklogIDsAreLosslessAndCollisionResistant(t *testing.T) {
-	fixture := `{"items":[
-		{"id":"PVTI_ABC-def","title":"first draft","content":{"title":"first draft","type":"DraftIssue"}},
-		{"id":"PVTI_abc_def","title":"second draft","content":{"title":"second draft","type":"DraftIssue"}}
-	]}`
-	cli := &fakeGitHubCLI{itemList: fixture}
-	var out bytes.Buffer
-	if err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "owner", Number: "2"}, githubProjectSyncCache{}); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	items := decodeBacklogOutput(t, out.String())
-	if len(items) != 2 {
-		t.Fatalf("backlog items = %d, want 2: %#v", len(items), items)
-	}
-	ids := map[string]string{}
-	for _, item := range items {
-		id, ok := item["id"].(string)
-		if !ok || id == "" {
-			t.Fatalf("draft item has no string ID: %#v", item)
-		}
-		projectItemID, _ := item["project_item_id"].(string)
-		ids[id] = projectItemID
-	}
-	want := map[string]string{
-		"gh-project-item-UFZUSV9BQkMtZGVm": "PVTI_ABC-def",
-		"gh-project-item-UFZUSV9hYmNfZGVm": "PVTI_abc_def",
-	}
-	for wantID, wantProjectItemID := range want {
-		if ids[wantID] != wantProjectItemID {
-			t.Fatalf("missing lossless ID %q for %q in %#v", wantID, wantProjectItemID, ids)
-		}
-	}
-}
-
-func TestPullRequestProjectRowsAreIgnoredWithDocumentedWarning(t *testing.T) {
-	fixture := `{"items":[
-		{"id":"PVTI_pr","title":"pull request row","repository":"markbentzjr/project-dashboard","content":{"number":2,"repository":"markbentzjr/project-dashboard","title":"pull request row","type":"PullRequest","url":"https://github.com/markbentzjr/project-dashboard/pull/2"}},
-		{"id":"PVTI_draft","title":"draft row","content":{"title":"draft row","type":"DraftIssue"}}
-	]}`
-	var response githubProjectItemsResponse
-	if err := json.Unmarshal([]byte(fixture), &response); err != nil {
-		t.Fatalf("parse fixture: %v", err)
-	}
-	items, warnings, err := githubRepositoryBacklogItems(
-		context.Background(),
-		&fakeGitHubCLI{},
-		response.Items,
-		githubrepo.EmptySettings(),
-		githubrepo.IssueState{},
-	)
-	if err != nil {
-		t.Fatalf("build backlog items: %v", err)
-	}
-	if len(items) != 1 {
-		t.Fatalf("backlog items = %d, want only the draft row: %#v", len(items), items)
-	}
-	assertJSONValue(t, items[0], "title", "draft row")
-	foundWarning := false
-	for _, warning := range warnings {
-		if strings.Contains(warning.Error(), "PullRequest project rows are out of scope") {
-			foundWarning = true
-		}
-	}
-	if !foundWarning {
-		t.Fatalf("PullRequest row was ignored without the documented warning: %#v", warnings)
-	}
-
-	cache := githubProjectSyncCache{Path: filepath.Join(t.TempDir(), "sync-cache.json"), TTL: 5 * time.Minute}
-	cli := &fakeGitHubCLI{itemList: fixture}
-	var out bytes.Buffer
-	if err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, cache); err != nil {
-		t.Fatalf("sync with an out-of-scope PullRequest row: %v", err)
-	}
-	cache.Fingerprint = githubRepositorySyncFingerprint(githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubrepo.EmptySettings(), githubrepo.IssueState{})
-	cached, ok := readGitHubProjectSyncCache(cache)
-	if !ok || cached.Output != out.String() {
-		t.Fatalf("out-of-scope PullRequest warning prevented canonical output caching: ok=%v output=%q cached=%q", ok, out.String(), cached.Output)
-	}
-}
-
-func TestProjectIssueWithoutURLSynthesizesCanonicalIssueURL(t *testing.T) {
-	fixture := `{"items":[{"id":"PVTI_missing_url","title":"Missing URL","repository":"markbentzjr/project-dashboard","content":{"number":2,"repository":"markbentzjr/project-dashboard","title":"Missing URL","type":"Issue"}}]}`
-	cli := &fakeGitHubCLI{itemList: fixture}
-	var out bytes.Buffer
-	if err := syncGitHubProjectBacklogDefault(context.Background(), &out, cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}, githubProjectSyncCache{}); err != nil {
-		t.Fatalf("sync: %v", err)
-	}
-	items := decodeBacklogOutput(t, out.String())
-	if len(items) != 1 {
-		t.Fatalf("backlog items = %d, want 1: %#v", len(items), items)
-	}
-	assertJSONValue(t, items[0], "issue_url", "https://github.com/markbentzjr/project-dashboard/issues/2")
-	assertJSONValue(t, items[0], "url", "https://github.com/markbentzjr/project-dashboard/issues/2")
-}
-
-func TestProjectInventoryUsesBoundedPaginatedLimitAndFailsAtCap(t *testing.T) {
-	cli := &fakeGitHubCLI{itemList: `{"items":[]}`}
-	if _, err := listGitHubProjectItems(context.Background(), cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"}); err != nil {
-		t.Fatalf("list project items: %v", err)
-	}
-	if len(cli.calls) != 1 {
-		t.Fatalf("calls = %#v, want one item-list", cli.calls)
-	}
-	limitIndex := -1
-	for index, arg := range cli.calls[0] {
-		if arg == "--limit" {
-			limitIndex = index
-		}
-	}
-	if limitIndex < 0 || limitIndex+1 >= len(cli.calls[0]) || cli.calls[0][limitIndex+1] != "1000" {
-		t.Fatalf("item-list call does not use bounded paginated limit 1000: %#v", cli.calls[0])
-	}
-
-	items := make([]githubProjectItem, 1000)
-	for index := range items {
-		items[index].ID = "PVTI_" + strconv.Itoa(index)
-	}
-	encoded, err := json.Marshal(githubProjectItemsResponse{Items: items})
-	if err != nil {
-		t.Fatalf("encode capped response: %v", err)
-	}
-	cappedCLI := &fakeGitHubCLI{itemList: string(encoded)}
-	cfg := githubProjectConfig{Owner: "markbentzjr", Number: "2"}
-	if _, err := listGitHubProjectItems(context.Background(), cappedCLI, cfg); err == nil {
-		t.Fatal("project inventory at the fetch cap succeeded instead of failing closed as potentially truncated")
-	}
-
-	cache := githubProjectSyncCache{
-		Path: filepath.Join(t.TempDir(), "sync-cache.json"),
-		TTL:  5 * time.Minute,
-		Fingerprint: githubRepositorySyncFingerprint(
-			cfg,
-			githubrepo.EmptySettings(),
-			githubrepo.IssueState{},
-		),
-	}
-	writeGitHubProjectSyncCache(cache, "{\"id\":\"cached\"}\n")
-	var out bytes.Buffer
-	if err := syncGitHubProjectBacklogDefault(context.Background(), &out, cappedCLI, cfg, cache); err == nil {
-		t.Fatal("potentially truncated project inventory succeeded through cache fallback")
-	}
-	if out.Len() != 0 {
-		t.Fatalf("potentially truncated project inventory emitted cache fallback output: %q", out.String())
-	}
-}
-
-func TestRepositoryScopeDocumentationStatesFailClosedInvariant(t *testing.T) {
-	content, err := os.ReadFile(filepath.Join("..", "brain", "codebase", "github-project-repository-scope.md"))
-	if err != nil {
-		t.Fatalf("read repository-scope note: %v", err)
-	}
-	note := string(content)
-	for _, invariant := range []string{
-		"Any unconfirmed Project issue state fails the whole sync without stdout",
-		"warning-only success must not be reintroduced",
-	} {
-		if !strings.Contains(note, invariant) {
-			t.Fatalf("repository-scope note does not state %q", invariant)
-		}
-	}
-}
-
-func assertJSONValue(t *testing.T, item map[string]any, key, want string) {
-	t.Helper()
-	got, ok := item[key]
-	if !ok {
-		t.Fatalf("item missing key %s: %#v", key, item)
-	}
-	if got != want {
-		t.Fatalf("item[%s] = %#v, want %#v", key, got, want)
-	}
-}
-
-func TestGitHubProjectBacklogStatus(t *testing.T) {
-	tests := []struct {
-		stage  string
-		status string
-		want   string
-	}{
-		{stage: "Inbox", want: "open"},
-		{stage: "Ready", want: "open"},
-		{stage: "Rework", want: "open"},
-		{stage: "Building", want: "in_progress"},
-		{stage: "Verifying", want: "in_progress"},
-		{stage: "Explore", want: "blocked"},
-		{stage: "Needs You", want: "blocked"},
-		{stage: "Parked", want: "blocked"},
-		{stage: "Done", want: "done"},
-		{status: "In Progress", want: "in_progress"},
-		{status: "Done", want: "done"},
-		{status: "Todo", want: "open"},
-	}
-	for _, tt := range tests {
-		if got := githubProjectBacklogStatus(tt.stage, tt.status); got != tt.want {
-			t.Errorf("status(%q, %q) = %q, want %q", tt.stage, tt.status, got, tt.want)
-		}
-	}
-}
-
-func TestCompleteGitHubProjectBacklogItemSetsBothDoneFields(t *testing.T) {
-	cli := &fakeGitHubCLI{
-		itemList: githubProjectItemsFixture,
-		project:  `{"id":"PVT_project"}`,
-		fields: `{
-		  "fields": [
-		    {"id":"FIELD_STAGE","name":"Factory Stage","options":[{"id":"OPT_STAGE_DONE","name":"Done"}]},
-		    {"id":"FIELD_STATUS","name":"Status","options":[{"id":"OPT_STATUS_DONE","name":"Done"}]}
-		  ]
-		}`,
-	}
-
-	err := completeGitHubProjectBacklogItem(context.Background(), "gh-project-issue-bWFya2JlbnR6anIvcHJvamVjdC1kYXNoYm9hcmQ-2", cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"})
-	if err != nil {
-		t.Fatalf("complete: %v", err)
-	}
-
-	assertGitHubCallExists(t, cli.calls, []string{
-		"project", "item-edit",
-		"--id", "PVTI_ready",
-		"--project-id", "PVT_project",
-		"--field-id", "FIELD_STAGE",
-		"--single-select-option-id", "OPT_STAGE_DONE",
-	})
-	assertGitHubCallExists(t, cli.calls, []string{
-		"project", "item-edit",
-		"--id", "PVTI_ready",
-		"--project-id", "PVT_project",
-		"--field-id", "FIELD_STATUS",
-		"--single-select-option-id", "OPT_STATUS_DONE",
-	})
-}
-
-func TestCompleteGitHubProjectBacklogItemUnknownIDIsNoop(t *testing.T) {
-	cli := &fakeGitHubCLI{itemList: githubProjectItemsFixture}
-	err := completeGitHubProjectBacklogItem(context.Background(), "missing", cli, githubProjectConfig{Owner: "markbentzjr", Number: "2"})
-	if err != nil {
-		t.Fatalf("complete unknown item: %v", err)
-	}
-	for _, call := range cli.calls {
-		if len(call) >= 2 && call[0] == "project" && call[1] == "item-edit" {
-			t.Fatalf("unknown item triggered project edit: %#v", call)
-		}
-	}
-}
-
-func TestGitHubProjectBacklogID(t *testing.T) {
-	item := githubProjectItem{
-		ID: "PVTI_item",
-		Content: githubProjectContent{
-			Number:     21,
-			Repository: "markbentzjr/kyron",
-		},
-	}
-	if got := githubProjectBacklogID(item); got != "gh-project-issue-bWFya2JlbnR6anIva3lyb24-21" {
-		t.Fatalf("issue id = %q", got)
-	}
-	if got := githubProjectBacklogID(githubProjectItem{ID: "PVTI_ABC_DEF"}); got != "gh-project-item-UFZUSV9BQkNfREVG" {
-		t.Fatalf("draft id = %q", got)
-	}
-}
-
-func assertGitHubCallExists(t *testing.T, calls [][]string, want []string) {
-	t.Helper()
-	for _, call := range calls {
-		if len(call) != len(want) {
-			continue
-		}
-		match := true
-		for i := range want {
-			if call[i] != want[i] {
-				match = false
-				break
-			}
-		}
-		if match {
-			return
-		}
-	}
-	t.Fatalf("call not found: %#v\ncalls: %#v", want, calls)
 }

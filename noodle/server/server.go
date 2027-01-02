@@ -110,6 +110,8 @@ func New(opts Options) *Server {
 	mux.HandleFunc("POST /api/control", s.handleControl)
 	mux.HandleFunc("GET /api/config", s.handleConfig)
 	mux.HandleFunc("PUT /api/config/models/{role}", s.handleSetModelAssignment)
+	mux.HandleFunc("POST /api/config/models", s.handleAddModelAgent)
+	mux.HandleFunc("DELETE /api/config/models/{role}", s.handleRemoveModelAgent)
 	mux.HandleFunc("GET /api/repositories", s.handleGetRepositories)
 	mux.HandleFunc("PUT /api/repositories", s.handleUpdateRepository)
 	mux.HandleFunc("POST /api/repositories/rescan", s.handleRescanRepositoryIssues)

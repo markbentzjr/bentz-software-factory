@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/poteto/noodle/devinapi"
+	"github.com/poteto/noodle/internal/subagentgate"
 	"github.com/poteto/noodle/parse"
 )
 
@@ -167,10 +168,38 @@ func devinCloudDispatchRequest(worktreePath string) DispatchRequest {
 		Name:         "cloud-test",
 		Prompt:       "Implement the cloud change.",
 		Provider:     "devin",
-		Model:        "swe-2-1-medium",
+		Model:        "swe-2-medium",
 		WorktreePath: worktreePath,
 		Title:        "Cloud test",
 		Runtime:      "devin",
+	}
+}
+
+func TestDevinCloudWorktreeDirtyIgnoresOnlyManagedSubagentGate(t *testing.T) {
+	linked := setupLinkedDevinCloudWorktree(t)
+	statePath := subagentgate.StatePath(filepath.Join(t.TempDir(), "session"))
+	command := subagentgate.Command(statePath, 1)
+	if err := subagentgate.Install(linked, command, statePath); err != nil {
+		t.Fatalf("install managed gate: %v", err)
+	}
+
+	dirty, err := devinCloudWorktreeDirty(linked)
+	if err != nil {
+		t.Fatalf("devinCloudWorktreeDirty: %v", err)
+	}
+	if dirty {
+		t.Fatal("managed-only subagent gate made the cloud worktree dirty")
+	}
+
+	if err := os.WriteFile(filepath.Join(linked, ".devin", "config.local.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatalf("write user devin config: %v", err)
+	}
+	dirty, err = devinCloudWorktreeDirty(linked)
+	if err != nil {
+		t.Fatalf("devinCloudWorktreeDirty with user config: %v", err)
+	}
+	if !dirty {
+		t.Fatal("user-owned .devin config did not make the cloud worktree dirty")
 	}
 }
 
@@ -235,6 +264,9 @@ func TestDevinCloudDispatchCreatesSessionAndCompletes(t *testing.T) {
 	}
 	if createReq.MaxACULimit == nil || *createReq.MaxACULimit != 7 {
 		t.Fatalf("max acu limit = %#v", createReq.MaxACULimit)
+	}
+	if createReq.DevinMode == nil || *createReq.DevinMode != devinapi.DevinModeSWE2Medium {
+		t.Fatalf("devin mode = %#v, want swe-2-medium", createReq.DevinMode)
 	}
 	if !strings.Contains(createReq.Prompt, "Required git workflow") || !strings.Contains(createReq.Prompt, "Implement the cloud change.") {
 		t.Fatalf("cloud prompt missing workflow or task: %q", createReq.Prompt)
@@ -553,6 +585,35 @@ func TestDevinCloudTranscriptPaginationAndResumeDeduplicatesMessages(t *testing.
 	}
 	if count := strings.Count(canonical, "second cloud message"); count != 1 {
 		t.Fatalf("second message count = %d, want 1:\n%s", count, canonical)
+	}
+}
+
+func TestDevinCloudDispatchRejectsModelTheAPICannotHonor(t *testing.T) {
+	worktreePath := setupLinkedDevinCloudWorktree(t)
+	api := &fakeDevinCloudAPI{
+		createSession: devinCloudTestSession("devin-remote", devinapi.SessionStatusNew, ""),
+	}
+	runtimeDir := filepath.Join(t.TempDir(), ".noodle")
+	dispatcher := newDevinCloudTestDispatcher(t, api, runtimeDir)
+	pushed := false
+	dispatcher.pushBranch = func(context.Context, string, string) error {
+		pushed = true
+		return nil
+	}
+
+	req := devinCloudDispatchRequest(worktreePath)
+	req.Model = "gpt-6-luna-medium"
+	if _, err := dispatcher.Dispatch(context.Background(), req); err == nil {
+		t.Fatal("dispatch accepted a model devin cloud cannot honor")
+	} else if !strings.Contains(err.Error(), "cannot honor selected model") {
+		t.Fatalf("dispatch error = %v, want a model-selection failure", err)
+	}
+
+	api.mu.Lock()
+	creates := len(api.createRequests)
+	api.mu.Unlock()
+	if creates != 0 || pushed {
+		t.Fatalf("dispatch side effects ran before model validation: creates=%d pushed=%v", creates, pushed)
 	}
 }
 

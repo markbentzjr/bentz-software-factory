@@ -34,17 +34,19 @@ beforeEach(() => {
     project_repositories: ["board/repo", "skip/repo"],
   };
   mockFetch.mockReset();
-  mockFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+  mockFetch.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === "/api/repositories" && init?.method === "PUT") {
-      return Response.json(updatedSettings);
+      return Promise.resolve(Response.json(updatedSettings));
     }
     if (String(input) === "/api/repositories/rescan" && init?.method === "POST") {
-      return Response.json({
-        repository: "collaborator/service",
-        completed_markers_cleared: 2,
-      });
+      return Promise.resolve(
+        Response.json({
+          repository: "collaborator/service",
+          completed_markers_cleared: 2,
+        }),
+      );
     }
-    return Response.json(currentSettings);
+    return Promise.resolve(Response.json(currentSettings));
   });
 });
 
@@ -62,6 +64,26 @@ describe("RepositorySettingsPage", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByText("WRITE at link time")).toBeInTheDocument();
     expect(screen.getByText("Uses your signed-in GitHub CLI account")).toBeInTheDocument();
+  });
+
+  it("lists Kyron and project-dashboard as independent Project exclusions", async () => {
+    currentSettings = {
+      ...currentSettings,
+      excluded_project_repositories: [],
+      project_repositories: ["markbentzjr/kyron", "markbentzjr/project-dashboard"],
+    };
+    renderPage();
+
+    expect(
+      await screen.findByRole("checkbox", {
+        name: "Include markbentzjr/kyron from the project board",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("checkbox", {
+        name: "Include markbentzjr/project-dashboard from the project board",
+      }),
+    ).toBeInTheDocument();
   });
 
   it("updates project-board inclusion from its checkbox", async () => {
@@ -159,11 +181,13 @@ describe("RepositorySettingsPage", () => {
   });
 
   it("shows write-access failures without adding the repository", async () => {
-    mockFetch.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    mockFetch.mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input) === "/api/repositories" && init?.method === "PUT") {
-        return new Response("new-owner/tool requires write access", { status: 422 });
+        return Promise.resolve(
+          new Response("new-owner/tool requires write access", { status: 422 }),
+        );
       }
-      return Response.json(currentSettings);
+      return Promise.resolve(Response.json(currentSettings));
     });
     const user = userEvent.setup();
     renderPage();

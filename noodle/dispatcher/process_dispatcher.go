@@ -108,6 +108,8 @@ func (d *ProcessDispatcher) Dispatch(ctx context.Context, req DispatchRequest) (
 			warnings:      append(skillBundle.Warnings, startup.warnings...),
 			terminal:      startup.terminal,
 			sink:          d.sink,
+			worktreePath:  req.WorktreePath,
+			gateStatePath: SubagentGateStatePath(sessionDir),
 		})
 		startup.auditor.attach(session)
 		session.start(ctx)

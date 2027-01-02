@@ -61,8 +61,13 @@ func discoverBaseBranch(repoPath string) string {
 }
 
 func gitOutput(repoPath string, args ...string) (string, error) {
+	out, err := gitOutputRaw(repoPath, args...)
+	return strings.TrimSpace(out), err
+}
+
+func gitOutputRaw(repoPath string, args ...string) (string, error) {
 	full := append([]string{"-C", repoPath}, args...)
 	cmd := exec.Command("git", full...)
 	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err
+	return string(out), err
 }

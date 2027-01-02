@@ -7,8 +7,9 @@ Other projects using Noodle write their own adapters (conventionally at `adapter
 ## GitHub Projects backlog adapter
 
 This checkout also contains the Bentz Software Factory adapter in `github_projects.go`,
-`github_project_items.go`, and `github_repository_issues.go`. It syncs GitHub Projects v2
-items from project `2` owned by `markbentzjr` by default. Override
+`github_project_items.go`, `github_project_graphql.go`, and
+`github_repository_issues.go`. It syncs GitHub Projects v2 items from project `2` owned by
+`markbentzjr` by default. Override
 `NOODLE_GITHUB_PROJECT_OWNER` and `NOODLE_GITHUB_PROJECT_NUMBER` when testing another board.
 
 Commands:
@@ -27,10 +28,11 @@ explicitly linked feed remains active. Noodle checks linked repositories with
 or `ADMIN` access without requiring ownership. Noodle stores the selection in
 `.noodle/github-repositories.json`.
 
-The adapter reads linked feeds with `gh issue list --state open` and checks up to 100
-issues per repository. Project inventory uses the `gh` CLI's paginated item fetch with an
-explicit 1000-row safety bound. Reaching that bound fails the sync as potentially
-truncated rather than silently emitting an incomplete board or reusing cache fallback.
+The adapter reads linked feeds with `gh api --paginate` over the open-issues endpoint, so
+repositories with more than 100 open issues are fully covered. Project inventory uses the
+GraphQL-paginated item fetch with an explicit 1000-row safety bound. Reaching that bound
+fails the sync as potentially truncated rather than silently emitting an incomplete board
+or reusing cache fallback.
 Issue-backed Project rows use losslessly encoded `owner/repo` plus issue number in their
 external IDs, so dots, underscores, and hyphens in valid repository names cannot collide.
 Draft and other non-issue Project rows use base64url-encoded raw Project item IDs, so case,
@@ -44,11 +46,12 @@ still validated against that repository and number.
 
 The adapter deduplicates Project-board and linked items by canonical upstream issue
 identity and normalized issue URL. When duplicate Project rows reference the same upstream
-issue, the adapter does not depend on `gh project item-list` response ordering and does
-not infer a Factory Stage precedence. The row with the lexicographically smallest Project
-item ID is authoritative; the complete serialized row is the deterministic tie-breaker
-when IDs are empty or equal. Later copies are not emitted. Noodle stores completion
-markers in `.noodle/github-repository-issues.json` without closing GitHub issues.
+issue, the adapter does not depend on Project response ordering or infer Factory Stage
+precedence. Among valid rows, the row with the lexicographically smallest nonempty Project
+item ID is authoritative; the complete serialized row breaks ties for equal IDs. Rows
+without item IDs are invalid and cannot suppress valid duplicates. Later copies are not
+emitted. Completing a linked issue
+closes the GitHub issue and any matching Project item before recording local completion.
 **Re-scan** clears one repository's markers so Noodle can consider its open issues again.
 
 The successful-output cache is an offline fallback, not a positive cache: every normal sync
