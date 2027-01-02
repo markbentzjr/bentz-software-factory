@@ -406,9 +406,10 @@
   margin-top: 5px;
 }
 .model-assignment-fallbacks {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 9px;
   margin-top: 9px;
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
@@ -416,19 +417,22 @@
   line-height: 1.45;
 }
 .model-assignment-fallbacks > span {
-  flex: 0 0 auto;
+  grid-column: 1 / -1;
   color: var(--color-text-secondary);
 }
 .model-assignment-fallbacks ol {
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
-  gap: 3px 6px;
+  align-items: center;
+  gap: 4px 8px;
   margin: 0;
-  padding-left: 15px;
+  padding: 0;
+  list-style: none;
 }
 .model-assignment-fallbacks li {
-  overflow-wrap: anywhere;
+  white-space: normal;
+  overflow-wrap: normal;
 }
 .model-fallback-remove {
   margin-left: 4px;
@@ -448,8 +452,11 @@
   cursor: default;
 }
 .model-fallback-add {
-  flex: 0 0 auto;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
   min-height: 22px;
+  margin-top: 0;
   padding: 0 6px;
   font-size: 9px;
 }
@@ -611,6 +618,70 @@
   }
   .model-assignment-card.scheduler {
     grid-column: auto;
+  }
+  .model-assignment-fallbacks {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+  .model-fallback-add {
+    width: 100%;
+  }
+}
+
+@media (max-width: 768px) {
+  .app-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .sidebar {
+    max-height: 48px;
+    border-right: none;
+    border-bottom: 1px solid var(--color-border-subtle);
+  }
+  .sidebar {
+    overflow: visible;
+  }
+  .sidebar-scroll {
+    display: block;
+    flex: 0 0 auto;
+    min-height: 0;
+    overflow: visible;
+  }
+  .sidebar-nav {
+    display: flex;
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 6px 8px 8px;
+    white-space: nowrap;
+  }
+  .sidebar-nav .nav-item {
+    flex: 0 0 auto;
+    padding: 7px 9px;
+    font-size: 11px;
+  }
+  .sidebar-nav .nav-icon {
+    display: none;
+  }
+  .sidebar .section-label,
+  .sidebar .agent-list,
+  .sidebar .agent-tree,
+  .sidebar .sidebar-footer {
+    display: none;
+  }
+  .sidebar-header {
+    min-width: 0;
+    gap: 7px;
+    padding: 0 12px;
+  }
+  .sidebar-header > span:nth-child(2) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .models-settings-intro h1 {
+    font-size: 20px;
   }
 }
 
