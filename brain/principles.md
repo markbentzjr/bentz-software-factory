@@ -19,6 +19,7 @@
 ## Verification
 
 - [[principles/prove-it-works]]
+- [[principles/durable-evidence-before-completion]]
 - [[principles/fix-root-causes]]
 
 ## Delegation

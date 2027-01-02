@@ -8,6 +8,7 @@
 
 ## Principles
 - [[principles]]
+- [[principles/durable-evidence-before-completion]]
 
 ## Backlog
 - [[todos]]
