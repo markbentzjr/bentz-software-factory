@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,8 @@ const (
 	defaultGitHubProjectNumber       = "2"
 	githubCommandTimeout             = 45 * time.Second
 	defaultGitHubProjectSyncCacheTTL = 5 * time.Minute
+	maxGitHubProjectCacheFallbackAge = 5 * time.Minute
+	githubProjectInventoryLimit      = 1000
 )
 
 type githubProjectSyncCache struct {
@@ -35,10 +38,19 @@ type githubProjectSyncCacheFile struct {
 	FetchedAt           time.Time `json:"fetched_at"`
 	Fingerprint         string    `json:"fingerprint"`
 	Output              string    `json:"output"`
+	HasOutput           bool      `json:"has_output"`
 	ProjectRepositories []string  `json:"project_repositories"`
 }
 
 var errGitHubProjectItemNotFound = errors.New("github project item not found")
+
+type githubProjectInventoryTruncatedError struct {
+	limit int
+}
+
+func (err githubProjectInventoryTruncatedError) Error() string {
+	return fmt.Sprintf("github project inventory reached bounded fetch limit %d and may be truncated", err.limit)
+}
 
 type githubCLI interface {
 	Run(ctx context.Context, args ...string) ([]byte, error)
@@ -48,15 +60,21 @@ type githubCLIExec struct{}
 
 func (githubCLIExec) Run(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "gh", args...)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		text := strings.TrimSpace(string(output))
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		text := strings.TrimSpace(stderr.String())
+		if text == "" {
+			text = strings.TrimSpace(stdout.String())
+		}
 		if text == "" {
 			text = "no output"
 		}
-		return nil, fmt.Errorf("gh %s: %s: %w", strings.Join(args, " "), text, err)
+		return stdout.Bytes(), fmt.Errorf("gh %s: %s: %w", strings.Join(args, " "), text, err)
 	}
-	return output, nil
+	return stdout.Bytes(), nil
 }
 
 type githubProjectConfig struct {
@@ -212,23 +230,34 @@ func readGitHubProjectSyncCache(cache githubProjectSyncCache) (githubProjectSync
 	if err := json.Unmarshal(content, &cached); err != nil {
 		return githubProjectSyncCacheFile{}, false
 	}
-	if cached.FetchedAt.IsZero() || cached.Output == "" {
+	if cached.FetchedAt.IsZero() || !cached.HasOutput {
 		return githubProjectSyncCacheFile{}, false
 	}
-	if cached.Fingerprint != cache.Fingerprint {
+	if cached.Fingerprint != githubProjectSyncCacheFingerprint(cache.Fingerprint, cached.Output) {
 		return githubProjectSyncCacheFile{}, false
 	}
 	return cached, true
 }
 
-func writeGitHubProjectSyncCache(cache githubProjectSyncCache, output string, projectRepositories []string) {
-	if strings.TrimSpace(cache.Path) == "" || cache.TTL <= 0 || output == "" {
+func withinGitHubProjectCacheFallbackAge(cache githubProjectSyncCache, cached githubProjectSyncCacheFile) bool {
+	age := time.Since(cached.FetchedAt)
+	maxAge := min(cache.TTL, maxGitHubProjectCacheFallbackAge)
+	return age >= 0 && age <= maxAge
+}
+
+func writeGitHubProjectSyncCache(cache githubProjectSyncCache, output string, repositories ...[]string) {
+	if strings.TrimSpace(cache.Path) == "" || cache.TTL <= 0 {
 		return
+	}
+	var projectRepositories []string
+	if len(repositories) > 0 {
+		projectRepositories = repositories[0]
 	}
 	payload, err := json.Marshal(githubProjectSyncCacheFile{
 		FetchedAt:           time.Now().UTC(),
-		Fingerprint:         cache.Fingerprint,
+		Fingerprint:         githubProjectSyncCacheFingerprint(cache.Fingerprint, output),
 		Output:              output,
+		HasOutput:           true,
 		ProjectRepositories: projectRepositories,
 	})
 	if err != nil {
@@ -283,7 +312,7 @@ func addGitHubProjectBacklogItem(ctx context.Context, in io.Reader, out io.Write
 			return fmt.Errorf("set Factory Stage: %w", err)
 		}
 	}
-	_, _ = fmt.Fprintln(out, "gh-item-"+sanitizeGitHubToken(created.ID))
+	_, _ = fmt.Fprintln(out, githubProjectItemBacklogID(created.ID))
 	return nil
 }
 

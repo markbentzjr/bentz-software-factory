@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"sort"
 	"strings"
@@ -36,9 +37,13 @@ func githubProjectBacklogItem(item githubProjectItem) map[string]any {
 	if item.Content.Number > 0 {
 		out["issue_number"] = item.Content.Number
 	}
-	if item.Content.URL != "" {
-		out["issue_url"] = item.Content.URL
-		out["url"] = item.Content.URL
+	issueURL := strings.TrimSpace(item.Content.URL)
+	if issueURL == "" && strings.EqualFold(strings.TrimSpace(item.Content.Type), "Issue") && item.Content.Number > 0 && repository != "" {
+		issueURL = fmt.Sprintf("%s/issues/%d", repositoryURL(repository), item.Content.Number)
+	}
+	if issueURL != "" {
+		out["issue_url"] = issueURL
+		out["url"] = issueURL
 	}
 	if item.Content.Type != "" {
 		out["content_type"] = item.Content.Type
@@ -75,30 +80,47 @@ func githubProjectBacklogStatus(stage, projectStatus string) string {
 }
 
 func githubProjectBacklogID(item githubProjectItem) string {
-	if item.Content.Number > 0 {
+	if projectItemIsIssueBacked(item) && item.Content.Number > 0 {
 		if repository := repositoryName(item); repository != "" {
 			owner, repo := splitRepositoryName(repository)
 			if owner != "" && repo != "" {
-				return fmt.Sprintf("gh-%s-%s-%d", sanitizeGitHubToken(owner), sanitizeGitHubToken(repo), item.Content.Number)
+				if issueID, err := githubrepo.IssueID(repository, item.Content.Number); err == nil {
+					return "gh-project-issue-" + strings.TrimPrefix(issueID, "gh-issue-")
+				}
 			}
 		}
 	}
-	return "gh-item-" + sanitizeGitHubToken(item.ID)
+	return githubProjectItemBacklogID(item.ID)
+}
+
+func githubProjectItemBacklogID(projectItemID string) string {
+	return "gh-project-item-" + base64.RawURLEncoding.EncodeToString([]byte(projectItemID))
+}
+
+func parseGitHubProjectItemBacklogID(backlogID string) (string, bool) {
+	encoded, ok := strings.CutPrefix(backlogID, "gh-project-item-")
+	if !ok || encoded == "" {
+		return "", false
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil || len(decoded) == 0 {
+		return "", false
+	}
+	if base64.RawURLEncoding.EncodeToString(decoded) != encoded {
+		return "", false
+	}
+	return string(decoded), true
 }
 
 func repositoryName(item githubProjectItem) string {
-	if repository := strings.TrimSpace(item.Content.Repository); repository != "" {
-		owner, repo := splitRepositoryName(repository)
-		if owner == "" || repo == "" {
-			return ""
-		}
-		name, err := githubrepo.NormalizeRepositoryName(owner + "/" + repo)
-		if err != nil {
-			return ""
-		}
-		return name
+	if repository := normalizeProjectRepository(item.Content.Repository); repository != "" {
+		return repository
 	}
-	owner, repo := splitRepositoryName(item.Repository)
+	return normalizeProjectRepository(item.Repository)
+}
+
+func normalizeProjectRepository(value string) string {
+	owner, repo := splitRepositoryName(value)
 	if owner == "" || repo == "" {
 		return ""
 	}
@@ -107,6 +129,26 @@ func repositoryName(item githubProjectItem) string {
 		return ""
 	}
 	return name
+}
+
+func validateProjectItemRepositoryConsistency(item githubProjectItem) error {
+	topLevelPresent := strings.TrimSpace(item.Repository) != ""
+	contentPresent := strings.TrimSpace(item.Content.Repository) != ""
+	if !topLevelPresent || !contentPresent {
+		return nil
+	}
+	topLevelRepository := normalizeProjectRepository(item.Repository)
+	contentRepository := normalizeProjectRepository(item.Content.Repository)
+	if topLevelRepository != contentRepository {
+		return fmt.Errorf(
+			"project issue repository mismatch: item.repository %q normalizes to %q but content.repository %q normalizes to %q",
+			item.Repository,
+			topLevelRepository,
+			item.Content.Repository,
+			contentRepository,
+		)
+	}
+	return nil
 }
 
 func projectRepositoriesFromItems(items []githubProjectItem) []string {
@@ -147,25 +189,6 @@ func splitRepositoryName(value string) (string, string) {
 		return "", ""
 	}
 	return parts[0], parts[1]
-}
-
-func sanitizeGitHubToken(value string) string {
-	value = strings.ToLower(strings.TrimSpace(value))
-	var b strings.Builder
-	lastDash := false
-	for _, r := range value {
-		valid := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
-		if valid {
-			b.WriteRune(r)
-			lastDash = false
-			continue
-		}
-		if !lastDash && b.Len() > 0 {
-			b.WriteByte('-')
-			lastDash = true
-		}
-	}
-	return strings.Trim(b.String(), "-")
 }
 
 func firstNonEmpty(values ...string) string {
