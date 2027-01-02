@@ -460,6 +460,13 @@
   padding: 0 6px;
   font-size: 9px;
 }
+.model-assignment-card:not(.scheduler) .model-assignment-fallbacks {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.model-assignment-card:not(.scheduler) .model-fallback-add {
+  width: 100%;
+}
 .model-assignment-flags {
   display: flex;
   flex-wrap: wrap;
